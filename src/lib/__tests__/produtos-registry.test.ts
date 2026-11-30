@@ -93,6 +93,22 @@ describe("itemAtivo", () => {
   });
 });
 
+describe("endereços antigos", () => {
+  it("Tracker e Apontamentos levam direto ao Expediente", async () => {
+    const { default: config } = await import("../../../next.config.mjs");
+    const redirecionamentos = (await config.redirects?.()) ?? [];
+    for (const antigo of ["/tracker", "/apontamentos"]) {
+      // Temporário na primeira publicação (ver next.config.mjs): reverter o
+      // Expediente não pode deixar navegador preso num endereço que sumiu.
+      expect(redirecionamentos).toContainEqual(
+        expect.objectContaining({ source: antigo, destination: "/expediente", permanent: false }),
+      );
+    }
+    // O destino precisa existir no menu, senão o redirecionamento leva a um 404.
+    expect(operacoes.nav.some((i) => i.href === "/expediente")).toBe(true);
+  });
+});
+
 describe("registro", () => {
   it("aponta cada ferramenta para uma casa que existe no próprio menu", () => {
     for (const p of PRODUTOS) {

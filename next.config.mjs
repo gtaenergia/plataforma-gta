@@ -69,10 +69,17 @@ const nextConfig = {
   },
   async redirects() {
     return [
-      // A aba "Tracker" virou "Apontamentos". A notificação de novidade já
-      // saiu com o link antigo, e pode haver favorito salvo — o redirecionamento
-      // evita 404 para quem clicar neles.
-      { source: "/tracker", destination: "/apontamentos", permanent: true },
+      // A aba "Tracker" virou "Apontamentos", e "Apontamentos" virou
+      // "Expediente" quando passou a ter as metas do dia. As notificações de
+      // novidade já saíram com os links antigos, e pode haver favorito salvo —
+      // os dois apontam direto para o destino final, sem redirecionar duas vezes.
+      //
+      // TEMPORÁRIOS na primeira publicação: o navegador guarda o permanente
+      // para sempre, e se o Expediente precisar ser revertido quem já tiver
+      // acessado ficaria preso num endereço que deixou de existir. Depois que
+      // ele assentar em produção, podem virar permanentes.
+      { source: "/tracker", destination: "/expediente", permanent: false },
+      { source: "/apontamentos", destination: "/expediente", permanent: false },
       // "Clientes" saiu de Operações e mora no CRM: é dele que nascem as
       // negociações. Mesma tabela, mesma /api/clientes — só o lugar na
       // navegação mudou. O redirecionamento cobre favorito salvo.

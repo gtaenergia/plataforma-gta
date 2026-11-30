@@ -51,6 +51,11 @@ describe("startTimeEntrySchema — iniciar cronômetro", () => {
     const r = startTimeEntrySchema.safeParse({ tarefaId: "abc", tags: ["urgente"] });
     expect(r.success).toBe(true);
   });
+
+  it("aceita metaId, que é opcional", () => {
+    const r = startTimeEntrySchema.safeParse({ metaId: " meta-1 " });
+    expect(r.success && r.data.metaId).toBe("meta-1");
+  });
 });
 
 describe("createTimeEntrySchema — lançamento manual", () => {
@@ -88,6 +93,10 @@ describe("updateTimeEntrySchema", () => {
 
   it('tarefaId: "" (LIMPAR) passa — a store, não o schema, decide o que fazer', () => {
     expect(updateTimeEntrySchema.safeParse({ tarefaId: "" }).success).toBe(true);
+  });
+
+  it('metaId: "" (LIMPAR) passa — desvincula a meta', () => {
+    expect(updateTimeEntrySchema.safeParse({ metaId: "" }).success).toBe(true);
   });
 });
 
@@ -158,6 +167,7 @@ describe("rowTo — fronteira com o Postgres", () => {
     usuario_email: "a@gta.com",
     descricao: "Revisão de proposta",
     tarefa_id: null,
+    meta_id: null,
     cliente: "Cliente X",
     categoria: "Orçamentos",
     tags: [],
@@ -189,6 +199,14 @@ describe("rowTo — fronteira com o Postgres", () => {
 
   it("tarefa_id presente é preservado", () => {
     expect(rowTo(linha({ tarefa_id: "tarefa-123" })).tarefaId).toBe("tarefa-123");
+  });
+
+  it("meta_id null vira undefined (lançamento fora das metas)", () => {
+    expect(rowTo(linha({ meta_id: null })).metaId).toBeUndefined();
+  });
+
+  it("meta_id presente é preservado", () => {
+    expect(rowTo(linha({ meta_id: "meta-123" })).metaId).toBe("meta-123");
   });
 
   it("tags null (linha antiga) vira array vazio, não crasha", () => {

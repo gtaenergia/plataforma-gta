@@ -18,6 +18,11 @@ describe("merecePush", () => {
     }
   });
 
+  it("libera o encerramento do expediente e o planejamento da semana", () => {
+    expect(merecePush("expediente_encerrado")).toBe(true);
+    expect(merecePush("expediente_planejamento")).toBe(true);
+  });
+
   it("libera os avisos da verificação de tarefas", () => {
     // A tarefa entregue espera alguém agir; a devolvida volta para a fila
     // de quem executa. Os dois pedem ação de uma pessoa.

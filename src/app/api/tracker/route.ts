@@ -3,6 +3,7 @@ import { getCurrentUser } from "@/lib/session";
 import { temPermissao } from "@/lib/rbac/resolve";
 import { getTrackerStore } from "@/lib/tracker/store";
 import { createTimeEntrySchema, startTimeEntrySchema } from "@/lib/tracker/types";
+import { resolverVinculoMeta } from "@/lib/tracker/vinculo";
 
 export const runtime = "nodejs";
 
@@ -34,11 +35,40 @@ export async function GET(req: Request) {
 }
 
 /**
+ * Com meta, a tarefa sai da meta — a enviada é ignorada — e cliente e
+ * categoria saem da tarefa só quando chegam vazios: a meta avulsa mantém o
+ * cliente digitado. Sem meta, o lançamento é gravado como veio (atividade
+ * avulsa, como antes).
+ */
+async function comVinculo<T extends { metaId?: string; tarefaId?: string; cliente: string; categoria: string }>(
+  dados: T,
+  donoEmail: string,
+  inicioIso: string,
+): Promise<{ dados: T } | { recusa: NextResponse }> {
+  if (!dados.metaId) return { dados: { ...dados, metaId: undefined } };
+  const v = await resolverVinculoMeta({ metaId: dados.metaId, donoEmail, inicioIso });
+  if ("error" in v) return { recusa: NextResponse.json({ error: v.error }, { status: v.status }) };
+  return {
+    dados: {
+      ...dados,
+      metaId: v.metaId,
+      tarefaId: v.tarefaId,
+      cliente: dados.cliente || v.cliente,
+      categoria: dados.categoria || v.categoria,
+    },
+  };
+}
+
+/**
  * Cria um lançamento. Com `fim` no corpo = lançamento manual completo; sem
  * `fim` = inicia um cronômetro (o servidor grava `inicio = agora`).
  * Só pode haver UM cronômetro rodando por usuário — se já houver um, ele é
  * parado automaticamente no exato instante em que este começa (sem lacuna
  * nem sobreposição), o mesmo comportamento do Clockify ao trocar de tarefa.
+ * Param-se todos os abertos, não só o mais recente: é o que desfaz o par de
+ * cronômetros que dois inícios simultâneos deixariam.
+ * O vínculo com a meta é conferido ANTES de parar o anterior: um início
+ * recusado não pode deixar a pessoa sem cronômetro nenhum.
  */
 export async function POST(req: Request) {
   const me = await getCurrentUser();
@@ -59,7 +89,9 @@ export async function POST(req: Request) {
     if (!parsed.success) {
       return NextResponse.json({ error: "Dados inválidos.", issues: parsed.error.flatten() }, { status: 422 });
     }
-    const entrada = await store.create({ ...parsed.data, usuarioEmail: me.email });
+    const v = await comVinculo(parsed.data, me.email, parsed.data.inicio);
+    if ("recusa" in v) return v.recusa;
+    const entrada = await store.create({ ...v.dados, usuarioEmail: me.email });
     return NextResponse.json({ entrada }, { status: 201 });
   }
 
@@ -68,10 +100,11 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Dados inválidos.", issues: parsed.error.flatten() }, { status: 422 });
   }
   const agora = new Date().toISOString();
+  const v = await comVinculo(parsed.data, me.email, agora);
+  if ("recusa" in v) return v.recusa;
 
-  const rodando = await store.getRodando(me.email);
-  if (rodando) await store.update(rodando.id, { fim: agora });
+  await store.pararRodando(me.email, agora);
 
-  const entrada = await store.create({ ...parsed.data, usuarioEmail: me.email, inicio: agora });
+  const entrada = await store.create({ ...v.dados, usuarioEmail: me.email, inicio: agora });
   return NextResponse.json({ entrada }, { status: 201 });
 }

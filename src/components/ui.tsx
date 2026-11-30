@@ -87,8 +87,10 @@ export function Marca({ tone = "slate", children, className = "" }: { tone?: Ton
  * `tone` pinta o valor (ex.: margem boa/ruim) quando não está em destaque.
  */
 export function Kpi({ label, value, destaque, tone, className = "" }: { label: ReactNode; value: ReactNode; destaque?: boolean; tone?: "green" | "amber" | "red"; className?: string }) {
-  const toneCls = tone === "green" ? "text-green-600 dark:text-green-400"
-    : tone === "amber" ? "text-amber-600 dark:text-amber-400"
+  // Verde e âmbar em `-700` no tema claro: em `-600` sobre o cartão branco
+  // davam 3,3:1 e 3,2:1, abaixo dos 4,5 da WCAG AA. O vermelho `-600` já passa.
+  const toneCls = tone === "green" ? "text-green-700 dark:text-green-400"
+    : tone === "amber" ? "text-amber-700 dark:text-amber-400"
     : tone === "red" ? "text-red-600 dark:text-red-400"
     : "text-gta-navy dark:text-slate-100";
   return (

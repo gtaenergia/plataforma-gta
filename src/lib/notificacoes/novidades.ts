@@ -20,6 +20,13 @@ export interface Novidade {
 
 export const NOVIDADES: Novidade[] = [
   {
+    slug: "expediente-metas-do-dia-2026-11",
+    titulo: "Novidade: Expediente, com as metas do dia",
+    mensagem:
+      "Apontamentos passa a se chamar Expediente e ganha a aba Metas do dia, que substitui a planilha de controle de demanda enviada no grupo. No primeiro dia útil, monte a semana em Semana → Planejar a semana e envie o planejamento: ele vira a referência da semana. Até o fim do dia do envio (ou da segunda-feira, se o envio for antes), o planejamento ainda pode ser ajustado livremente; depois disso, mudar uma meta de dia pede o motivo — e cancelar uma meta pede sempre. As horas são lançadas na própria meta, com o cronômetro iniciado nela, e a tarefa, o cliente e a categoria vêm da meta; o lançamento sem meta continua permitido. Ao fim do dia, indique o que foi realizado de cada meta — o que ficar parcial ou não realizado pede observação e plano de ação, e a meta reprogramada aparece sozinha no dia escolhido — e encerre o expediente. Planejamento e encerramento chegam a quem acompanha a equipe, no sino e no celular.",
+    link: "/expediente",
+  },
+  {
     slug: "tarefas-verificacao-2026-11",
     titulo: "Tarefas: a conclusão agora passa por verificação",
     mensagem:

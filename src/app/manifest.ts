@@ -16,7 +16,7 @@ export default function manifest(): MetadataRoute.Manifest {
   return {
     name: "Plataforma GTA",
     short_name: "GTA",
-    description: "Plataforma interna da GTA Energia — propostas, orçamentos, tarefas e apontamentos",
+    description: "Plataforma interna da GTA Energia — propostas, orçamentos, tarefas e expediente",
     start_url: "/",
     display: "standalone",
     orientation: "portrait",

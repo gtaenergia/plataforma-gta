@@ -24,7 +24,7 @@ export const PERMISSOES = {
   "financeiro.ver": "Ver custo, markup e margem dos orçamentos",
   // A chave fica "tracker.*" por compatibilidade: ela está gravada nos cargos
   // (jsonb no banco) e renomear revogaria em silêncio quem já a tem.
-  "tracker.ver_equipe": "Ver os apontamentos de horas de outros usuários",
+  "tracker.ver_equipe": "Ver as metas e as horas de outros usuários e receber o encerramento do expediente da equipe",
   // CRM — a segunda ferramenta da conta. As chaves entram já com o nome
   // definitivo, ainda que as telas desta primeira entrega sejam esqueleto: uma
   // vez concedidas num cargo elas ficam gravadas em jsonb, e renomear depois
@@ -63,7 +63,7 @@ export const PERMISSOES_POR_MODULO: { modulo: string; chaves: PermissaoKey[] }[]
     chaves: ["servicos.editar", "propostas.gerar"],
   },
   {
-    modulo: "Apontamentos (registro de horas)",
+    modulo: "Expediente (metas e horas)",
     chaves: ["tracker.ver_equipe"],
   },
   {

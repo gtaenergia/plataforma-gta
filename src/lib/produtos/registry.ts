@@ -55,7 +55,7 @@ export const PRODUTOS: Produto[] = [
   {
     key: "operacoes",
     label: "Operações",
-    descricao: "Propostas, aprovações, tarefas, apontamentos e engenharia",
+    descricao: "Propostas, aprovações, tarefas, expediente e engenharia",
     home: "/",
     icone: Wrench,
     nav: [
@@ -63,7 +63,7 @@ export const PRODUTOS: Produto[] = [
       { href: "/propostas", label: "Propostas" },
       { href: "/aprovacoes", label: "Aprovações" },
       { href: "/tarefas", label: "Tarefas" },
-      { href: "/apontamentos", label: "Apontamentos" },
+      { href: "/expediente", label: "Expediente" },
       // Análise de risco (NBR 5419-2) e quadro de cargas (NBR 5410), por projeto.
       { href: "/engenharia", label: "Engenharia" },
     ],

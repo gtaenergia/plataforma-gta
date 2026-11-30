@@ -1,6 +1,18 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import type { Tone } from "@/components/ui";
+import { diaDaSemana, fmtDiaMes, somarDias } from "@/lib/capacidade/datas";
+import { RECUSA_CANCELAR_COM_CRONOMETRO, ordenarMetas } from "@/lib/expediente/regras";
+import {
+  ehYmdReal,
+  estaEncerrado,
+  type AlteracaoPlano,
+  type DiaExpediente,
+  type Meta,
+  type PlanoSemana,
+  type StatusMeta,
+} from "@/lib/expediente/types";
 import type { TimeEntry } from "@/lib/tracker/types";
 
 /** Helpers de data e busca compartilhados pelas abas do Tracker. */
@@ -114,6 +126,221 @@ export function useEntradas(desde: Date, ate: Date, usuario: string) {
   }, [recarregar]);
 
   return { entradas, carregando, erro, recarregar, setEntradas };
+}
+
+/** Cor de cada status de meta — a mesma no dia, na semana e no painel da equipe. */
+export const TOM_STATUS: Record<StatusMeta, Tone> = {
+  pendente: "slate",
+  completo: "green",
+  parcial: "amber",
+  nao_realizado: "red",
+  // Neutra como a pendente: cancelar com motivo não é falha, e a descrição
+  // riscada já distingue as duas.
+  cancelada: "slate",
+};
+
+/** "Sexta-feira, 16/10" */
+export function rotuloDia(dia: string): string {
+  const d = new Date(`${dia}T12:00:00`);
+  return `${DIA_SEMANA[d.getDay()]}, ${fmtDiaMes(dia)}`;
+}
+
+/** "Qui 29/10" — para "Qui 29/10 → Sex 30/10", onde o rótulo inteiro não cabe. */
+export function rotuloDiaCurto(dia: string): string {
+  return `${DIA_SEMANA_CURTO[new Date(`${dia}T12:00:00`).getDay()]} ${fmtDiaMes(dia)}`;
+}
+
+/**
+ * A "Nova data" sugerida ao mudar a meta de dia: o próximo dia com jornada que
+ * ainda não foi encerrado. `jornadas` só cobre a semana carregada; além dela,
+ * vale o dia útil — a sugestão é só o ponto de partida, e o servidor confere.
+ */
+export function proximoDiaComJornada(dia: string, jornadas: Record<string, number>, encerrados: ReadonlySet<string>): string {
+  for (let i = 1; i <= 14; i++) {
+    const d = somarDias(dia, i);
+    if (encerrados.has(d)) continue;
+    const jornada = jornadas[d];
+    if (jornada === undefined ? diaDaSemana(d) >= 1 && diaDaSemana(d) <= 5 : jornada > 0) return d;
+  }
+  return somarDias(dia, 1);
+}
+
+/** O que a tela oferece para uma meta aberta — ver `acoesDaMeta`. */
+export interface AcoesDaMeta {
+  /** Pendente, de hoje em diante e sem horas: pode ir para outro dia. */
+  podeMudarDia: boolean;
+  /** Por que a pendente não muda de dia, para o painel que só oferece cancelar. "" = muda, ou não é pendente. */
+  semMudarDia: string;
+  /**
+   * "excluir" = sai como antes; "cancelar" = protegida, só sai com motivo; null =
+   * protegida e já classificada: o caminho é o encerramento, e nenhum botão
+   * promete o que o servidor vai recusar.
+   */
+  remover: "excluir" | "cancelar" | null;
+  /**
+   * Por que o cancelamento ainda não pode ser confirmado: o cronômetro corre na
+   * meta. "" = pode. O botão continua lá — o painel diz o que fazer antes.
+   */
+  semCancelar: string;
+}
+
+/**
+ * As mesmas regras da rota de alteração e do DELETE, para a tela mostrar só os
+ * botões que funcionam. Com o cronômetro correndo, a meta já conta como tendo
+ * horas: o lançamento em andamento é dela. O servidor confere tudo de novo.
+ *
+ * `temLancamento`: existe lançamento ligado à meta, ainda que de 0 min. O
+ * servidor protege a meta pela EXISTÊNCIA do lançamento, e os minutos são
+ * arredondados — um cronômetro parado em 10 s dava "0 min", a tela oferecia
+ * Excluir e Mudar de dia, e o servidor recusava.
+ */
+export function acoesDaMeta(
+  meta: Meta,
+  noPlano: boolean,
+  minutos: number,
+  emAndamento: boolean,
+  hoje: string,
+  temLancamento = false,
+): AcoesDaMeta {
+  const comHoras = temLancamento || minutos > 0 || emAndamento;
+  const pendente = meta.status === "pendente";
+  const podeMudarDia = pendente && meta.dia >= hoje && !comHoras;
+  const semMudarDia =
+    !pendente || podeMudarDia
+      ? ""
+      : comHoras
+        ? "Esta meta tem horas apontadas e não muda de dia. Para concluí-la em outro dia, classifique-a como Parcial no encerramento e reprograme-a."
+        : "Metas de dias que já passaram não mudam de dia. Classifique a meta no encerramento desse dia e reprograme-a.";
+  const protegida = noPlano || comHoras;
+  return {
+    podeMudarDia,
+    semMudarDia,
+    remover: !protegida ? "excluir" : pendente ? "cancelar" : null,
+    semCancelar: pendente && emAndamento ? RECUSA_CANCELAR_COM_CRONOMETRO : "",
+  };
+}
+
+export interface DadosExpediente {
+  metas: Meta[];
+  dias: DiaExpediente[];
+  /** Envios de planejamento das semanas do período. */
+  semanas: PlanoSemana[];
+  /** Registro das alterações no planejamento com o dia de origem ou o de destino no período. */
+  alteracoes: AlteracaoPlano[];
+  /** E-mails que aparecem como linhas do painel da equipe. */
+  participantes: string[];
+  /** Jornada esperada, em minutos: e-mail → dia → minutos. */
+  jornadas: Record<string, Record<string, number>>;
+}
+
+const EXPEDIENTE_VAZIO: DadosExpediente = { metas: [], dias: [], semanas: [], alteracoes: [], participantes: [], jornadas: {} };
+
+/**
+ * Metas e encerramentos de um intervalo de dias [desde, ate). Mesmo contrato do
+ * `useEntradas`: `recarregar` depois de gravar, `setDados` para ajuste local.
+ */
+export function useExpediente(desde: string, ate: string, usuario: string) {
+  const [dados, setDados] = useState<DadosExpediente>(EXPEDIENTE_VAZIO);
+  const [carregando, setCarregando] = useState(true);
+  const [erro, setErro] = useState<string | null>(null);
+  /**
+   * De que período são os `dados` na tela. Ao trocar de semana eles continuam
+   * os da anterior até a resposta chegar, e o dia montado nesse meio-tempo
+   * nascia sem o registro — a justificativa gravada não entrava no campo.
+   */
+  const [carregado, setCarregado] = useState("");
+
+  const recarregar = useCallback(async () => {
+    setCarregando(true);
+    setErro(null);
+    try {
+      const qs = new URLSearchParams({ desde, ate, usuario });
+      const res = await fetch(`/api/expediente?${qs}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? "Falha ao carregar.");
+      setDados({ ...EXPEDIENTE_VAZIO, ...data });
+      setCarregado(`${desde}|${ate}|${usuario}`);
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : "Erro ao carregar as metas.");
+    } finally {
+      setCarregando(false);
+    }
+  }, [desde, ate, usuario]);
+
+  useEffect(() => {
+    recarregar();
+  }, [recarregar]);
+
+  return { dados, carregando, erro, recarregar, setDados, atual: carregado === `${desde}|${ate}|${usuario}` };
+}
+
+/**
+ * "Nova data" completa o bastante para gravar. O campo de data do navegador
+ * passa por anos intermediários enquanto se digita (0002, 0020, 0202…): gravar
+ * a cada tecla mandava esses valores e cada um voltava com "Dados inválidos.".
+ * Quem os barra é a data mínima (o dia seguinte): todo ano intermediário fica
+ * antes dela.
+ */
+export function dataCompletaParaGravar(valor: string, minimo: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test(valor) && valor >= minimo;
+}
+
+interface MetasDoDia {
+  /** De que pessoa e dia a resposta é — ver o comentário do hook. */
+  chave: string;
+  metas: Meta[];
+  encerrado: boolean;
+}
+
+/**
+ * As metas de UM dia de uma pessoa, para o campo "Meta" dos lançamentos.
+ *
+ * O dia muda enquanto a pessoa digita a data, e a resposta de um dia anterior
+ * pode chegar depois da do atual. Por isso a resposta carrega a chave de quem a
+ * pediu, e só vale a que bate com o dia pedido agora: sem isso, a lista podia
+ * oferecer as metas de terça para um lançamento de quarta, e o servidor
+ * recusaria o vínculo.
+ *
+ * `email` ou `dia` vazio (ou uma data incompleta) = nada a buscar. `encerrado`
+ * diz se o dia já foi encerrado: as metas dele não recebem horas sem reabrir.
+ */
+export function useMetasDoDia(email: string, dia: string) {
+  const chave = email && ehYmdReal(dia) ? `${email}|${dia}` : "";
+  const [dados, setDados] = useState<MetasDoDia>({ chave: "", metas: [], encerrado: false });
+  const [erro, setErro] = useState<string | null>(null);
+  const [versao, setVersao] = useState(0);
+
+  useEffect(() => {
+    if (!chave) return;
+    let valida = true;
+    setErro(null);
+    const qs = new URLSearchParams({ desde: dia, ate: somarDias(dia, 1), usuario: email });
+    fetch(`/api/expediente?${qs}`)
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error ?? "Falha ao carregar as metas do dia.");
+        if (!valida) return;
+        const metas: Meta[] = (data.metas ?? []).filter((m: Meta) => m.dia === dia);
+        const registro = (data.dias ?? []).find((d: DiaExpediente) => d.dia === dia);
+        setDados({ chave, metas: ordenarMetas(metas), encerrado: estaEncerrado(registro) });
+      })
+      .catch((e) => {
+        if (valida) setErro(e instanceof Error ? e.message : "Erro ao carregar as metas do dia.");
+      });
+    return () => {
+      valida = false;
+    };
+  }, [chave, email, dia, versao]);
+
+  const recarregar = useCallback(() => setVersao((v) => v + 1), []);
+  const atual = chave !== "" && dados.chave === chave;
+  return {
+    metas: atual ? dados.metas : [],
+    encerrado: atual && dados.encerrado,
+    carregando: chave !== "" && !atual && !erro,
+    erro,
+    recarregar,
+  };
 }
 
 /** Agrupa por uma chave e soma os minutos, maior primeiro. */

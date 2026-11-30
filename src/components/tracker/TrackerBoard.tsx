@@ -1,34 +1,65 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { BarChart3, CalendarDays, FileText, Timer } from "lucide-react";
+import { BarChart3, CalendarDays, FileText, ListChecks, Timer } from "lucide-react";
 import type { Task } from "@/lib/tasks/types";
+import { AbaMetas, type Modo } from "./AbaMetas";
 import { AbaTracker } from "./AbaTracker";
 import { AbaDashboard } from "./AbaDashboard";
 import { AbaRelatorios } from "./AbaRelatorios";
 import { AbaCalendario } from "./AbaCalendario";
 import type { Usuario } from "./comum";
+import { podeTrocarDeVista } from "./pendencias";
 
 /**
- * Casca do Tracker: abas (Tracker / Dashboard / Relatórios / Calendário) e o
- * filtro de usuário, que vale para todas elas. Cada aba busca os próprios
- * dados no período que ela controla.
+ * Casca do Expediente: abas (Metas do dia / Lançamentos / Dashboard /
+ * Relatórios / Calendário) e o filtro de usuário, que vale para todas elas.
+ * Cada aba busca os próprios dados no período que ela controla.
  */
 
-type Aba = "tracker" | "dashboard" | "relatorios" | "calendario";
+type Aba = "metas" | "tracker" | "dashboard" | "relatorios" | "calendario";
 
 const ABAS: { id: Aba; label: string; Icone: typeof Timer }[] = [
+  { id: "metas", label: "Metas do dia", Icone: ListChecks },
   { id: "tracker", label: "Lançamentos", Icone: Timer },
   { id: "dashboard", label: "Dashboard", Icone: BarChart3 },
   { id: "relatorios", label: "Relatórios", Icone: FileText },
   { id: "calendario", label: "Calendário", Icone: CalendarDays },
 ];
 
-export function TrackerBoard({ meEmail, podeVerEquipe }: { meEmail: string; podeVerEquipe: boolean }) {
-  const [aba, setAba] = useState<Aba>("tracker");
-  const [usuarioSelecionado, setUsuarioSelecionado] = useState(meEmail);
+export function TrackerBoard({
+  meEmail, meNome, podeVerEquipe, usuarioInicial, diaInicial, visaoInicial,
+}: {
+  meEmail: string;
+  meNome: string;
+  podeVerEquipe: boolean;
+  /** Vem do link do aviso de encerramento (`?usuario=`). */
+  usuarioInicial?: string;
+  /** Idem (`?dia=`). */
+  diaInicial?: string;
+  /** `?visao=semana` — o aviso de planejamento abre na semana. */
+  visaoInicial?: Modo;
+}) {
+  const [aba, setAba] = useState<Aba>("metas");
+  /**
+   * O dia de onde veio o atalho das Metas: Lançamentos abre na semana dele, e
+   * não na corrente — o "Vincular em Lançamentos" de sexta, visto na segunda,
+   * levava a uma semana sem nenhum dos lançamentos que prometia. A aba tocada
+   * diretamente volta à semana corrente.
+   */
+  const [diaLancamentos, setDiaLancamentos] = useState<string | undefined>(undefined);
+  const [usuarioSelecionado, setUsuarioSelecionado] = useState(usuarioInicial ?? meEmail);
   const [tarefas, setTarefas] = useState<Task[]>([]);
   const [usuarios, setUsuarios] = useState<Usuario[]>([]);
+
+  // O aviso pode ser aberto com a tela já carregada: só a URL muda, e o
+  // componente não remonta.
+  useEffect(() => {
+    if (usuarioInicial) {
+      setUsuarioSelecionado(usuarioInicial);
+      setAba("metas");
+    }
+  }, [usuarioInicial, diaInicial]);
 
   useEffect(() => {
     fetch("/api/tarefas").then((r) => r.json()).then((d) => setTarefas(d.tasks ?? [])).catch(() => {});
@@ -40,8 +71,8 @@ export function TrackerBoard({ meEmail, podeVerEquipe }: { meEmail: string; pode
 
   const nomeDe = useMemo(() => {
     const map = new Map(usuarios.map((u) => [u.email, u.name]));
-    return (email: string) => map.get(email) ?? email;
-  }, [usuarios]);
+    return (email: string) => (email === meEmail ? meNome : map.get(email) ?? email);
+  }, [usuarios, meEmail, meNome]);
 
   const mostrarUsuario = usuarioSelecionado !== meEmail;
 
@@ -54,7 +85,12 @@ export function TrackerBoard({ meEmail, podeVerEquipe }: { meEmail: string; pode
             <button
               key={id}
               type="button"
-              onClick={() => setAba(id)}
+              onClick={() => {
+                // Trocar de aba desmonta a anterior: texto não gravado nela pede confirmação.
+                if (aba !== id && !podeTrocarDeVista()) return;
+                setDiaLancamentos(undefined);
+                setAba(id);
+              }}
               aria-current={aba === id ? "page" : undefined}
               /* `inline-flex` explícito: o `gap-1.5` dependia do `.toque`, que
                  só existe dentro da media query de dedo. No desktop a aba
@@ -83,7 +119,9 @@ export function TrackerBoard({ meEmail, podeVerEquipe }: { meEmail: string; pode
               id="tracker-usuario"
               className="field-input w-full sm:!w-auto"
               value={usuarioSelecionado}
-              onChange={(e) => setUsuarioSelecionado(e.target.value)}
+              onChange={(e) => {
+                if (podeTrocarDeVista()) setUsuarioSelecionado(e.target.value);
+              }}
             >
               <option value={meEmail}>Eu ({nomeDe(meEmail)})</option>
               <option value="todos">Toda a equipe</option>
@@ -95,8 +133,26 @@ export function TrackerBoard({ meEmail, podeVerEquipe }: { meEmail: string; pode
         )}
       </div>
 
+      {aba === "metas" && (
+        <AbaMetas
+          meEmail={meEmail}
+          meNome={meNome}
+          usuarioSelecionado={usuarioSelecionado}
+          tarefas={tarefas}
+          nomeDe={nomeDe}
+          diaInicial={diaInicial}
+          visaoInicial={visaoInicial}
+          onVerPessoa={(email) => setUsuarioSelecionado(email)}
+          onIrParaLancamentos={(dia) => {
+            if (!podeTrocarDeVista()) return;
+            setDiaLancamentos(dia);
+            setAba("tracker");
+          }}
+        />
+      )}
       {aba === "tracker" && (
         <AbaTracker
+          diaInicial={diaLancamentos}
           meEmail={meEmail}
           usuarioSelecionado={usuarioSelecionado}
           tarefas={tarefas}

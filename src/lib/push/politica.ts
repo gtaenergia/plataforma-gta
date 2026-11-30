@@ -46,6 +46,15 @@ export const TIPOS_COM_PUSH: readonly string[] = [
   "crm_proposta_aprovada",
   "crm_cobranca_diaria",
   /*
+   * O encerramento do expediente substitui a planilha que cada pessoa postava
+   * no grupo do WhatsApp ao fim do dia — e aquela mensagem já vibrava. Chega só
+   * a quem acompanha a equipe, um por pessoa por dia; reencerrar o mesmo dia
+   * substitui o aviso no celular em vez de empilhar, porque o link é o mesmo.
+   */
+  "expediente_encerrado",
+  // O planejamento da semana: um por pessoa, no primeiro dia útil.
+  "expediente_planejamento",
+  /*
    * Segurança do Financeiro: alguém ganhou acesso ao caixa, teve a senha
    * redefinida, ou errou a senha do cadeado em sequência. É raro e exige que
    * um sócio olhe AGORA — esperar a pessoa abrir o sino seria tarde. O texto

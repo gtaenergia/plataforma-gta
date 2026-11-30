@@ -12,6 +12,15 @@ export interface TimeEntry {
   descricao: string;
   /** Vínculo opcional com uma Tarefa (src/lib/tasks). Ausente = lançamento avulso. */
   tarefaId?: string;
+  /**
+   * Meta do Expediente (src/lib/expediente) em que estas horas foram gastas.
+   * Ausente = atividade fora das metas (reunião, deslocamento, suporte rápido).
+   *
+   * Com meta, `tarefaId` deixa de ser escolha da tela e passa a vir da própria
+   * meta, conferido no servidor (ver `src/lib/tracker/vinculo.ts`): é o que
+   * mantém relatórios, painel de horas e prazos lendo a tarefa como antes.
+   */
+  metaId?: string;
   /** Cliente do lançamento — herdado da tarefa vinculada, ou texto livre se avulso. */
   cliente: string;
   categoria: string;
@@ -28,6 +37,8 @@ export interface TimeEntry {
 const camposBase = {
   descricao: z.string().trim().max(500).default(""),
   tarefaId: z.string().trim().max(100).optional(),
+  /** "" na edição desvincula (ver LIMPAR em store.ts). */
+  metaId: z.string().trim().max(100).optional(),
   cliente: z.string().trim().max(200).default(""),
   categoria: z.string().trim().max(100).default(""),
   tags: z.array(z.string().trim().max(40)).max(20).default([]),
