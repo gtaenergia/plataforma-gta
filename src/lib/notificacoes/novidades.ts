@@ -20,6 +20,13 @@ export interface Novidade {
 
 export const NOVIDADES: Novidade[] = [
   {
+    slug: "expediente-exportar-pdf-2026-11",
+    titulo: "Novidade: a semana do Expediente em PDF",
+    mensagem:
+      "Em Expediente → Metas do dia, a visão Semana ganhou o botão Exportar PDF. O arquivo mostra as metas planejadas na semana e a situação de cada uma até o momento da geração — concluída, parcial, não realizada, cancelada, levada para outra semana, pendente, em andamento ou prevista —, com as horas apontadas, as observações, os planos de ação, as metas não planejadas e as alterações no planejamento. Quem acompanha a equipe também pode exportar pelo painel Toda a equipe: o PDF começa com o resumo da equipe e traz cada pessoa em sua própria página.",
+    link: "/expediente?visao=semana",
+  },
+  {
     slug: "expediente-metas-do-dia-2026-11",
     titulo: "Novidade: Expediente, com as metas do dia",
     mensagem:

@@ -38,6 +38,7 @@ import {
 } from "@/lib/expediente/types";
 import type { Task } from "@/lib/tasks/types";
 import { formatarDuracao, type TimeEntry } from "@/lib/tracker/types";
+import { BotaoExportarPdf } from "./BotaoExportarPdf";
 import { AlteracaoMeta, BotoesMotivo, LinhaCancelada, MarcasDoPlano, SEM_CONEXAO_REATIVAR, type AcaoAlteracao } from "./AlteracaoMeta";
 import { NovaMeta } from "./NovaMeta";
 import { PainelEquipe } from "./PainelEquipe";
@@ -110,6 +111,7 @@ export function AbaMetas({
         onTrocarSemana={(n) => setDia(somarDias(desde, n * 7))}
         onEstaSemana={() => setDia(ymdLocal(new Date()))}
         nomeDe={nomeDe}
+        tarefas={tarefas}
         onVerPessoa={(email, d) => {
           setDia(d);
           setModo("dia");
@@ -198,16 +200,30 @@ function ExpedientePessoa({
             </button>
           )}
         </div>
-        <Segmented
-          className="self-start sm:self-auto"
-          value={modo}
-          onChange={setModo}
-          aria="Visão"
-          options={[
-            { value: "dia", label: "Dia" },
-            { value: "semana", label: "Semana" },
-          ]}
-        />
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          {/* Só na Semana, e não durante a montagem do planejamento: ali a grade some e pode haver rascunho. */}
+          {modo === "semana" && !planejando && (
+            <BotaoExportarPdf
+              // Outra semana ou pessoa: o estado ("Gerando…", erro) não passa para ela.
+              key={`${email}|${desde}`}
+              className="order-last sm:order-first"
+              segunda={desde}
+              usuario={email}
+              nomeDe={() => nome}
+              tarefas={tarefas}
+              desabilitado={!atual}
+            />
+          )}
+          <Segmented
+            value={modo}
+            onChange={setModo}
+            aria="Visão"
+            options={[
+              { value: "dia", label: "Dia" },
+              { value: "semana", label: "Semana" },
+            ]}
+          />
+        </div>
       </div>
 
       {souEu && semanaCorrente && modo === "dia" && !carregando && !plano && (

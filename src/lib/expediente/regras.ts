@@ -1043,10 +1043,88 @@ export interface CumprimentoPlanejado {
   porMotivo: Partial<Record<MotivoAlteracao, number>>;
 }
 
+/** O que aconteceu com um item do planejado até agora — ver `desfechosDoPlanejado`. */
+export interface DesfechoPlanejado {
+  /** O item da referência: o dia e a descrição como foram planejados. */
+  item: ItemPlano;
+  /**
+   * A meta em que o item está agora: a própria ou a última cópia reprogramada
+   * dentro da semana. null = levada para fora da semana (destino em `levadaPara`).
+   */
+  desfecho: Meta | null;
+  /** Os ids da cadeia na semana, da meta planejada à última cópia. Vazio quando levada para fora. */
+  cadeia: string[];
+  /** Alguma meta da cadeia ficou Completo — no dia planejado, em outro dia ou pela cópia. */
+  concluida: boolean;
+  /** O dia da meta da cadeia que ficou Completo; "" se não concluída. */
+  concluidaEm: Ymd | "";
+  /** O destino fora da semana; "" quando o item continua nela. */
+  levadaPara: Ymd | "";
+  /** O motivo que vale para a força maior: o do desfecho não concluído, ou o do registro da saída. */
+  motivo: MotivoAlteracao | "";
+  /** Não concluída por motivo externo: sai do denominador com `FORCA_MAIOR_SAI_DA_CONTA`. */
+  desconsiderada: boolean;
+}
+
+/**
+ * Item a item, o que aconteceu com o planejado da semana — a base do
+ * cumprimento do planejado e da exportação "planejado x realizado". Vale a
+ * própria meta ou a cópia reprogramada dela (a cadeia inteira dentro da semana)
+ * ficar Completo, em qualquer dia.
+ *
+ * Ficam fora, como dos números: os itens "Lançada por engano" e os retirados
+ * (a meta sumiu sem registro). null = semana sem referência.
+ */
+export function desfechosDoPlanejado(
+  plano: ReferenciaDaSemana | null | undefined,
+  metasDaSemana: Meta[],
+  alteracoes: AlteracaoPlano[],
+): DesfechoPlanejado[] | null {
+  if (!plano?.referenciaEm) return null;
+  const porId = new Map(metasDaSemana.map((m) => [m.id, m]));
+  // A cópia "Lançada por engano" não continua a cadeia: era a duplicata.
+  const copiaDe = new Map(
+    metasDaSemana.filter((m) => m.origemId && !(m.status === "cancelada" && m.motivo === MOTIVO_ENGANO)).map((m) => [m.origemId, m]),
+  );
+  const ids = new Set(plano.itens.map((i) => i.metaId));
+  const desfechos: DesfechoPlanejado[] = [];
+
+  for (const item of plano.itens) {
+    const meta = porId.get(item.metaId);
+    // A cópia cuja origem também é item já conta no item da origem, que segue a
+    // cadeia até ela. `fotografarSemana` não fotografa mais as duas, mas a
+    // referência gravada antes disso pode ter ambas — e a conta não pode passar
+    // a dizer "8 de 8" para 7 demandas.
+    if (meta && origensNaSemana(meta, metasDaSemana).some((id) => ids.has(id))) continue;
+    if (!meta) {
+      const mudanca = ultimoRegistro(alteracoes, item.metaId, "mudanca_dia");
+      if (!mudanca?.diaPara) continue; // retirada: sai da conta
+      desfechos.push({
+        item, desfecho: null, cadeia: [], concluida: false, concluidaEm: "", levadaPara: mudanca.diaPara,
+        motivo: mudanca.motivo, desconsiderada: !!mudanca.motivo && motivoExterno(mudanca.motivo),
+      });
+      continue;
+    }
+    if (meta.status === "cancelada" && meta.motivo === MOTIVO_ENGANO) continue;
+    let desfecho = meta;
+    const cadeia = [meta.id];
+    for (let copia = copiaDe.get(meta.id); copia && !cadeia.includes(copia.id); copia = copiaDe.get(copia.id)) {
+      cadeia.push(copia.id);
+      desfecho = copia;
+    }
+    const completa = cadeia.map((id) => porId.get(id)).find((m) => m?.status === "completo");
+    const motivo = desfecho.status === "cancelada" || exigePlano(desfecho.status) ? desfecho.motivo : "";
+    desfechos.push({
+      item, desfecho, cadeia, concluida: !!completa, concluidaEm: completa?.dia ?? "", levadaPara: "",
+      motivo, desconsiderada: !completa && !!motivo && motivoExterno(motivo),
+    });
+  }
+  return desfechos;
+}
+
 /**
  * Cumprimento do planejado: das metas da referência, quantas foram entregues na
- * semana. Vale a própria meta ou a cópia reprogramada dela (a cadeia inteira
- * dentro da semana) ficar Completo, em qualquer dia.
+ * semana (ver `desfechosDoPlanejado`).
  *
  * A não concluída por motivo externo — cancelada, levada para fora da semana ou
  * classificada com esse motivo no desfecho — é desconsiderada. Concluída nunca
@@ -1061,44 +1139,14 @@ export function cumprimentoDoPlanejado(
   metasDaSemana: Meta[],
   alteracoes: AlteracaoPlano[],
 ): CumprimentoPlanejado | null {
-  if (!plano?.referenciaEm) return null;
-  const porId = new Map(metasDaSemana.map((m) => [m.id, m]));
-  // A cópia "Lançada por engano" não continua a cadeia: era a duplicata.
-  const copiaDe = new Map(
-    metasDaSemana.filter((m) => m.origemId && !(m.status === "cancelada" && m.motivo === MOTIVO_ENGANO)).map((m) => [m.origemId, m]),
-  );
-  const r: CumprimentoPlanejado = { planejadas: 0, concluidas: 0, desconsideradas: 0, base: 0, porMotivo: {} };
-  const ids = new Set(plano.itens.map((i) => i.metaId));
-
-  for (const item of plano.itens) {
-    const meta = porId.get(item.metaId);
-    // A cópia cuja origem também é item já conta no item da origem, que segue a
-    // cadeia até ela. `fotografarSemana` não fotografa mais as duas, mas a
-    // referência gravada antes disso pode ter ambas — e a conta não pode passar
-    // a dizer "8 de 8" para 7 demandas.
-    if (meta && origensNaSemana(meta, metasDaSemana).some((id) => ids.has(id))) continue;
-    let concluida = false;
-    let motivo: MotivoAlteracao | "" = "";
-    if (!meta) {
-      const mudanca = ultimoRegistro(alteracoes, item.metaId, "mudanca_dia");
-      if (!mudanca?.diaPara) continue; // retirada: sai da conta
-      motivo = mudanca.motivo;
-    } else {
-      if (meta.status === "cancelada" && meta.motivo === MOTIVO_ENGANO) continue;
-      let desfecho = meta;
-      const vistas = new Set([meta.id]);
-      for (let copia = copiaDe.get(meta.id); copia && !vistas.has(copia.id); copia = copiaDe.get(copia.id)) {
-        vistas.add(copia.id);
-        desfecho = copia;
-      }
-      concluida = [...vistas].some((id) => porId.get(id)?.status === "completo");
-      if (desfecho.status === "cancelada" || exigePlano(desfecho.status)) motivo = desfecho.motivo;
-    }
-    r.planejadas++;
-    if (concluida) r.concluidas++;
-    else if (motivo && motivoExterno(motivo)) {
+  const desfechos = desfechosDoPlanejado(plano, metasDaSemana, alteracoes);
+  if (!desfechos) return null;
+  const r: CumprimentoPlanejado = { planejadas: desfechos.length, concluidas: 0, desconsideradas: 0, base: 0, porMotivo: {} };
+  for (const d of desfechos) {
+    if (d.concluida) r.concluidas++;
+    else if (d.desconsiderada && d.motivo) {
       r.desconsideradas++;
-      r.porMotivo[motivo] = (r.porMotivo[motivo] ?? 0) + 1;
+      r.porMotivo[d.motivo] = (r.porMotivo[d.motivo] ?? 0) + 1;
     }
   }
   r.base = r.planejadas - (FORCA_MAIOR_SAI_DA_CONTA ? r.desconsideradas : 0);

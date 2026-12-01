@@ -23,6 +23,8 @@ import {
   type MotivoAlteracao,
 } from "@/lib/expediente/types";
 import { formatarDuracao, type TimeEntry } from "@/lib/tracker/types";
+import type { Task } from "@/lib/tasks/types";
+import { BotaoExportarPdf } from "./BotaoExportarPdf";
 import { DIA_SEMANA_CURTO, addDias, rotuloDiaCurto, useEntradas, useExpediente, ymdLocal } from "./comum";
 
 /**
@@ -46,12 +48,14 @@ interface Celula {
 }
 
 export function PainelEquipe({
-  segunda, onTrocarSemana, onEstaSemana, nomeDe, onVerPessoa, onVerSemana,
+  segunda, onTrocarSemana, onEstaSemana, nomeDe, tarefas, onVerPessoa, onVerSemana,
 }: {
   segunda: Date;
   onTrocarSemana: (semanas: number) => void;
   onEstaSemana: () => void;
   nomeDe: (email: string) => string;
+  /** Para o nome da tarefa de cada meta no PDF. */
+  tarefas: Task[];
   onVerPessoa: (email: string, dia: string) => void;
   /** Abre a semana da pessoa na visão Semana. */
   onVerSemana: (email: string) => void;
@@ -162,19 +166,30 @@ export function PainelEquipe({
     <div className="space-y-6">
       {erro && <Alert tone="red">{erro}</Alert>}
 
-      <div className="flex flex-wrap items-center gap-2">
-        <button type="button" className="icon-btn" onClick={() => onTrocarSemana(-1)} aria-label="Semana anterior">
-          <ChevronLeft className="h-4 w-4" aria-hidden />
-        </button>
-        <span className="text-sm font-medium text-gta-navy dark:text-slate-100">
-          {fmtDiaMes(desde)} – {fmtDiaMes(somarDias(desde, 6))}
-        </span>
-        <button type="button" className="icon-btn" onClick={() => onTrocarSemana(1)} aria-label="Próxima semana">
-          <ChevronRight className="h-4 w-4" aria-hidden />
-        </button>
-        {!(hoje >= desde && hoje < ate) && (
-          <button type="button" className="btn-link text-xs" onClick={onEstaSemana}>Esta semana</button>
-        )}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" className="icon-btn" onClick={() => onTrocarSemana(-1)} aria-label="Semana anterior">
+            <ChevronLeft className="h-4 w-4" aria-hidden />
+          </button>
+          <span className="text-sm font-medium text-gta-navy dark:text-slate-100">
+            {fmtDiaMes(desde)} – {fmtDiaMes(somarDias(desde, 6))}
+          </span>
+          <button type="button" className="icon-btn" onClick={() => onTrocarSemana(1)} aria-label="Próxima semana">
+            <ChevronRight className="h-4 w-4" aria-hidden />
+          </button>
+          {!(hoje >= desde && hoje < ate) && (
+            <button type="button" className="btn-link text-xs" onClick={onEstaSemana}>Esta semana</button>
+          )}
+        </div>
+        <BotaoExportarPdf
+          key={desde}
+          className="self-start sm:self-auto"
+          segunda={desde}
+          usuario="todos"
+          nomeDe={nomeDe}
+          tarefas={tarefas}
+          desabilitado={carregando || pessoas.length === 0}
+        />
       </div>
 
       <KpiGrid>
