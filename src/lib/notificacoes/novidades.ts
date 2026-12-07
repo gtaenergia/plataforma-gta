@@ -20,6 +20,13 @@ export interface Novidade {
 
 export const NOVIDADES: Novidade[] = [
   {
+    slug: "expediente-editar-meta-planejamento-2026-12",
+    titulo: "Expediente: edição das metas no planejamento da semana",
+    mensagem:
+      "Em Expediente → Semana → Planejar a semana, cada meta incluída passou a ter o ícone de lápis, que abre a edição. Nela é possível corrigir a descrição, trocar a tarefa vinculada e alterar o último dia da meta de vários dias; com o campo Até vazio, a meta volta a ser de um dia só. A tarefa de uma meta que já tem horas apontadas não pode ser trocada.",
+    link: "/expediente?visao=semana",
+  },
+  {
     slug: "expediente-mais-livre-2026-12",
     titulo: "Expediente: encerramento livre e metas de vários dias",
     mensagem:

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useMemo, useRef, useState } from "react";
-import { Ban, CalendarClock, RotateCcw, Send, X } from "lucide-react";
+import { Ban, CalendarClock, Pencil, RotateCcw, Send, X } from "lucide-react";
 import { useAvisoNaoSalvo } from "@/components/useAvisoNaoSalvo";
 import { Alert, Marca, SectionCard } from "@/components/ui";
 import { diaDaSemana, somarDias } from "@/lib/capacidade/datas";
@@ -28,10 +28,12 @@ import {
   type Meta,
   type MotivoAlteracao,
   type PlanoSemana,
+  type UpdateMetaInput,
 } from "@/lib/expediente/types";
 import type { Task } from "@/lib/tasks/types";
 import type { TimeEntry } from "@/lib/tracker/types";
 import { AlteracaoMeta, LinhaCancelada, MarcasDoPlano, SEM_CONEXAO_REATIVAR, type AcaoAlteracao } from "./AlteracaoMeta";
+import { EdicaoMeta } from "./EdicaoMeta";
 import { NovaMeta } from "./NovaMeta";
 import { TOM_STATUS, acoesDaMeta, proximoDiaUtilAberto, rotuloDia, rotuloDiaCurto, textoPeriodo, ymdLocal } from "./comum";
 import { useEdicaoPendente } from "./pendencias";
@@ -78,7 +80,10 @@ export function PlanejamentoSemana({
   const [aviso, setAviso] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
   const [fimDeSemana, setFimDeSemana] = useState(false);
-  /** Dias com meta digitada e ainda não incluída, e painéis de alteração com rascunho. */
+  /**
+   * Rascunhos não gravados: "nova-<dia>" (meta digitada e ainda não incluída),
+   * "edicao-<id>" (edição aberta) e "alteracao-<id>" (mudar de dia ou cancelar).
+   */
   const [rascunhos, setRascunhos] = useState<ReadonlySet<string>>(new Set());
   useAvisoNaoSalvo(rascunhos.size > 0);
   useEdicaoPendente("planejamento", rascunhos.size > 0);
@@ -136,6 +141,22 @@ export function PlanejamentoSemana({
     return null;
   }
 
+  /** Grava a edição da meta; devolve a recusa do servidor, para o painel mostrá-la. */
+  async function editar(meta: Meta, patch: UpdateMetaInput): Promise<string | null> {
+    setErro(null);
+    try {
+      const res = await fetch(`/api/expediente/metas/${meta.id}`, {
+        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return data.error ?? "Não foi possível gravar a alteração.";
+    } catch {
+      return "Sem conexão com o servidor. A alteração não foi gravada.";
+    }
+    await recarregar();
+    return null;
+  }
+
   /** A cancelada volta a pendente; o motivo e o detalhe ficam no registro. */
   async function reativar(meta: Meta): Promise<string | null> {
     setErro(null);
@@ -149,10 +170,12 @@ export function PlanejamentoSemana({
   }
 
   async function enviar() {
-    // As chaves dos painéis de alteração começam com "alteracao-"; as outras
-    // são dias com uma meta digitada e não incluída — que sairia do envio calada.
-    const metaNaoIncluida = [...rascunhos].some((k) => !k.startsWith("alteracao-"));
+    // A meta digitada e não incluída sairia do envio calada; a edição aberta e
+    // não gravada também.
+    const metaNaoIncluida = [...rascunhos].some((k) => k.startsWith("nova-"));
     if (metaNaoIncluida && !confirm("Há uma meta digitada e não incluída. Enviar o planejamento sem ela?")) return;
+    const edicaoAberta = [...rascunhos].some((k) => k.startsWith("edicao-"));
+    if (edicaoAberta && !confirm("Há uma edição de meta não gravada. Enviar o planejamento sem ela?")) return;
     setErro(null);
     setAviso(null);
     setEnviando(true);
@@ -256,15 +279,19 @@ export function PlanejamentoSemana({
                         meta={m}
                         situacao={situacaoNoPlano(m, plano, hoje, alteracoes, metas)}
                         tarefa={tarefas.find((t) => t.id === m.tarefaId)}
+                        tarefas={tarefas}
+                        meEmail={meEmail}
                         aberto={aberto}
                         minutos={porMeta.get(m.id) ?? 0}
                         temLancamento={porMeta.has(m.id)}
                         hoje={hoje}
                         sugestao={proximoDiaUtilAberto(hoje > dia ? hoje : dia, encerrados)}
                         onExcluir={() => excluir(m)}
+                        onEditar={(patch) => editar(m, patch)}
                         onReativar={() => reativar(m)}
                         onAlterado={recarregar}
                         onRascunho={(tem) => marcarRascunho(`alteracao-${m.id}`, tem)}
+                        onRascunhoEdicao={(tem) => marcarRascunho(`edicao-${m.id}`, tem)}
                       />
                     ))}
                   </ul>
@@ -277,7 +304,7 @@ export function PlanejamentoSemana({
                     tarefas={tarefas}
                     meEmail={meEmail}
                     onAdicionar={(descricao, tarefaId, diaFim) => adicionar(dia, descricao, tarefaId, diaFim)}
-                    onRascunho={(tem) => marcarRascunho(dia, tem)}
+                    onRascunho={(tem) => marcarRascunho(`nova-${dia}`, tem)}
                   />
                 )}
               </SectionCard>
@@ -308,15 +335,19 @@ function janelaDoPlano(plano: PlanoSemana, fixa: boolean, hoje: string): string 
 }
 
 /**
- * Uma meta do planejamento, com os mesmos botões do dia — mudar de dia, excluir
- * ou, na meta protegida, cancelar — e o painel de alteração aberto sob ela.
+ * Uma meta do planejamento, com os mesmos botões do dia — mudar de dia, editar
+ * (descrição, tarefa e período), excluir ou, na meta protegida, cancelar — e o
+ * painel aberto sob ela.
  */
 function MetaDoPlano({
-  meta, situacao, tarefa, aberto, minutos, temLancamento, hoje, sugestao, onExcluir, onReativar, onAlterado, onRascunho,
+  meta, situacao, tarefa, tarefas, meEmail, aberto, minutos, temLancamento, hoje, sugestao,
+  onExcluir, onEditar, onReativar, onAlterado, onRascunho, onRascunhoEdicao,
 }: {
   meta: Meta;
   situacao: SituacaoNoPlano;
   tarefa?: Task;
+  tarefas: Task[];
+  meEmail: string;
   /** Dia aberto e de hoje em diante: só aí o planejamento mexe na meta. */
   aberto: boolean;
   minutos: number;
@@ -325,11 +356,16 @@ function MetaDoPlano({
   hoje: string;
   sugestao: string;
   onExcluir: () => Promise<string | null>;
+  /** Devolve a recusa do servidor, ou null quando gravou. */
+  onEditar: (patch: UpdateMetaInput) => Promise<string | null>;
   onReativar: () => Promise<string | null>;
   onAlterado: () => Promise<void>;
   onRascunho: (tem: boolean) => void;
+  onRascunhoEdicao: (tem: boolean) => void;
 }) {
   const [painel, setPainel] = useState<{ acao: AcaoAlteracao; aviso?: string } | null>(null);
+  // Um painel por vez: a edição e o mudar de dia/cancelar abrem no mesmo lugar.
+  const [editando, setEditando] = useState(false);
   const [recusa, setRecusa] = useState<string | null>(null);
   // Dois toques rápidos enviavam dois pedidos, e a recusa do segundo aparecia sob
   // a meta que o primeiro acabara de reativar. O ref barra o segundo toque antes
@@ -343,6 +379,7 @@ function MetaDoPlano({
 
   async function remover() {
     setRecusa(null);
+    setEditando(false);
     if (acoes.remover === "cancelar") {
       setPainel(painel?.acao === "cancelar" ? null : { acao: "cancelar" });
       return;
@@ -393,12 +430,24 @@ function MetaDoPlano({
             <button
               type="button"
               className="icon-btn icon-btn-neutro"
-              onClick={() => { setRecusa(null); setPainel(painel?.acao === "mudar_dia" ? null : { acao: "mudar_dia" }); }}
+              onClick={() => { setRecusa(null); setEditando(false); setPainel(painel?.acao === "mudar_dia" ? null : { acao: "mudar_dia" }); }}
               aria-label={`Mudar de dia a meta “${meta.descricao}”`}
               aria-expanded={painel?.acao === "mudar_dia"}
               title="Mudar de dia"
             >
               <CalendarClock className="h-4 w-4" aria-hidden />
+            </button>
+          )}
+          {aberto && !cancelada && (
+            <button
+              type="button"
+              className="icon-btn icon-btn-neutro"
+              onClick={() => { setRecusa(null); setPainel(null); setEditando(!editando); }}
+              aria-label={`Editar a meta “${meta.descricao}”`}
+              aria-expanded={editando}
+              title="Editar a meta"
+            >
+              <Pencil className="h-4 w-4" aria-hidden />
             </button>
           )}
           {aberto && !cancelada && acoes.remover === "cancelar" && (
@@ -420,6 +469,17 @@ function MetaDoPlano({
           )}
         </div>
       </div>
+      {editando && !cancelada && (
+        <EdicaoMeta
+          meta={meta}
+          tarefas={tarefas}
+          meEmail={meEmail}
+          temLancamento={temLancamento}
+          onGravar={onEditar}
+          onFechar={() => setEditando(false)}
+          onRascunho={onRascunhoEdicao}
+        />
+      )}
       {painel && (
         <AlteracaoMeta
           key={`${painel.acao}-${painel.aviso ?? ""}`}
