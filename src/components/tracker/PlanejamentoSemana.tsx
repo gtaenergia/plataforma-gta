@@ -4,7 +4,7 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { Ban, CalendarClock, RotateCcw, Send, X } from "lucide-react";
 import { useAvisoNaoSalvo } from "@/components/useAvisoNaoSalvo";
 import { Alert, Marca, SectionCard } from "@/components/ui";
-import { somarDias } from "@/lib/capacidade/datas";
+import { diaDaSemana, somarDias } from "@/lib/capacidade/datas";
 import {
   RECUSA_EXCLUIR_META_COM_HORAS,
   RECUSA_EXCLUIR_META_DO_PLANO,
@@ -19,6 +19,7 @@ import {
   type SituacaoNoPlano,
 } from "@/lib/expediente/regras";
 import {
+  ehVariosDias,
   estaEncerrado,
   motivoAlteracaoLabel,
   statusMetaLabel,
@@ -32,7 +33,7 @@ import type { Task } from "@/lib/tasks/types";
 import type { TimeEntry } from "@/lib/tracker/types";
 import { AlteracaoMeta, LinhaCancelada, MarcasDoPlano, SEM_CONEXAO_REATIVAR, type AcaoAlteracao } from "./AlteracaoMeta";
 import { NovaMeta } from "./NovaMeta";
-import { TOM_STATUS, acoesDaMeta, proximoDiaComJornada, rotuloDia, rotuloDiaCurto, ymdLocal } from "./comum";
+import { TOM_STATUS, acoesDaMeta, proximoDiaUtilAberto, rotuloDia, rotuloDiaCurto, textoPeriodo, ymdLocal } from "./comum";
 import { useEdicaoPendente } from "./pendencias";
 
 /**
@@ -45,17 +46,19 @@ import { useEdicaoPendente } from "./pendencias";
  * atualizar uma lista à parte.
  *
  * Enviado, o plano passa a valer como a referência da semana ("o planejado").
- * Até o fim do dia do envio ele continua livre; depois, mudar de dia e cancelar
- * pedem o motivo, e o que mudou aparece em "Alterações desde o envio".
+ * Até o fim do dia do envio ele continua livre; depois, o que mudou aparece em
+ * "Alterações desde o envio". O motivo da mudança é opcional.
+ *
+ * A meta de vários dias aparece no dia em que começa, com o período.
  */
 export function PlanejamentoSemana({
-  semana, metas, dias, jornadas, plano, alteracoes, entradas, tarefas, meEmail, editavel, planejando, setPlanejando, recarregar,
+  semana, metas, dias, plano, alteracoes, entradas, tarefas, meEmail, editavel, planejando, setPlanejando, recarregar,
 }: {
   /** Segunda-feira da semana. */
   semana: string;
+  /** As metas que começam na semana. */
   metas: Meta[];
   dias: DiaExpediente[];
-  jornadas: Record<string, number>;
   plano: PlanoSemana | null;
   alteracoes: AlteracaoPlano[];
   /** Lançamentos da semana: a meta com horas não muda de dia nem é excluída. */
@@ -102,15 +105,15 @@ export function PlanejamentoSemana({
   }, []);
 
   const todosDias = Array.from({ length: 7 }, (_, i) => somarDias(semana, i));
-  // Sábado, domingo e feriado só entram se tiverem jornada, metas — ou se a
-  // pessoa pedir: há semana em que se trabalha no sábado.
-  const diasVisiveis = todosDias.filter((d) => fimDeSemana || (jornadas[d] ?? 0) > 0 || metas.some((m) => m.dia === d));
+  // Sábado e domingo só entram se tiverem metas — ou se a pessoa pedir: há
+  // semana em que se trabalha no sábado.
+  const diasVisiveis = todosDias.filter((d) => fimDeSemana || (diaDaSemana(d) >= 1 && diaDaSemana(d) <= 5) || metas.some((m) => m.dia === d));
   const haDiasOcultos = diasVisiveis.length < todosDias.length;
 
-  async function adicionar(dia: string, descricao: string, tarefaId: string): Promise<boolean> {
+  async function adicionar(dia: string, descricao: string, tarefaId: string, diaFim: string): Promise<boolean> {
     setErro(null);
     const res = await fetch("/api/expediente/metas", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ dia, descricao, tarefaId }),
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ dia, descricao, tarefaId, diaFim }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -257,7 +260,7 @@ export function PlanejamentoSemana({
                         minutos={porMeta.get(m.id) ?? 0}
                         temLancamento={porMeta.has(m.id)}
                         hoje={hoje}
-                        sugestao={proximoDiaComJornada(dia, jornadas, encerrados)}
+                        sugestao={proximoDiaUtilAberto(hoje > dia ? hoje : dia, encerrados)}
                         onExcluir={() => excluir(m)}
                         onReativar={() => reativar(m)}
                         onAlterado={recarregar}
@@ -269,10 +272,11 @@ export function PlanejamentoSemana({
                 {aberto && (
                   <NovaMeta
                     idBase={`plano-${dia}`}
+                    dia={dia}
                     compacto
                     tarefas={tarefas}
                     meEmail={meEmail}
-                    onAdicionar={(descricao, tarefaId) => adicionar(dia, descricao, tarefaId)}
+                    onAdicionar={(descricao, tarefaId, diaFim) => adicionar(dia, descricao, tarefaId, diaFim)}
                     onRascunho={(tem) => marcarRascunho(dia, tem)}
                   />
                 )}
@@ -281,7 +285,7 @@ export function PlanejamentoSemana({
           })}
           {haDiasOcultos && (
             <button type="button" className="btn-link text-sm" onClick={() => setFimDeSemana(true)}>
-              Incluir os dias fora da jornada (sábado, domingo e feriados)
+              Incluir sábado e domingo
             </button>
           )}
         </div>
@@ -291,18 +295,16 @@ export function PlanejamentoSemana({
 }
 
 /**
- * O que a janela de montagem permite, dito no subtítulo: é a regra que muda o
- * que os botões pedem, e quem não a conhece estranha o motivo pedido no dia
- * seguinte ao envio. Na semana enviada antes da referência existir, o caminho
- * é reenviar.
+ * O que a janela de montagem permite, dito no subtítulo. Na semana enviada
+ * antes da referência existir, o caminho é reenviar.
  */
 function janelaDoPlano(plano: PlanoSemana, fixa: boolean, hoje: string): string {
   if (!plano.referenciaEm) return "Reenvie o planejamento para que ele passe a valer como o planejado da semana.";
-  if (fixa) return "As mudanças no plano pedem o motivo.";
+  if (fixa) return "As mudanças no plano ficam registradas em Alterações desde o envio.";
   const fim = fimDaMontagem(plano);
   const rotulo = rotuloDia(fim);
   const ate = fim === hoje ? "Até o fim de hoje" : `Até o fim de ${rotulo.charAt(0).toLowerCase()}${rotulo.slice(1)}`;
-  return `${ate}, o plano pode ser ajustado livremente; depois disso, as mudanças pedem o motivo.`;
+  return `${ate}, o plano pode ser ajustado sem registro; depois disso, as mudanças ficam registradas em Alterações desde o envio.`;
 }
 
 /**
@@ -374,6 +376,7 @@ function MetaDoPlano({
             {meta.descricao}
           </p>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
+            {ehVariosDias(meta) && <span className="hint">Vários dias: {textoPeriodo(meta)}</span>}
             {tarefa && <span className="hint">Tarefa: {tarefa.titulo}</span>}
             <MarcasDoPlano meta={meta} situacao={situacao} />
           </div>
@@ -425,7 +428,6 @@ function MetaDoPlano({
           podeMudarDia={acoes.podeMudarDia}
           semMudarDia={acoes.semMudarDia}
           semCancelar={acoes.semCancelar}
-          situacao={situacao}
           sugestao={sugestao}
           hoje={hoje}
           aviso={painel.aviso}
@@ -480,7 +482,7 @@ function AlteracoesDesdeOEnvio({ c }: { c: ComparacaoReferencia }) {
             <li key={l.chave} className="text-sm">
               <span className="text-gta-navy dark:text-slate-100">{l.descricao}</span>
               <span className="text-slate-700 dark:text-slate-300"> · {l.texto}</span>
-              {l.detalhe && <span className="block hint">Detalhe: {l.detalhe}</span>}
+              {l.detalhe && <span className="block hint">Motivo: {l.detalhe}</span>}
             </li>
           ))}
         </ul>

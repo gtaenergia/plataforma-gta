@@ -1,32 +1,25 @@
 import { describe, expect, it } from "vitest";
-import { CONFIG_CAPACIDADE_PADRAO, type ConfigCapacidade } from "../capacidade/types";
 import {
-  TOLERANCIA_HORARIO_MIN,
   conferirVinculoMeta,
   copiaTrabalhada,
   demandasDaSemana,
   diaEmSaoPaulo,
-  exigeJustificativaHorario,
   foraDasMetasDoDia,
   intervalosDoDia,
-  jornadaDoDia,
   limitesDoDia,
   metaParaRetomar,
   minutosApontados,
   minutosForaDasMetas,
   minutosPorMeta,
   ordenarMetas,
-  planejarReprogramacoes,
   resumirMetas,
   segundaDe,
   textoCumprimento,
   textoNotificacao,
   textoPlanejamento,
   textoResumo,
-  validarEncerramento,
-  type EntradaValidacao,
 } from "../expediente/regras";
-import type { Meta } from "../expediente/types";
+import { ehVariosDias, emAndamentoNoDia, fimDaMeta, metaNoDia, type Meta } from "../expediente/types";
 
 /**
  * As regras que substituem a planilha "Controle de demanda". Os exemplos saem
@@ -38,6 +31,7 @@ const meta = (over: Partial<Meta> = {}): Meta => ({
   id: "m1",
   usuarioEmail: "paulo@gta.com",
   dia: "2026-10-16",
+  diaFim: "",
   ordem: 1,
   descricao: "Fazer orçamento solar do Residencial Ipê",
   tarefaId: "",
@@ -55,50 +49,29 @@ const meta = (over: Partial<Meta> = {}): Meta => ({
   ...over,
 });
 
-const entrada = (over: Partial<EntradaValidacao> = {}): EntradaValidacao => ({
-  dia: "2026-10-16",
-  metas: [meta()],
-  minutosApontados: 480,
-  minutosJornada: 480,
-  justificativaHorario: "",
-  diasEncerrados: new Set(),
-  ...over,
-});
+describe("meta de vários dias", () => {
+  const tresDias = meta({ dia: "2026-10-14", diaFim: "2026-10-16", status: "pendente" });
 
-describe("jornadaDoDia", () => {
-  const config: ConfigCapacidade = {
-    ...CONFIG_CAPACIDADE_PADRAO,
-    pessoas: { "paulo@gta.com": { minutosPorDia: 360, diasUteis: [1, 2, 3, 4, 5, 6] } },
-    feriados: ["2026-10-12"],
-  };
-
-  it("usa a jornada própria da pessoa", () => {
-    expect(jornadaDoDia(config, "paulo@gta.com", "2026-10-13")).toBe(360); // terça
-    expect(jornadaDoDia(config, "paulo@gta.com", "2026-10-17")).toBe(360); // sábado está na jornada dele
+  it("o último dia é o diaFim; sem ele, ou antes do início, é o próprio dia", () => {
+    expect(fimDaMeta(tresDias)).toBe("2026-10-16");
+    expect(fimDaMeta(meta({ diaFim: "" }))).toBe("2026-10-16");
+    expect(fimDaMeta(meta({ dia: "2026-10-16", diaFim: "2026-10-15" }))).toBe("2026-10-16");
+    expect(ehVariosDias(tresDias)).toBe(true);
+    expect(ehVariosDias(meta({ diaFim: "2026-10-16" }))).toBe(false);
   });
 
-  it("cai no padrão da equipe para quem não tem ajuste", () => {
-    expect(jornadaDoDia(config, "outro@gta.com", "2026-10-13")).toBe(480);
-    expect(jornadaDoDia(config, "outro@gta.com", "2026-10-17")).toBe(0);
+  it("aparece em todos os dias do período, inclusive nas pontas", () => {
+    expect(["2026-10-13", "2026-10-14", "2026-10-15", "2026-10-16", "2026-10-17"].map((d) => metaNoDia(tresDias, d))).toEqual([
+      false, true, true, true, false,
+    ]);
   });
 
-  it("zera em domingo e feriado", () => {
-    expect(jornadaDoDia(config, "paulo@gta.com", "2026-10-18")).toBe(0);
-    expect(jornadaDoDia(config, "paulo@gta.com", "2026-10-12")).toBe(0);
-  });
-});
-
-describe("exigeJustificativaHorario", () => {
-  it("tolera a diferença pequena", () => {
-    expect(exigeJustificativaHorario(480 - TOLERANCIA_HORARIO_MIN, 480)).toBe(false);
-  });
-
-  it("exige quando a falta passa da tolerância", () => {
-    expect(exigeJustificativaHorario(480 - TOLERANCIA_HORARIO_MIN - 1, 480)).toBe(true);
-  });
-
-  it("dia sem jornada nunca exige", () => {
-    expect(exigeJustificativaHorario(0, 0)).toBe(false);
+  it("fica em andamento até a véspera do último dia; a cancelada, nunca", () => {
+    expect(emAndamentoNoDia(tresDias, "2026-10-14")).toBe(true);
+    expect(emAndamentoNoDia(tresDias, "2026-10-15")).toBe(true);
+    expect(emAndamentoNoDia(tresDias, "2026-10-16")).toBe(false);
+    expect(emAndamentoNoDia(meta({ status: "pendente" }), "2026-10-16")).toBe(false);
+    expect(emAndamentoNoDia({ ...tresDias, status: "cancelada" }, "2026-10-14")).toBe(false);
   });
 });
 
@@ -163,104 +136,6 @@ describe("intervalosDoDia", () => {
   });
 });
 
-describe("validarEncerramento", () => {
-  it("dia completo e dentro da jornada encerra sem pendências", () => {
-    expect(validarEncerramento(entrada())).toEqual([]);
-  });
-
-  it("não encerra dia sem meta", () => {
-    expect(validarEncerramento(entrada({ metas: [] }))).toHaveLength(1);
-  });
-
-  it("cobra a classificação da meta pendente", () => {
-    const p = validarEncerramento(entrada({ metas: [meta({ status: "pendente" })] }));
-    expect(p).toHaveLength(1);
-    expect(p[0].metaId).toBe("m1");
-  });
-
-  it("meta parcial sem nada preenchido devolve as três pendências de uma vez", () => {
-    const p = validarEncerramento(entrada({ metas: [meta({ status: "parcial" })] }));
-    expect(p.map((x) => x.mensagem)).toEqual([
-      expect.stringContaining("observação"),
-      expect.stringContaining("plano de ação"),
-      expect.stringContaining("reprogramada ou se aguarda terceiro"),
-    ]);
-  });
-
-  it("aceita o caso da planilha: parcial, aguardando o cliente", () => {
-    const m = meta({
-      status: "parcial",
-      observacao: "Feito considerando o consumo de setembro como a média de todos os meses.",
-      planoAcao: "Aguardando o cliente informar o consumo dos outros meses para fazer novo orçamento.",
-      encaminhamento: "aguardando",
-    });
-    expect(validarEncerramento(entrada({ metas: [m] }))).toEqual([]);
-  });
-
-  it("reprogramar exige data posterior ao dia", () => {
-    const base = { status: "nao_realizado" as const, observacao: "x", planoAcao: "y", encaminhamento: "reprogramar" as const };
-    expect(validarEncerramento(entrada({ metas: [meta({ ...base })] }))[0].mensagem).toContain("nova data");
-    expect(validarEncerramento(entrada({ metas: [meta({ ...base, reprogramadaPara: "2026-10-16" })] }))[0].mensagem).toContain(
-      "posterior a 16/10",
-    );
-    expect(validarEncerramento(entrada({ metas: [meta({ ...base, reprogramadaPara: "2026-10-19" })] }))).toEqual([]);
-  });
-
-  it("não reprograma para um dia já encerrado", () => {
-    const m = meta({ status: "parcial", observacao: "x", planoAcao: "y", encaminhamento: "reprogramar", reprogramadaPara: "2026-10-19" });
-    const p = validarEncerramento(entrada({ metas: [m], diasEncerrados: new Set(["2026-10-19"]) }));
-    expect(p[0].mensagem).toContain("19/10 já foi encerrado");
-  });
-
-  it("horário abaixo da jornada exige justificativa", () => {
-    const p = validarEncerramento(entrada({ minutosApontados: 360 }));
-    expect(p).toEqual([{ metaId: null, campo: "horario", mensagem: expect.stringContaining("6h") }]);
-    expect(validarEncerramento(entrada({ minutosApontados: 360, justificativaHorario: "Consulta médica à tarde." }))).toEqual([]);
-  });
-
-  it("encurta descrição longa na mensagem", () => {
-    const longa = "Atualizar orçamento solar do residencial Ipê, fazer orçamento para substituição das luminárias da Escola Horizonte";
-    const p = validarEncerramento(entrada({ metas: [meta({ descricao: longa, status: "pendente" })] }));
-    expect(p[0].mensagem).toContain("…”");
-    expect(p[0].mensagem).not.toContain("Escola Horizonte");
-  });
-
-  // Encerrado com o cronômetro correndo, a meta continuava a somar horas
-  // depois do relatório enviado.
-  it("não encerra com o cronômetro correndo numa meta do dia", () => {
-    expect(validarEncerramento(entrada({ metasEmAndamento: new Set(["m1"]) }))).toEqual([
-      {
-        metaId: "m1",
-        campo: "cronometro",
-        mensagem: "Pare o cronômetro da meta “Fazer orçamento solar do Residencial Ipê” antes de encerrar o expediente.",
-      },
-    ]);
-    expect(validarEncerramento(entrada({ metasEmAndamento: new Set(["outra"]) }))).toEqual([]);
-  });
-
-  describe("com a cópia reprogramada já trabalhada", () => {
-    const reprogramada = (reprogramadaPara: string) =>
-      meta({ status: "parcial", observacao: "x", planoAcao: "y", encaminhamento: "reprogramar", reprogramadaPara });
-    const copiasTrabalhadas = new Map([["m1", "2026-10-19"]]);
-
-    it("recusa outra data: a cópia não sai do lugar", () => {
-      const p = validarEncerramento(entrada({ metas: [reprogramada("2026-10-21")], copiasTrabalhadas }));
-      expect(p.map((x) => x.mensagem)).toEqual([
-        "A meta “Fazer orçamento solar do Residencial Ipê” já foi trabalhada em 19/10. Mantenha a reprogramação para essa data.",
-      ]);
-    });
-
-    // O dia da cópia normalmente já foi encerrado — e, antes, isso impedia de
-    // reencerrar o dia de origem sem trocar para uma data que nada aplicava.
-    it("aceita a data da própria cópia, mesmo com aquele dia encerrado", () => {
-      const p = validarEncerramento(
-        entrada({ metas: [reprogramada("2026-10-19")], copiasTrabalhadas, diasEncerrados: new Set(["2026-10-19"]) }),
-      );
-      expect(p).toEqual([]);
-    });
-  });
-});
-
 describe("copiaTrabalhada", () => {
   const copia = meta({ id: "c1", status: "pendente" });
 
@@ -271,90 +146,8 @@ describe("copiaTrabalhada", () => {
   });
 });
 
-describe("planejarReprogramacoes", () => {
-  const reprogramada = meta({
-    status: "parcial",
-    observacao: "x",
-    planoAcao: "y",
-    encaminhamento: "reprogramar",
-    reprogramadaPara: "2026-10-19",
-  });
-  const copia = (over: Partial<Meta> = {}) =>
-    meta({ id: "c1", dia: "2026-10-19", status: "pendente", origemId: "m1", reprogramadaDe: "2026-10-16", reprogramacoes: 1, ...over });
-
-  it("cria a cópia pendente no dia escolhido, no topo da lista", () => {
-    const plano = planejarReprogramacoes([reprogramada], []);
-    expect(plano.mover).toEqual([]);
-    expect(plano.remover).toEqual([]);
-    expect(plano.criar).toEqual([
-      expect.objectContaining({
-        dia: "2026-10-19",
-        ordem: 0,
-        status: "pendente",
-        descricao: reprogramada.descricao,
-        origemId: "m1",
-        reprogramadaDe: "2026-10-16",
-        reprogramacoes: 1,
-        observacao: "",
-        encaminhamento: "",
-      }),
-    ]);
-  });
-
-  it("conta a cadeia de adiamentos", () => {
-    const plano = planejarReprogramacoes([{ ...reprogramada, reprogramacoes: 2 }], []);
-    expect(plano.criar[0].reprogramacoes).toBe(3);
-  });
-
-  it("encerrar de novo não duplica a cópia", () => {
-    expect(planejarReprogramacoes([reprogramada], [copia()])).toEqual({ criar: [], mover: [], remover: [] });
-  });
-
-  it("move a cópia quando a data muda", () => {
-    const plano = planejarReprogramacoes([{ ...reprogramada, reprogramadaPara: "2026-10-21" }], [copia()]);
-    expect(plano.mover).toEqual([{ id: "c1", dia: "2026-10-21" }]);
-  });
-
-  it("apaga a cópia quando a meta deixa de ser reprogramada", () => {
-    const plano = planejarReprogramacoes([{ ...reprogramada, status: "completo" }], [copia()]);
-    expect(plano.remover).toEqual(["c1"]);
-  });
-
-  it("nunca mexe numa cópia em que já se trabalhou", () => {
-    const trabalhada = copia({ status: "completo" });
-    expect(planejarReprogramacoes([{ ...reprogramada, reprogramadaPara: "2026-10-21" }], [trabalhada])).toEqual({
-      criar: [],
-      mover: [],
-      remover: [],
-    });
-    expect(planejarReprogramacoes([{ ...reprogramada, status: "completo" }], [trabalhada]).remover).toEqual([]);
-  });
-
-  it("aguardando terceiro não gera cópia", () => {
-    const plano = planejarReprogramacoes([{ ...reprogramada, encaminhamento: "aguardando" }], []);
-    expect(plano.criar).toEqual([]);
-  });
-
-  // A cópia ainda pendente em que o cronômetro já correu: antes era movida
-  // (ou apagada) no reencerramento, e as horas ficavam numa meta de outro dia.
-  it("cópia pendente com horas apontadas conta como trabalhada", () => {
-    const comHoras = new Set(["c1"]);
-    expect(planejarReprogramacoes([{ ...reprogramada, reprogramadaPara: "2026-10-21" }], [copia()], comHoras)).toEqual({
-      criar: [],
-      mover: [],
-      remover: [],
-    });
-    expect(planejarReprogramacoes([{ ...reprogramada, status: "completo" }], [copia()], comHoras).remover).toEqual([]);
-  });
-
-  it("horas em OUTRA cópia não protegem esta", () => {
-    const plano = planejarReprogramacoes([{ ...reprogramada, reprogramadaPara: "2026-10-21" }], [copia()], new Set(["c9"]));
-    expect(plano.mover).toEqual([{ id: "c1", dia: "2026-10-21" }]);
-  });
-});
-
 describe("horas por meta", () => {
-  const meta20 = { usuarioEmail: "paulo@gta.com", dia: "2026-10-20", status: "pendente" as const };
+  const meta20 = { usuarioEmail: "paulo@gta.com", dia: "2026-10-20", diaFim: "", status: "pendente" as const };
   const vinculo = (over: Partial<Parameters<typeof conferirVinculoMeta>[0]> = {}) =>
     conferirVinculoMeta({ meta: meta20, donoEmail: "paulo@gta.com", inicio: "2026-10-20T12:00:00.000Z", diaEncerrado: false, ...over });
 
@@ -383,6 +176,22 @@ describe("horas por meta", () => {
     expect(vinculo({ inicio: "2026-10-22T12:00:00.000Z" })).toEqual({
       status: 422,
       error: "A meta escolhida é de 20/10; o lançamento começa em 22/10. Escolha uma meta do dia ou deixe sem meta.",
+    });
+  });
+
+  it("a meta de vários dias recebe horas em qualquer dia do período, e só nele", () => {
+    const periodo = { ...meta20, diaFim: "2026-10-22" };
+    expect(vinculo({ meta: periodo, inicio: "2026-10-21T12:00:00.000Z" })).toBeNull();
+    expect(vinculo({ meta: periodo, inicio: "2026-10-22T12:00:00.000Z" })).toBeNull();
+    expect(vinculo({ meta: periodo, inicio: "2026-10-23T12:00:00.000Z" })).toEqual({
+      status: 422,
+      error: "A meta escolhida é de 20/10 a 22/10; o lançamento começa em 23/10. Escolha uma meta do dia ou deixe sem meta.",
+    });
+    expect(vinculo({ meta: periodo, inicio: "2026-10-19T12:00:00.000Z" })?.status).toBe(422);
+    // O dia encerrado que vale é o último, onde o resultado fica.
+    expect(vinculo({ meta: periodo, inicio: "2026-10-21T12:00:00.000Z", diaEncerrado: true })).toEqual({
+      status: 409,
+      error: "O expediente de 22/10 está encerrado. Reabra-o para vincular horas às metas dele.",
     });
   });
 
@@ -526,7 +335,7 @@ describe("resumo e textos", () => {
     meta({ id: "c", status: "nao_realizado", encaminhamento: "reprogramar", reprogramadaPara: "2026-10-19", planoAcao: "Fazer na segunda." }),
   ];
 
-  it("conta por status e por encaminhamento", () => {
+  it("conta por status (e o encaminhamento dos registros antigos)", () => {
     expect(resumirMetas(metas)).toEqual({
       total: 3, completas: 1, parciais: 1, naoRealizadas: 1, pendentes: 0, canceladas: 0, reprogramadas: 1, aguardando: 1,
     });
@@ -538,12 +347,33 @@ describe("resumo e textos", () => {
     expect(textoCumprimento(resumirMetas([]))).toBe("Nenhuma meta registrada");
   });
 
-  it("monta o aviso para quem acompanha a equipe", () => {
-    expect(textoNotificacao("Paulo Souza", "2026-10-16", metas, 291, 480, false)).toEqual({
+  it("monta o aviso para quem acompanha a equipe, sem jornada", () => {
+    expect(textoNotificacao("Paulo Souza", "2026-10-16", metas, 291, false)).toEqual({
       titulo: "Expediente encerrado: Paulo Souza",
-      mensagem: "16/10 · 1 de 3 metas concluídas · 1 parcial · 1 não realizada · 4h 51min apontadas de 8h de jornada.",
+      mensagem: "16/10 · 1 de 3 metas concluídas · 1 parcial · 1 não realizada · 4h 51min apontadas.",
     });
-    expect(textoNotificacao("Paulo Souza", "2026-10-18", [meta()], 90, 0, true).titulo).toBe("Expediente atualizado: Paulo Souza");
+    expect(textoNotificacao("Paulo Souza", "2026-10-18", [meta()], 90, true).titulo).toBe("Expediente atualizado: Paulo Souza");
+  });
+
+  // O encerramento não exige mais o resultado: a meta sem resultado sai como
+  // pendente, e a de vários dias que continua conta à parte.
+  it("o aviso diz as pendentes e as metas de vários dias em andamento", () => {
+    const comPendencias = [
+      meta({ id: "a", status: "completo" }),
+      meta({ id: "p", status: "pendente" }),
+      meta({ id: "v", status: "pendente", dia: "2026-10-15", diaFim: "2026-10-19" }),
+    ];
+    expect(textoNotificacao("Paulo Souza", "2026-10-16", comPendencias, 60, false).mensagem).toBe(
+      "16/10 · 1 de 2 metas concluídas · 1 pendente · 1 em andamento (vários dias) · 1h apontadas.",
+    );
+    // Só a de vários dias, ainda em curso: nada de "Nenhuma meta registrada".
+    expect(textoNotificacao("Paulo Souza", "2026-10-16", [comPendencias[2]], 0, false).mensagem).toBe(
+      "16/10 · 1 em andamento (vários dias) · 0min apontadas.",
+    );
+    // No último dia, a meta de vários dias entra na conta como as outras.
+    expect(textoNotificacao("Paulo Souza", "2026-10-19", [comPendencias[2]], 0, false).mensagem).toBe(
+      "19/10 · 0 de 1 meta concluída · 1 pendente · 0min apontadas.",
+    );
   });
 
   it("gera o texto para colar no grupo", () => {
@@ -558,9 +388,21 @@ describe("resumo e textos", () => {
     });
     expect(texto).toContain("*Expediente — Paulo Souza — 16/10 (sexta-feira)*");
     expect(texto).toContain("Horário: 11:01 – 12:03 · 16:13 – 19:44 (4h 33min)");
-    expect(texto).toContain("Plano de ação: Cobrar o cliente. (aguardando terceiro)");
-    expect(texto).toContain("Plano de ação: Fazer na segunda. (reprogramada para 19/10)");
+    // Sem o encaminhamento: só o plano de ação escrito.
+    expect(texto).toContain("Plano de ação: Cobrar o cliente.\n");
+    expect(texto).toContain("Plano de ação: Fazer na segunda.");
+    expect(texto).not.toContain("reprogramada para");
+    expect(texto).not.toContain("aguardando terceiro");
     expect(texto).not.toContain("Observações de horário");
+  });
+
+  it("no resumo, a meta de vários dias aparece em andamento até o último dia", () => {
+    const base = { nome: "Paulo Souza", diaSemana: "quinta-feira", horario: "", minutosApontadosDia: 0, justificativaHorario: "" };
+    const longa = meta({ id: "v", status: "pendente", dia: "2026-10-15", diaFim: "2026-10-19", descricao: "Levantamento da subestação" });
+    expect(textoResumo({ ...base, dia: "2026-10-15", metas: [longa] })).toContain("• Levantamento da subestação — Em andamento até 19/10");
+    expect(textoResumo({ ...base, dia: "2026-10-19", metas: [{ ...longa, status: "completo" }] })).toContain(
+      "• Levantamento da subestação — Completo",
+    );
   });
 
   it("o resumo traz as horas de cada meta que recebeu horas", () => {

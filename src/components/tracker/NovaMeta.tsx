@@ -1,21 +1,26 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { somarDias } from "@/lib/capacidade/datas";
 import type { Task } from "@/lib/tasks/types";
 import { rotuloParaLancamento, tarefasParaLancamento } from "@/lib/tasks/selecao";
 
 /**
- * Formulário de uma meta nova: descrição + tarefa opcional. Usado no dia e em
- * cada dia do planejamento da semana — por isso o `idBase`, que mantém os
- * rótulos ligados ao campo certo quando há sete formulários na mesma tela.
+ * Formulário de uma meta nova: descrição, tarefa opcional e, para a meta que
+ * dura mais de um dia, o último dia ("Até"). Usado no dia e em cada dia do
+ * planejamento da semana — por isso o `idBase`, que mantém os rótulos ligados
+ * ao campo certo quando há sete formulários na mesma tela.
  */
 export function NovaMeta({
-  idBase, tarefas, meEmail, onAdicionar, onRascunho, compacto = false,
+  idBase, dia, tarefas, meEmail, onAdicionar, onRascunho, compacto = false,
 }: {
   idBase: string;
+  /** O dia de início da meta. */
+  dia: string;
   tarefas: Task[];
   meEmail: string;
-  onAdicionar: (descricao: string, tarefaId: string) => Promise<boolean>;
+  /** `diaFim` vazio = meta de um dia só. */
+  onAdicionar: (descricao: string, tarefaId: string, diaFim: string) => Promise<boolean>;
   /** A meta digitada e não incluída também se perde ao sair. */
   onRascunho: (temRascunho: boolean) => void;
   /** Sem a divisória de cima: dentro do cartão de um dia do planejamento. */
@@ -23,6 +28,7 @@ export function NovaMeta({
 }) {
   const [descricao, setDescricao] = useState("");
   const [tarefaId, setTarefaId] = useState("");
+  const [ate, setAte] = useState("");
   const [enviando, setEnviando] = useState(false);
   useEffect(() => onRascunho(descricao.trim().length > 0), [descricao, onRascunho]);
   // Ao sair da tela (enviar o planejamento, trocar de semana), o texto vai
@@ -46,9 +52,10 @@ export function NovaMeta({
     if (!descricao.trim()) return;
     setEnviando(true);
     try {
-      if (await onAdicionar(descricao.trim(), tarefaId)) {
+      if (await onAdicionar(descricao.trim(), tarefaId, ate > dia ? ate : "")) {
         setDescricao("");
         setTarefaId("");
+        setAte("");
       }
     } finally {
       setEnviando(false);
@@ -65,9 +72,9 @@ export function NovaMeta({
   return (
     <form
       onSubmit={enviar}
-      className={`grid grid-cols-1 gap-3 sm:grid-cols-6 ${compacto ? "mt-3" : "mt-4 border-t border-slate-100 pt-4 dark:border-slate-700"}`}
+      className={`grid grid-cols-1 gap-3 sm:grid-cols-6 lg:grid-cols-12 ${compacto ? "mt-3" : "mt-4 border-t border-slate-100 pt-4 dark:border-slate-700"}`}
     >
-      <div className="sm:col-span-3">
+      <div className="sm:col-span-6 lg:col-span-5">
         <label className="field-label" htmlFor={idBase}>Nova meta</label>
         <input
           id={idBase}
@@ -77,7 +84,7 @@ export function NovaMeta({
           onChange={(e) => setDescricao(e.target.value)}
         />
       </div>
-      <div className="sm:col-span-2">
+      <div className="sm:col-span-3 lg:col-span-3">
         <label className="field-label" htmlFor={`${idBase}-tarefa`}>Tarefa</label>
         <select id={`${idBase}-tarefa`} className="field-input" value={tarefaId} onChange={(e) => escolherTarefa(e.target.value)}>
           <option value="">Sem tarefa vinculada</option>
@@ -93,8 +100,21 @@ export function NovaMeta({
           )}
         </select>
       </div>
-      <div className="flex items-end">
-        <button type="submit" className="btn-primary w-full" disabled={enviando || !descricao.trim()}>Adicionar</button>
+      <div className="sm:col-span-2 lg:col-span-2">
+        {/* A meta que dura mais de um dia aparece em todos os dias do período; o resultado é indicado no último. */}
+        <label className="field-label" htmlFor={`${idBase}-ate`}>Até (opcional)</label>
+        <input
+          id={`${idBase}-ate`}
+          type="date"
+          className="field-input"
+          min={somarDias(dia, 1)}
+          value={ate}
+          onChange={(e) => setAte(e.target.value)}
+          title="Último dia, para a meta que dura mais de um dia"
+        />
+      </div>
+      <div className="flex items-end sm:col-span-1 lg:col-span-2">
+        <button type="submit" className="btn-primary w-full" disabled={enviando || !descricao.trim() || (ate !== "" && ate <= dia)}>Adicionar</button>
       </div>
     </form>
   );

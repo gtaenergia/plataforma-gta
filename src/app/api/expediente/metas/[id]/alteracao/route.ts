@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
-import { fmtDiaMes, somarDias } from "@/lib/capacidade/datas";
-import { RECUSA_CANCELAR_COM_CRONOMETRO, diaPlanejado, estaNoPlano, segundaDe } from "@/lib/expediente/regras";
+import { diasEntre, fmtDiaMes, somarDias } from "@/lib/capacidade/datas";
+import { RECUSA_CANCELAR_COM_CRONOMETRO, estaNoPlano, segundaDe } from "@/lib/expediente/regras";
 import { hojeEmSaoPaulo, origensDaMeta, sincronizarReferencia } from "@/lib/expediente/referencia";
 import { getExpedienteStore, type NovaAlteracao, type PatchMeta } from "@/lib/expediente/store";
-import { alteracaoMetaSchema, estaEncerrado, motivoExigeDetalhe } from "@/lib/expediente/types";
+import { alteracaoMetaSchema, ehVariosDias, estaEncerrado, fimDaMeta } from "@/lib/expediente/types";
 import { getCurrentUser } from "@/lib/session";
 import { getTrackerStore } from "@/lib/tracker/store";
 
@@ -17,15 +17,16 @@ const recusa = (status: number, error: string) => NextResponse.json({ error }, {
 const pareceId = (s: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
 
 /**
- * Mudar a meta de dia, cancelá-la ou reativá-la — as alterações por força maior.
+ * Mudar a meta de dia, cancelá-la ou reativá-la.
  *
- * Mudar o plano continua permitido, porque força maior acontece; o que muda é
- * que nada do que estava no plano some sem deixar o motivo registrado. Cada
- * chamada grava a meta e uma linha do registro de alterações de uma vez, com ou
- * sem referência. Sem aviso e sem aprovação (decisão de 26/10): a alteração
- * aparece no painel na hora e entra no aviso de encerramento do dia.
+ * Cada chamada grava a meta e uma linha do registro de alterações de uma vez,
+ * com ou sem referência — é o que quem acompanha vê no painel. O motivo é texto
+ * livre e opcional (decisão de 12/2026: sem lista de motivos e sem exigir
+ * motivo); chega em `detalhe`. Sem aviso e sem aprovação: a alteração aparece
+ * no painel na hora e entra no aviso de encerramento do dia.
  *
- * Só o dono, com o dia atual da meta aberto — a mesma regra da edição.
+ * Só o dono, com o dia da meta aberto — na meta de vários dias, o último, como
+ * na edição.
  */
 export async function POST(req: Request, ctx: Ctx) {
   const me = await getCurrentUser();
@@ -38,7 +39,7 @@ export async function POST(req: Request, ctx: Ctx) {
   if (meta.usuarioEmail.trim().toLowerCase() !== me.email.trim().toLowerCase()) {
     return recusa(403, "Somente o responsável pela meta pode alterá-la.");
   }
-  if (estaEncerrado(await store.getDia(meta.usuarioEmail, meta.dia))) {
+  if (estaEncerrado(await store.getDia(meta.usuarioEmail, fimDaMeta(meta)))) {
     return recusa(409, "Este dia já foi encerrado. Reabra o expediente para alterar as metas.");
   }
 
@@ -71,47 +72,41 @@ export async function POST(req: Request, ctx: Ctx) {
     patch = { status: "pendente", motivo: "", observacao: "" };
     registro = { ...base, tipo: "reativacao", diaPara: "", motivo: "", detalhe: "" };
   } else {
-    // A meta já classificada tem desfecho: o caminho é o encerramento, com a
-    // reprogramação — a regra de 20/10 não muda.
+    // A meta já classificada tem desfecho: mudar de dia ou cancelar reescreveria o resultado.
     if (meta.status !== "pendente") return recusa(409, "Somente metas pendentes podem mudar de dia ou ser canceladas.");
 
     if (entrada.acao === "cancelar") {
       if ((await getTrackerStore().getRodando(meta.usuarioEmail))?.metaId === meta.id) {
         return recusa(409, RECUSA_CANCELAR_COM_CRONOMETRO);
       }
-      if (!entrada.motivo) return recusa(422, "Informe o motivo do cancelamento.");
-      if (motivoExigeDetalhe(entrada.motivo) && !entrada.detalhe) return recusa(422, "Descreva o motivo.");
       patch = { status: "cancelada", motivo: entrada.motivo, observacao: entrada.detalhe };
       registro = { ...base, tipo: "cancelamento", diaPara: "", motivo: entrada.motivo, detalhe: entrada.detalhe };
     } else {
       const novoDia = entrada.dia;
       if (novoDia < hoje) return recusa(422, "A nova data não pode ser anterior a hoje.");
-      // O dia que passou se resolve no encerramento dele, com observação e
-      // plano de ação — mudar de dia ali apagaria o que ficou para trás.
+      // O dia que passou fica registrado como foi; para seguir com a meta em
+      // outros dias, estende-se o período dela.
       if (meta.dia < hoje) {
-        return recusa(
-          409,
-          "Metas de dias que já passaram não mudam de dia. Classifique a meta no encerramento desse dia e reprograme-a.",
-        );
+        return recusa(409, "Metas de dias que já passaram não mudam de dia. Para continuar a meta em outros dias, estenda o período dela.");
       }
       if (novoDia === meta.dia) return recusa(422, "Escolha uma data diferente da atual.");
-      if (estaEncerrado(await store.getDia(meta.usuarioEmail, novoDia))) {
-        return recusa(409, `O dia ${fmtDiaMes(novoDia)} já foi encerrado. Escolha outra data.`);
+      // A meta de vários dias muda inteira: o período anda junto, com a mesma duração.
+      const novoFim = ehVariosDias(meta) ? somarDias(fimDaMeta(meta), diasEntre(meta.dia, novoDia)) : "";
+      for (const d of novoFim ? [novoDia, novoFim] : [novoDia]) {
+        if (estaEncerrado(await store.getDia(meta.usuarioEmail, d))) {
+          return recusa(409, `O dia ${fmtDiaMes(d)} já foi encerrado. Escolha outra data.`);
+        }
       }
       // As horas pertencem ao dia em que foram trabalhadas (o vínculo é pelo
       // início): levada a outro dia, a meta separaria as horas do dia delas.
       if ((await getTrackerStore().metasComHoras([meta.id])).size > 0) {
-        return recusa(409, "Esta meta já tem horas apontadas. Classifique-a como Parcial no encerramento e reprograme-a.");
+        return recusa(409, "Esta meta já tem horas apontadas e não muda de dia. Para continuar em outros dias, estenda o período dela.");
       }
-      if (noPlano && novoDia !== diaPlanejado(meta, plano, hoje, registros) && !entrada.motivo) {
-        return recusa(422, "Informe o motivo: a meta faz parte do planejamento enviado.");
-      }
-      if (motivoExigeDetalhe(entrada.motivo) && !entrada.detalhe) return recusa(422, "Descreva o motivo.");
 
       // Para o fim do dia de destino: as metas que já estavam lá foram
       // ordenadas por quem as planejou, e a que chega não fura a fila.
       const doDestino = await store.listMetas({ usuarioEmail: meta.usuarioEmail, desde: novoDia, ate: somarDias(novoDia, 1) });
-      patch = { dia: novoDia, ordem: Math.max(0, ...doDestino.map((m) => m.ordem)) + 1 };
+      patch = { dia: novoDia, ...(novoFim ? { diaFim: novoFim } : {}), ordem: Math.max(0, ...doDestino.map((m) => m.ordem)) + 1 };
       registro = { ...base, tipo: "mudanca_dia", diaPara: novoDia, motivo: entrada.motivo, detalhe: entrada.detalhe };
     }
   }

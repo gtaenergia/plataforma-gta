@@ -5,9 +5,12 @@
  *
  * Cria uma equipe fictícia (Ana, Bruno e Carla), tarefas, horas
  * lançadas, a semana anterior inteira e a semana atual até hoje — com
- * encerramentos, metas parciais, reprogramadas e aguardando terceiro,
- * planejamentos enviados e um não enviado. As datas são relativas a hoje,
- * então o script serve em qualquer dia.
+ * encerramentos (um deles com meta ainda pendente), metas parciais, metas de
+ * vários dias, planejamentos enviados e um não enviado. As datas são relativas
+ * a hoje, então o script serve em qualquer dia.
+ *
+ * Segue o Expediente de 12/2026: sem jornada, sem reprogramação automática e
+ * com o motivo em texto livre e opcional.
  *
  * O planejado: a semana anterior tem a referência fixa, com uma meta cancelada,
  * uma remanejada e uma não planejada, todas com o registro de alterações; a
@@ -96,16 +99,6 @@ for (const p of EQUIPE) {
 }
 gravarJson("users.json", usuarios);
 
-// Jornada: Ana trabalha 6 h por dia (o turno partido da planilha); os
-// demais seguem o padrão da equipe (8 h, segunda a sexta).
-const settings = lerJson("settings.json", {});
-const plan = settings["equipe:planejamento"] ?? {};
-settings["equipe:planejamento"] = {
-  ...plan,
-  pessoas: { ...(plan.pessoas ?? {}), "ana@gta.com": { minutosPorDia: 360 } },
-};
-gravarJson("settings.json", settings);
-
 // ------------------------------------------------------------------ tarefas
 
 const TAREFAS = {
@@ -139,10 +132,12 @@ gravarJson("tasks.json", [...tarefasExistentes, ...tarefasSeed]);
 //   [descrição, chave da tarefa ("" = avulsa), resultado, extra?]
 // resultado: "c" completo · "p" parcial · "n" não realizado · "x" cancelada · "-" pendente
 // extra:
-//   parcial/não realizado: { obs, plano, para: deslocamento em dias | "aguardando", motivo? }
-//   cancelada: { hora, motivo, detalhe }
-//   mudar: { para: deslocamento em dias, hora, motivo, detalhe } — levada para
-//     outro dia antes de receber horas; o resultado vale no dia de destino
+//   parcial/não realizado: { obs, plano } — os dois opcionais
+//   cancelada: { hora, detalhe } — o motivo, em texto livre
+//   mudar: { para: deslocamento em dias, hora, detalhe } — levada para outro dia
+//     antes de receber horas; o resultado vale no dia de destino
+//   ate: n — meta de vários dias: vai até n dias depois; o resultado é o do
+//     último dia, e as horas caem em qualquer dia do período
 //   incluida: "HH:MM" — entrou no próprio dia, depois do envio: a "Não planejada"
 //
 // Uma faixa de horas é "HH:MM-HH:MM" (vai para as metas do dia, em rodízio),
@@ -163,22 +158,22 @@ const ROTEIRO = {
       { horas: ["09:02-12:32", "19:12-21:42"], encerra: "21:45", metas: [
         ["Orçamento solar do Residencial Ipê", "solar", "p", {
           obs: "Feito considerando o consumo de setembro como a média de todos os meses.",
-          plano: "Refazer com o histórico completo quando o cliente enviar as faturas.", para: 1 }],
+          plano: "Refazer com o histórico completo quando o cliente enviar as faturas." }],
         ["Finalizar as aulas de cabeamento estruturado", "", "c"],
       ] },
       { horas: ["11:01-12:03", "16:13-19:44"], encerra: "19:50", justificativa: "Manhã dedicada a consulta médica, com atestado.", metas: [
         ["Levantamento das luminárias da Escola Horizonte", "escola", "c"],
         ["Pedir as cotações aos fornecedores", "padaria", "n", {
-          obs: "Dois dos três fornecedores não responderam.", plano: "Cobrar por telefone na segunda-feira.", para: "aguardando",
-          motivo: "terceiros" }],
+          obs: "Dois dos três fornecedores não responderam.", plano: "Cobrar por telefone na segunda-feira." }],
       ] },
       // A apresentação começou a ser preparada e o cliente pediu para remarcar:
       // os 40 min ficam na meta cancelada, que por isso não pode ser excluída.
+      // A planilha ficou sem resultado, e o dia foi encerrado assim mesmo.
       { horas: ["08:00-08:50", ["08:50-09:30", 3], "13:30-18:00"], encerra: "18:05", metas: [
         ["Preparar as demandas da próxima semana", "", "c"],
-        ["Atualizar a planilha de controle de orçamentos", "", "c"],
+        ["Atualizar a planilha de controle de orçamentos", "", "-"],
         ["Apresentar o orçamento solar ao cliente", "solar", "x", {
-          hora: "09:35", motivo: "cliente", detalhe: "O cliente pediu para apresentar depois de enviar as faturas dos últimos 12 meses." }],
+          hora: "09:35", detalhe: "O cliente pediu para apresentar depois de enviar as faturas dos últimos 12 meses." }],
       ] },
     ],
     planoAnterior: { offset: 0, hora: "09:10" },
@@ -187,7 +182,8 @@ const ROTEIRO = {
         ["Cobrar as cotações dos fornecedores", "padaria", "c"],
         ["Fazer o orçamento de troca das luminárias da Escola Horizonte", "escola", "-"],
       ] },
-      { metas: [["Orçamento solar do Residencial Ipê com as faturas novas", "solar", "-"], ["Aulas de Revit — módulo 4", "", "-"]] },
+      // De terça a quinta: uma meta só, com o resultado na quinta.
+      { metas: [["Orçamento solar do Residencial Ipê com as faturas novas", "solar", "-", { ate: 2 }], ["Aulas de Revit — módulo 4", "", "-"]] },
       { metas: [["Revisar o orçamento da Escola Horizonte", "escola", "-"]] },
       { metas: [["Enviar os orçamentos da Padaria Modelo", "padaria", "-"]] },
       { metas: [["Preparar as demandas da próxima semana", "", "-"]] },
@@ -202,10 +198,9 @@ const ROTEIRO = {
       ] },
       { horas: ["08:10-12:00", ["13:20-14:00", "Suporte ao comercial por telefone"], "14:00-18:00"], encerra: "18:05", metas: [
         ["Gerar propostas de teste com a planilha", "automacao", "p", {
-          obs: "O modelo de proposta do carregador ainda não está mapeado.", plano: "Mapear os campos do modelo e gerar de novo.", para: 1 }],
+          obs: "O modelo de proposta do carregador ainda não está mapeado.", plano: "Mapear os campos do modelo e gerar de novo." }],
         ["Revisar os modelos de orçamento solar", "manual", "c"],
       ] },
-      // A primeira faixa vai para a cópia da parcial de terça, que abre o dia.
       { horas: ["08:00-09:10", ["09:10-10:20", 1], ["10:20-12:10", 3], ["13:30-17:30", 2]], encerra: "17:40", metas: [
         ["Reunião de alinhamento com a diretoria", "", "c"],
         ["Ajustar o gerador de propostas para o carregador", "automacao", "c"],
@@ -239,30 +234,25 @@ const ROTEIRO = {
         // Chuva desde a madrugada: a medição vai para quinta antes de começar, e
         // o encerramento de quarta conta "1 alteração no planejamento".
         ["Medição da resistividade do solo no Galpão Norte", "spda", "c", { mudar: {
-          para: 1, hora: "07:20", motivo: "clima", detalhe: "Chuva forte desde a madrugada; a medição pede o solo seco." } }],
+          para: 1, hora: "07:20", detalhe: "Chuva forte desde a madrugada; a medição pede o solo seco." } }],
         ["Análise de risco do SPDA por bloco", "spda", "c"],
         ["Memorial descritivo da Subestação Vale Verde", "memorial", "n", {
-          obs: "Faltam os dados do transformador, pedidos à distribuidora.", plano: "Retomar quando a distribuidora responder.", para: 2,
-          motivo: "terceiros" }],
+          obs: "Faltam os dados do transformador, pedidos à distribuidora.", plano: "Retomar quando a distribuidora responder." }],
       ] },
+      // Os desenhos vão de quinta a sexta: na quinta o aviso diz "em andamento",
+      // e o resultado é o de sexta.
       { horas: ["08:00-12:00", "13:00-17:15"], encerra: "17:20", metas: [
-        ["Desenhos do projeto SPDA", "spda", "p", {
-          obs: "O bloco B tem cobertura metálica e exige outra verificação.", plano: "Concluir a verificação do bloco B.", para: 1,
-          motivo: "tempo" }],
+        ["Desenhos do projeto SPDA", "spda", "c", { ate: 1 }],
       ] },
-      // Só herdadas: o SPDA de quinta é concluído; o memorial é adiado pela
-      // segunda vez e chega à semana atual como "Adiada 2 vezes".
-      { horas: ["08:00-12:00", "13:00-17:00"], encerra: "17:05", metas: [], herdadas: {
-        "Memorial descritivo da Subestação Vale Verde": ["n", {
-          obs: "A distribuidora ainda não enviou os dados do transformador.", plano: "Cobrar a distribuidora e retomar na segunda-feira.", para: 3,
-          motivo: "terceiros" }],
-      } },
+      { horas: ["08:00-12:00", "13:00-17:00"], encerra: "17:05", metas: [
+        ["Cobrar a distribuidora sobre os dados do transformador", "memorial", "c"],
+      ] },
     ],
     planoAnterior: { offset: 1, hora: "10:05" },
     atual: [
       { horas: ["08:00-12:00"], metas: [["Revisão final dos desenhos do SPDA", "spda", "-"]] },
       { metas: [["Entregar o projeto SPDA ao cliente", "spda", "-"]] },
-      { metas: [["Iniciar o projeto elétrico de baixa tensão", "", "-"]] },
+      { metas: [["Projeto elétrico de baixa tensão", "", "-", { ate: 2 }]] },
     ],
     planoAtual: { hora: "08:15" },
   },
@@ -287,7 +277,7 @@ function novaMeta(email, dia, ordem, descricao, chave, extra = {}) {
   const t = em(dia, "07:30");
   const meta = {
     id: uuid(), usuarioEmail: email, dia, ordem, descricao, tarefaId: chave ? idTarefa[chave] : "",
-    status: "pendente", observacao: "", motivo: "", planoAcao: "", encaminhamento: "", reprogramadaPara: "",
+    diaFim: "", status: "pendente", observacao: "", motivo: "", planoAcao: "", encaminhamento: "", reprogramadaPara: "",
     origemId: "", reprogramadaDe: "", reprogramacoes: 0, criadoEm: t, atualizadoEm: t, ...extra,
   };
   metas.push(meta);
@@ -295,6 +285,9 @@ function novaMeta(email, dia, ordem, descricao, chave, extra = {}) {
 }
 
 const STATUS = { c: "completo", p: "parcial", n: "nao_realizado", x: "cancelada", "-": "pendente" };
+
+/** O último dia da meta, como `fimDaMeta`. */
+const fimDe = (m) => (m.diaFim && m.diaFim > m.dia ? m.diaFim : m.dia);
 
 /** A cadeia de origem da meta dentro da semana dela, como `origensNaSemana`. */
 function origensNaSemana(meta) {
@@ -331,9 +324,9 @@ function registrar(meta, tipo, hora, { diaPara = "", motivo = "", detalhe = "" }
 }
 
 /** Mudar de dia: a meta mantém o id e vai para o fim do dia de destino. */
-function mudarDeDia(meta, { para, hora, motivo, detalhe }) {
+function mudarDeDia(meta, { para, hora, detalhe }) {
   const destino = somar(meta.dia, para);
-  registrar(meta, "mudanca_dia", hora, { diaPara: destino, motivo, detalhe });
+  registrar(meta, "mudanca_dia", hora, { diaPara: destino, detalhe });
   const ordens = metas.filter((m) => m.usuarioEmail === meta.usuarioEmail && m.dia === destino).map((m) => m.ordem);
   meta.ordem = Math.max(0, ...ordens) + 1;
   meta.dia = destino;
@@ -342,22 +335,13 @@ function mudarDeDia(meta, { para, hora, motivo, detalhe }) {
 function aplicarResultado(meta, codigo, extra = {}) {
   meta.status = STATUS[codigo];
   if (codigo === "x") {
-    // O detalhe do cancelamento fica em `observacao`, como na rota de alteração.
-    meta.motivo = extra.motivo;
-    meta.observacao = extra.detalhe;
-    registrar(meta, "cancelamento", extra.hora, { motivo: extra.motivo, detalhe: extra.detalhe });
+    // O motivo do cancelamento (texto livre) fica em `observacao`, como na rota de alteração.
+    meta.observacao = extra.detalhe ?? "";
+    registrar(meta, "cancelamento", extra.hora, { detalhe: extra.detalhe ?? "" });
     return;
   }
-  if (extra.motivo) meta.motivo = extra.motivo;
-  if (!extra.obs) return;
-  meta.observacao = extra.obs;
-  meta.planoAcao = extra.plano;
-  if (extra.para === "aguardando") {
-    meta.encaminhamento = "aguardando";
-  } else {
-    meta.encaminhamento = "reprogramar";
-    meta.reprogramadaPara = somar(meta.dia, extra.para);
-  }
+  meta.observacao = extra.obs ?? "";
+  meta.planoAcao = extra.plano ?? "";
 }
 
 const faixaDe = (h) => (Array.isArray(h) ? h[0] : h);
@@ -394,27 +378,27 @@ function minutosDe(horas) {
   }, 0);
 }
 
-const jornadaDe = (email, dia) => {
-  const dw = dataDe(dia).getDay();
-  if (dw === 0 || dw === 6) return 0;
-  return email === "ana@gta.com" ? 360 : 480;
-};
-
 const contagem = (n, singular, plural) => (n === 1 ? `1 ${singular}` : `${n} ${plural}`);
 
-/** O aviso segue `textoNotificacao`: as partes novas só aparecem quando há o que contar. */
+/**
+ * O aviso segue `textoNotificacao`: as partes só aparecem quando há o que
+ * contar, e a meta de vários dias que continua depois do dia conta à parte.
+ */
 function encerrar(email, nome, dia, hora, intervalos, metasDoDia, justificativa = "") {
   const minutos = minutosDe(intervalos);
   const encerradoEm = em(dia, hora);
   dias.push({
     usuarioEmail: email, dia, encerradoEm, encerramentos: 1, justificativaHorario: justificativa,
-    minutosApontados: minutos, minutosJornada: jornadaDe(email, dia), atualizadoEm: encerradoEm,
+    minutosApontados: minutos, minutosJornada: 0, atualizadoEm: encerradoEm,
   });
-  const vigentes = metasDoDia.filter((m) => m.status !== "cancelada");
+  const emCurso = metasDoDia.filter((m) => m.status !== "cancelada" && fimDe(m) > dia);
+  const doDia = metasDoDia.filter((m) => !emCurso.includes(m));
+  const vigentes = doDia.filter((m) => m.status !== "cancelada");
   const completas = vigentes.filter((m) => m.status === "completo").length;
   const parciais = vigentes.filter((m) => m.status === "parcial").length;
   const nao = vigentes.filter((m) => m.status === "nao_realizado").length;
-  const canceladas = metasDoDia.filter((m) => m.status === "cancelada" && m.motivo !== "engano").length;
+  const pendentes = vigentes.filter((m) => m.status === "pendente").length;
+  const canceladas = doDia.filter((m) => m.status === "cancelada" && m.motivo !== "engano").length;
   // Como `alteracoesEmOutrosDias`: só os registros feitos no plano, pelo último do
   // dia de cada meta que já não está nele; a que voltou ao dia planejado não conta.
   const ids = new Set(metasDoDia.map((m) => m.id));
@@ -424,19 +408,23 @@ function encerrar(email, nome, dia, hora, intervalos, metasDoDia, justificativa 
   const emOutrosDias = [...ultimo.values()].filter(
     (a) => !ids.has(a.metaId) && a.tipo !== "reativacao" && a.motivo !== "engano" && !(a.tipo === "mudanca_dia" && a.diaPara === planejadoDe(a.metaId)),
   ).length;
-  const imprevistos = vigentes.filter((m) => naoPlanejadas.has(m.id)).length;
+  const imprevistos = metasDoDia.filter((m) => m.status !== "cancelada" && naoPlanejadas.has(m.id)).length;
 
   const partes = [
-    `${ddmm(dia)} · ${vigentes.length === 0 ? "Nenhuma meta registrada"
-      : `${completas} de ${vigentes.length} ${vigentes.length === 1 ? "meta concluída" : "metas concluídas"}`}`,
+    vigentes.length === 0 && emCurso.length ? ddmm(dia)
+      : `${ddmm(dia)} · ${vigentes.length === 0 ? "Nenhuma meta registrada"
+        : `${completas} de ${vigentes.length} ${vigentes.length === 1 ? "meta concluída" : "metas concluídas"}`}`,
   ];
+  if (pendentes) partes.push(contagem(pendentes, "pendente", "pendentes"));
+  if (emCurso.length) partes.push(contagem(emCurso.length, "em andamento (vários dias)", "em andamento (vários dias)"));
   if (parciais) partes.push(parciais === 1 ? "1 parcial" : `${parciais} parciais`);
   if (nao) partes.push(nao === 1 ? "1 não realizada" : `${nao} não realizadas`);
   if (canceladas) partes.push(contagem(canceladas, "cancelada", "canceladas"));
   if (emOutrosDias) partes.push(contagem(emOutrosDias, "alteração no planejamento", "alterações no planejamento"));
   if (imprevistos) partes.push(contagem(imprevistos, "não planejada", "não planejadas"));
-  const h = (m) => (m % 60 ? `${Math.floor(m / 60)}h ${m % 60}min` : `${m / 60}h`);
-  partes.push(`${h(minutos)} apontadas de ${h(jornadaDe(email, dia))} de jornada`);
+  // Como `formatarDuracao`.
+  const h = (m) => (m < 60 ? `${m}min` : m % 60 ? `${Math.floor(m / 60)}h ${m % 60}min` : `${m / 60}h`);
+  partes.push(`${h(minutos)} apontadas`);
   avisos.push({
     id: uuid(), paraEmail: ACOMPANHA, tipo: "expediente_encerrado", titulo: `Expediente encerrado: ${nome}`,
     mensagem: partes.join(" · ") + ".", link: `/expediente?usuario=${encodeURIComponent(email)}&dia=${dia}`,
@@ -446,9 +434,7 @@ function encerrar(email, nome, dia, hora, intervalos, metasDoDia, justificativa 
 
 /**
  * O envio forma a referência, como na rota: as metas não canceladas do dia do
- * envio em diante (ver `fotografarSemana`). A cópia herdada só entra quando a
- * origem ficou antes do envio; com a origem também na referência, seriam dois
- * itens para a mesma demanda.
+ * envio em diante (ver `fotografarSemana`), pelo dia de início.
  */
 function enviarPlano(email, nome, segunda, dia, hora) {
   const daSemana = metas.filter(
@@ -495,7 +481,9 @@ for (const pessoa of EQUIPE) {
       const dia = somar(semana, i);
       const nascimento = em(diaEnvio && diaEnvio < dia ? diaEnvio : dia, "07:30");
       d.criadas = d.metas.map(([descricao, chave, codigo, extra = {}], j) => ({
-        meta: extra.incluida ? null : novaMeta(pessoa.email, dia, j + 1, descricao, chave, { criadoEm: nascimento, atualizadoEm: nascimento }),
+        meta: extra.incluida ? null : novaMeta(pessoa.email, dia, j + 1, descricao, chave, {
+          criadoEm: nascimento, atualizadoEm: nascimento, ...(extra.ate ? { diaFim: somar(dia, extra.ate) } : {}),
+        }),
         descricao, chave, ordem: j + 1, codigo, extra,
       }));
     });
@@ -515,27 +503,12 @@ for (const pessoa of EQUIPE) {
         aplicarResultado(c.meta, c.codigo, c.extra);
       }
 
-      // Herdadas: as reprogramadas de dias anteriores que caem aqui.
-      const herdadas = metas.filter((m) => m.usuarioEmail === pessoa.email && m.dia === dia && m.origemId);
-      // Sem roteiro próprio, a herdada de um dia que já passou foi concluída.
-      for (const h of herdadas) {
-        const roteiroHerdada = d.herdadas?.[h.descricao];
-        if (roteiroHerdada) aplicarResultado(h, ...roteiroHerdada);
-        else if (dia < HOJE) h.status = "completo";
-      }
-
-      const doDia = metas.filter((m) => m.usuarioEmail === pessoa.email && m.dia === dia).sort((a, b) => a.ordem - b.ordem);
+      // As metas do dia, com a de vários dias que está em andamento nele.
+      const doDia = metas
+        .filter((m) => m.usuarioEmail === pessoa.email && m.dia <= dia && fimDe(m) >= dia)
+        .sort((a, b) => (a.dia < b.dia ? -1 : a.dia > b.dia ? 1 : a.ordem - b.ordem));
       lancarHoras(pessoa.email, dia, d.horas ?? [], doDia, d.criadas);
       if (d.encerra && dia < HOJE) encerrar(pessoa.email, pessoa.name, dia, d.encerra, d.horas, doDia, d.justificativa);
-
-      // Cria as cópias das reprogramadas no dia escolhido.
-      for (const m of doDia) {
-        if (m.encaminhamento !== "reprogramar" || !m.reprogramadaPara) continue;
-        if (metas.some((x) => x.origemId === m.id)) continue;
-        novaMeta(pessoa.email, m.reprogramadaPara, 0, m.descricao, "", {
-          tarefaId: m.tarefaId, origemId: m.id, reprogramadaDe: m.dia, reprogramacoes: m.reprogramacoes + 1,
-        });
-      }
     });
   }
 }

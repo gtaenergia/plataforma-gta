@@ -1,7 +1,7 @@
 import { fmtDiaMes } from "@/lib/capacidade/datas";
 import { conferirVinculoMeta, type RecusaVinculo } from "@/lib/expediente/regras";
 import { getExpedienteStore } from "@/lib/expediente/store";
-import { estaEncerrado } from "@/lib/expediente/types";
+import { estaEncerrado, fimDaMeta } from "@/lib/expediente/types";
 import { getTaskStore } from "@/lib/tasks/store";
 
 /**
@@ -42,7 +42,8 @@ export async function resolverVinculoMeta(e: {
   const meta = pareceId(e.metaId) ? await store.getMeta(e.metaId) : null;
   if (!meta) return { status: 422, error: "Meta não encontrada." };
 
-  const registro = await store.getDia(meta.usuarioEmail, meta.dia);
+  // Na meta de vários dias vale o último dia (onde fica o resultado dela).
+  const registro = await store.getDia(meta.usuarioEmail, fimDaMeta(meta));
   const recusa = conferirVinculoMeta({
     meta, donoEmail: e.donoEmail, inicio: e.inicioIso, diaEncerrado: estaEncerrado(registro), jaVinculada: e.jaVinculada,
   });
@@ -70,7 +71,7 @@ export async function conferirDiaDaMeta(metaId: string, acao: "desvincular" | "a
   if (!pareceId(metaId)) return null;
   const store = getExpedienteStore();
   const meta = await store.getMeta(metaId);
-  if (!meta || !estaEncerrado(await store.getDia(meta.usuarioEmail, meta.dia))) return null;
+  if (!meta || !estaEncerrado(await store.getDia(meta.usuarioEmail, fimDaMeta(meta)))) return null;
   const para = acao === "desvincular" ? "desvincular horas das metas dele" : "alterar as horas das metas dele";
-  return { status: 409, error: `O expediente de ${fmtDiaMes(meta.dia)} está encerrado. Reabra-o para ${para}.` };
+  return { status: 409, error: `O expediente de ${fmtDiaMes(fimDaMeta(meta))} está encerrado. Reabra-o para ${para}.` };
 }

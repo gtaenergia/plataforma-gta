@@ -7,6 +7,8 @@ import { RECUSA_CANCELAR_COM_CRONOMETRO, ordenarMetas } from "@/lib/expediente/r
 import {
   ehYmdReal,
   estaEncerrado,
+  fimDaMeta,
+  metaNoDia,
   type AlteracaoPlano,
   type DiaExpediente,
   type Meta,
@@ -151,18 +153,32 @@ export function rotuloDiaCurto(dia: string): string {
 }
 
 /**
- * A "Nova data" sugerida ao mudar a meta de dia: o próximo dia com jornada que
- * ainda não foi encerrado. `jornadas` só cobre a semana carregada; além dela,
- * vale o dia útil — a sugestão é só o ponto de partida, e o servidor confere.
+ * A "Nova data" sugerida ao mudar a meta de dia: o próximo dia de segunda a
+ * sexta que ainda não foi encerrado. É só o valor inicial do campo — qualquer
+ * data pode ser escolhida. `encerrados` só cobre a semana carregada.
  */
-export function proximoDiaComJornada(dia: string, jornadas: Record<string, number>, encerrados: ReadonlySet<string>): string {
+export function proximoDiaUtilAberto(dia: string, encerrados: ReadonlySet<string>): string {
   for (let i = 1; i <= 14; i++) {
     const d = somarDias(dia, i);
     if (encerrados.has(d)) continue;
-    const jornada = jornadas[d];
-    if (jornada === undefined ? diaDaSemana(d) >= 1 && diaDaSemana(d) <= 5 : jornada > 0) return d;
+    if (diaDaSemana(d) >= 1 && diaDaSemana(d) <= 5) return d;
   }
   return somarDias(dia, 1);
+}
+
+/** "Seg 01/12 a Qua 03/12" — o período da meta de vários dias. */
+export function textoPeriodo(meta: Pick<Meta, "dia" | "diaFim">): string {
+  return `${rotuloDiaCurto(meta.dia)} a ${rotuloDiaCurto(fimDaMeta(meta))}`;
+}
+
+/** "dia 2 de 3" — em que ponto do período da meta está o dia. */
+export function diaDoPeriodo(meta: Pick<Meta, "dia" | "diaFim">, dia: string): string {
+  const total = diasEntre(meta.dia, fimDaMeta(meta)) + 1;
+  return `dia ${diasEntre(meta.dia, dia) + 1} de ${total}`;
+}
+
+function diasEntre(de: string, ate: string): number {
+  return Math.round((Date.parse(`${ate}T12:00:00Z`) - Date.parse(`${de}T12:00:00Z`)) / 86400000);
 }
 
 /** O que a tela oferece para uma meta aberta — ver `acoesDaMeta`. */
@@ -209,8 +225,8 @@ export function acoesDaMeta(
     !pendente || podeMudarDia
       ? ""
       : comHoras
-        ? "Esta meta tem horas apontadas e não muda de dia. Para concluí-la em outro dia, classifique-a como Parcial no encerramento e reprograme-a."
-        : "Metas de dias que já passaram não mudam de dia. Classifique a meta no encerramento desse dia e reprograme-a.";
+        ? "Esta meta já tem horas apontadas e não muda de dia. Para continuar em outros dias, estenda o período dela."
+        : "Metas de dias que já passaram não mudam de dia. Para continuar a meta em outros dias, estenda o período dela.";
   const protegida = noPlano || comHoras;
   return {
     podeMudarDia,
@@ -229,11 +245,9 @@ export interface DadosExpediente {
   alteracoes: AlteracaoPlano[];
   /** E-mails que aparecem como linhas do painel da equipe. */
   participantes: string[];
-  /** Jornada esperada, em minutos: e-mail → dia → minutos. */
-  jornadas: Record<string, Record<string, number>>;
 }
 
-const EXPEDIENTE_VAZIO: DadosExpediente = { metas: [], dias: [], semanas: [], alteracoes: [], participantes: [], jornadas: {} };
+const EXPEDIENTE_VAZIO: DadosExpediente = { metas: [], dias: [], semanas: [], alteracoes: [], participantes: [] };
 
 /**
  * Metas e encerramentos de um intervalo de dias [desde, ate). Mesmo contrato do
@@ -320,7 +334,8 @@ export function useMetasDoDia(email: string, dia: string) {
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.error ?? "Falha ao carregar as metas do dia.");
         if (!valida) return;
-        const metas: Meta[] = (data.metas ?? []).filter((m: Meta) => m.dia === dia);
+        // A meta de vários dias aparece em todos os dias dela.
+        const metas: Meta[] = (data.metas ?? []).filter((m: Meta) => metaNoDia(m, dia));
         const registro = (data.dias ?? []).find((d: DiaExpediente) => d.dia === dia);
         setDados({ chave, metas: ordenarMetas(metas), encerrado: estaEncerrado(registro) });
       })

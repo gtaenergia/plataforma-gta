@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { acoesDaMeta, proximoDiaComJornada } from "@/components/tracker/comum";
+import { acoesDaMeta, proximoDiaUtilAberto } from "@/components/tracker/comum";
 import {
   alteracoesEmOutrosDias,
   antecedencia,
@@ -13,7 +13,6 @@ import {
   metaProtegida,
   naoPlanejada,
   origensNaSemana,
-  planejarReprogramacoes,
   referenciaFixa,
   resumirMetas,
   situacaoNoPlano,
@@ -21,7 +20,6 @@ import {
   textoPlanejado,
   textoPlanejamento,
   textoResumo,
-  validarEncerramento,
 } from "../expediente/regras";
 import { sincronizarReferencia } from "../expediente/referencia";
 import type { ExpedienteStore } from "../expediente/store";
@@ -48,6 +46,7 @@ const meta = (over: Partial<Meta> = {}): Meta => ({
   id: "m1",
   usuarioEmail: "paulo@gta.com",
   dia: "2026-10-20",
+  diaFim: "",
   ordem: 1,
   descricao: "Vistoria na Escola Horizonte",
   tarefaId: "",
@@ -344,7 +343,8 @@ describe("cumprimentoDoPlanejado", () => {
     expect(cumprimentoDoPlanejado(p, metas.slice(0, 2), [])).toMatchObject({ planejadas: 1, concluidas: 0, base: 1 });
   });
 
-  it("a não concluída por motivo externo sai do denominador; tempo insuficiente e outro motivo continuam contando", () => {
+  // Desde 12/2026 não há força maior: nenhum motivo tira a meta planejada da conta.
+  it("toda meta planejada conta no denominador, qualquer que seja o motivo", () => {
     const p = plano([
       item("feita", "2026-10-20"),
       item("cancelada", "2026-10-21"),
@@ -367,9 +367,9 @@ describe("cumprimentoDoPlanejado", () => {
     expect(cumprimentoDoPlanejado(p, metas, alteracoes)).toEqual({
       planejadas: 6,
       concluidas: 1,
-      desconsideradas: 3,
-      base: 3,
-      porMotivo: { cliente: 1, clima: 1, terceiros: 1 },
+      desconsideradas: 0,
+      base: 6,
+      porMotivo: {},
     });
   });
 
@@ -444,26 +444,6 @@ describe("cancelada nos números do dia", () => {
     expect(resumirMetas([meta({ status: "adiada" as StatusMeta })])).toMatchObject({ total: 0, pendentes: 0 });
   });
 
-  it("encerra um dia só com metas canceladas, exigindo a justificativa de horário se faltar jornada", () => {
-    const base = { dia: "2026-10-22", metas: [meta({ status: "cancelada", motivo: "clima" })], justificativaHorario: "", diasEncerrados: new Set<string>() };
-    expect(validarEncerramento({ ...base, minutosApontados: 480, minutosJornada: 480 })).toEqual([]);
-    expect(validarEncerramento({ ...base, minutosApontados: 0, minutosJornada: 480 })).toEqual([
-      expect.objectContaining({ metaId: null, campo: "horario" }),
-    ]);
-  });
-
-  it("parcial com motivo externo continua exigindo observação, plano de ação e encaminhamento", () => {
-    const p = validarEncerramento({
-      dia: "2026-10-22",
-      metas: [meta({ status: "parcial", motivo: "clima" })],
-      minutosApontados: 480,
-      minutosJornada: 480,
-      justificativaHorario: "",
-      diasEncerrados: new Set(),
-    });
-    expect(p).toHaveLength(3);
-  });
-
   it("a cancelada não é demanda da semana", () => {
     expect(
       demandasDaSemana(
@@ -471,30 +451,6 @@ describe("cancelada nos números do dia", () => {
         [{ id: "t1", titulo: "Solar" }, { id: "t2", titulo: "Escola Horizonte" }],
       ),
     ).toEqual(["Escola Horizonte"]);
-  });
-});
-
-describe("reprogramação com alterações", () => {
-  const origem = meta({
-    id: "orig", dia: "2026-10-20", status: "parcial", observacao: "x", planoAcao: "y", encaminhamento: "reprogramar", reprogramadaPara: "2026-10-23",
-  });
-  const copia = meta({ id: "c1", dia: "2026-10-21", origemId: "orig", reprogramadaDe: "2026-10-20", reprogramacoes: 1 });
-
-  it("não move nem apaga a cópia pendente que tem registro de alteração", () => {
-    // A rota junta as cópias com horas e as com registro no mesmo conjunto.
-    const trabalhadas = new Set([registro({ metaId: "c1" }).metaId]);
-    expect(planejarReprogramacoes([origem], [copia], trabalhadas)).toEqual({ criar: [], mover: [], remover: [] });
-    expect(planejarReprogramacoes([{ ...origem, status: "completo" }], [copia], trabalhadas).remover).toEqual([]);
-  });
-
-  it("a cancelada não gera cópia e apaga a cópia intacta", () => {
-    const cancelada = { ...origem, status: "cancelada" as const, motivo: "cliente" as const };
-    expect(planejarReprogramacoes([cancelada], [])).toEqual({ criar: [], mover: [], remover: [] });
-    expect(planejarReprogramacoes([cancelada], [copia]).remover).toEqual(["c1"]);
-  });
-
-  it("a cópia criada nasce sem motivo", () => {
-    expect(planejarReprogramacoes([origem], []).criar[0]).toMatchObject({ motivo: "", status: "pendente" });
   });
 });
 
@@ -506,16 +462,16 @@ describe("alterações nos avisos", () => {
   ];
 
   it("o aviso de encerramento traz as partes novas só quando há o que contar", () => {
-    expect(textoNotificacao("Paulo Souza", "2026-10-22", metasDoDia, 480, 480, false, { alteracoes: 2, naoPlanejadas: 1 }).mensagem).toBe(
-      "22/10 · 1 de 1 meta concluída · 1 cancelada · 2 alterações no planejamento · 1 não planejada · 8h apontadas de 8h de jornada.",
+    expect(textoNotificacao("Paulo Souza", "2026-10-22", metasDoDia, 480, false, { alteracoes: 2, naoPlanejadas: 1 }).mensagem).toBe(
+      "22/10 · 1 de 1 meta concluída · 1 cancelada · 2 alterações no planejamento · 1 não planejada · 8h apontadas.",
     );
-    expect(textoNotificacao("G", "2026-10-22", metasDoDia.slice(0, 1), 480, 480, false, { alteracoes: 1, naoPlanejadas: 2 }).mensagem).toBe(
-      "22/10 · 1 de 1 meta concluída · 1 alteração no planejamento · 2 não planejadas · 8h apontadas de 8h de jornada.",
+    expect(textoNotificacao("G", "2026-10-22", metasDoDia.slice(0, 1), 480, false, { alteracoes: 1, naoPlanejadas: 2 }).mensagem).toBe(
+      "22/10 · 1 de 1 meta concluída · 1 alteração no planejamento · 2 não planejadas · 8h apontadas.",
     );
     // Sem nada novo, o texto é exatamente o de antes.
-    const antes = textoNotificacao("G", "2026-10-22", metasDoDia.slice(0, 1), 480, 480, false);
-    expect(textoNotificacao("G", "2026-10-22", metasDoDia.slice(0, 1), 480, 480, false, { alteracoes: 0, naoPlanejadas: 0 })).toEqual(antes);
-    expect(antes.mensagem).toBe("22/10 · 1 de 1 meta concluída · 8h apontadas de 8h de jornada.");
+    const antes = textoNotificacao("G", "2026-10-22", metasDoDia.slice(0, 1), 480, false);
+    expect(textoNotificacao("G", "2026-10-22", metasDoDia.slice(0, 1), 480, false, { alteracoes: 0, naoPlanejadas: 0 })).toEqual(antes);
+    expect(antes.mensagem).toBe("22/10 · 1 de 1 meta concluída · 8h apontadas.");
   });
 
   it("conta as metas de outros dias alteradas no dia, pelo último registro de cada uma", () => {
@@ -654,10 +610,10 @@ describe("o planejado nas telas", () => {
       naoPlanejadas: new Set(["a", "b"]),
       levadas: [{ metaId: "v", descricao: "Vistoria na Escola Horizonte", para: SEXTA, motivo: "clima", detalhe: "Chuva forte." }],
     });
-    expect(texto).toContain("• Laudo do SPDA — Cancelada · Solicitação do cliente\n  Observação: Pedido do gestor do contrato.");
+    expect(texto).toContain("• Laudo do SPDA — Cancelada · Solicitação do cliente\n  Motivo: Pedido do gestor do contrato.");
     // A cancelada não leva "Não planejada": já aparece como cancelada.
     expect(texto).toContain("• Orçamento das luminárias — Completo (2h 10min) · Não planejada");
-    expect(texto).toContain("• Vistoria na Escola Horizonte — Levada para 23/10 · Condição climática\n  Detalhe: Chuva forte.");
+    expect(texto).toContain("• Vistoria na Escola Horizonte — Levada para 23/10 · Condição climática\n  Motivo: Chuva forte.");
     // Sem nada disso, o texto é o de antes (a cancelada só mostra o status e o motivo dela).
     const semExtras = textoResumo({ ...base, metas: [base.metas[1]] });
     expect(textoResumo({ ...base, metas: [base.metas[1]], naoPlanejadas: new Set(), levadas: [] })).toBe(semExtras);
@@ -691,10 +647,9 @@ describe("botões da meta na tela", () => {
     expect(acoesDaMeta(meta({ dia: HOJE, status: "completo" }), false, 0, false, HOJE).remover).toBe("excluir");
   });
 
-  it("a nova data sugerida é o próximo dia com jornada e aberto", () => {
-    const jornadas = { "2026-10-23": 480, "2026-10-24": 0, "2026-10-25": 0 };
-    expect(proximoDiaComJornada(HOJE, jornadas, new Set())).toBe("2026-10-23");
-    // Sexta encerrada; sábado e domingo sem jornada; segunda fora da semana carregada vale como dia útil.
-    expect(proximoDiaComJornada(HOJE, jornadas, new Set(["2026-10-23"]))).toBe("2026-10-26");
+  it("a nova data sugerida é o próximo dia de segunda a sexta ainda aberto", () => {
+    expect(proximoDiaUtilAberto(HOJE, new Set())).toBe("2026-10-23");
+    // Sexta encerrada; sábado e domingo ficam de fora da sugestão (podem ser escolhidos no campo).
+    expect(proximoDiaUtilAberto(HOJE, new Set(["2026-10-23"]))).toBe("2026-10-26");
   });
 });

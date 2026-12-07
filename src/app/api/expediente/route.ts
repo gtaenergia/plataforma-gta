@@ -1,8 +1,6 @@
 import { NextResponse } from "next/server";
 import { somarDias } from "@/lib/capacidade/datas";
-import { getConfigCapacidade } from "@/lib/capacidade/config";
 import { getExpedienteStore } from "@/lib/expediente/store";
-import { jornadaDoDia } from "@/lib/expediente/regras";
 import { ehYmdReal } from "@/lib/expediente/types";
 import { getCurrentUser } from "@/lib/session";
 import { temPermissao } from "@/lib/rbac/resolve";
@@ -25,8 +23,11 @@ const JANELA_PARTICIPANTES_DIAS = 28;
  * Por padrão só os do usuário logado. Ver os de outra pessoa exige a mesma
  * permissão que ver as horas dela, `tracker.ver_equipe`: quem acompanha as
  * horas da equipe é quem acompanha as metas. `usuario=todos` pede a equipe
- * inteira e devolve também quem participa e a jornada de cada um em cada dia,
- * para o painel distinguir "não encerrou" de "não tinha expediente".
+ * inteira e devolve também quem participa.
+ *
+ * As metas incluem a de vários dias que começou antes do período e ainda está
+ * nele (`emAndamento`). A jornada não é mais devolvida: desde 12/2026 o
+ * Expediente não deduz jornada de trabalho.
  */
 export async function GET(req: Request) {
   const me = await getCurrentUser();
@@ -53,22 +54,15 @@ export async function GET(req: Request) {
 
   const store = getExpedienteStore();
   const [metas, dias, semanas, alteracoes] = await Promise.all([
-    store.listMetas({ usuarioEmail, desde, ate }),
+    store.listMetas({ usuarioEmail, desde, ate, emAndamento: true }),
     store.listDias({ usuarioEmail, desde, ate }),
     store.listSemanas({ usuarioEmail, desde, ate }),
     store.listAlteracoes({ usuarioEmail, desde, ate }),
   ]);
 
-  const config = await getConfigCapacidade();
   const emails = usuarioEmail
     ? [usuarioEmail]
     : [...new Set([...(await store.participantes(somarDias(desde, -JANELA_PARTICIPANTES_DIAS))), ...metas.map((m) => m.usuarioEmail)])].sort();
 
-  const listaDias: string[] = [];
-  for (let d = desde; d < ate; d = somarDias(d, 1)) listaDias.push(d);
-  const jornadas = Object.fromEntries(
-    emails.map((email) => [email, Object.fromEntries(listaDias.map((d) => [d, jornadaDoDia(config, email, d)]))]),
-  );
-
-  return NextResponse.json({ metas, dias, semanas, alteracoes, participantes: emails, jornadas });
+  return NextResponse.json({ metas, dias, semanas, alteracoes, participantes: emails });
 }

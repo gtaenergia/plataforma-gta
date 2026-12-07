@@ -23,7 +23,6 @@ interface RespostaExpediente {
   semanas: PlanoSemana[];
   alteracoes: AlteracaoPlano[];
   participantes: string[];
-  jornadas: Record<string, Record<string, number>>;
 }
 
 let logoGta: string | null = null;

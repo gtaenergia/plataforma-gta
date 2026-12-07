@@ -187,18 +187,19 @@ function resumoEquipe(r: RelatorioSemana): No[] {
       ),
     );
   }
-  if (e.atencao.length) {
-    out.push(h2("Pontos de atenção"));
+  if (e.pendentes.length) {
+    out.push(h2("Pendentes de dias passados"));
+    out.push(paragrafo("Metas cujo último dia já passou sem resultado indicado.", { fontSize: 8, color: COR.cinza }));
     out.push(
       tabela(
         ["Pessoa", "Dia", "Meta", "Situação"],
-        e.atencao.map((a) => [
+        e.pendentes.map((a) => [
           { text: a.nome, bold: true, color: COR.navy },
           { text: a.dia },
-          textoMeta(a.descricao, a.planoAcao ? [`Plano de ação: ${a.planoAcao}`] : []),
+          textoMeta(a.descricao, []),
           selo(a.selo),
         ]),
-        [18, 8, 54, 20],
+        [18, 16, 50, 16],
       ),
     );
   }
@@ -324,7 +325,7 @@ function secaoPessoa(s: SecaoPessoa, comTitulo: boolean, quebra: boolean): No[] 
         ["Registrada em", "Meta", "Alteração", "Motivo", "Antecedência"],
         s.alteracoes.map((a) => [
           { text: a.quando },
-          textoMeta(a.descricao, a.detalhe ? [`Detalhe: ${a.detalhe}`] : []),
+          textoMeta(a.descricao, []),
           { text: a.mudanca },
           a.motivo ? { text: a.motivo } : vazio(),
           a.antecedencia ? selo(a.antecedencia) : vazio(),

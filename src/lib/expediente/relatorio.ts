@@ -1,4 +1,5 @@
 import { diaDaSemana, fmtDiaMes, somarDias } from "../capacidade/datas";
+import { ymdLocal } from "../tracker/dias";
 import { formatarDuracao, type TimeEntry } from "../tracker/types";
 import {
   alteracoesEmOutrosDias,
@@ -20,8 +21,12 @@ import {
   type DesfechoPlanejado,
 } from "./regras";
 import {
+  ehVariosDias,
+  emAndamentoNoDia,
   estaEncerrado,
   exigePlano,
+  fimDaMeta,
+  metaNoDia,
   motivoAlteracaoLabel,
   statusMetaLabel,
   type AlteracaoPlano,
@@ -41,6 +46,10 @@ import {
  * funções de `regras.ts`: o arquivo e a tela não podem dizer coisas diferentes
  * da mesma semana. O "planejado x situação atual" vem de `desfechosDoPlanejado`,
  * a mesma base do cumprimento do planejado.
+ *
+ * A meta de vários dias aparece em cada dia do período, com o resultado só no
+ * último; o planejado é das metas que começam na semana. A plataforma não deduz
+ * jornada: dia sem nada lançado não é cobrado.
  *
  * Tudo depende de um instante só (`agora`, o momento da geração). Datas e horas
  * seguem o relógio do navegador, como as telas (o horário do dia e o corte das
@@ -83,7 +92,7 @@ export interface LinhaNaoPlanejada {
 export interface LinhaMeta {
   descricao: string;
   cancelada: boolean;
-  /** "Tarefa: …", "Não planejada", "Reprogramada de 30/11", "Remanejada de …", "Planejado como: …". */
+  /** "Vários dias: …", "Tarefa: …", "Não planejada", "Reprogramada de 30/11", "Remanejada de …", "Planejado como: …". */
   marcas: string[];
   horas: string;
   selo: Selo;
@@ -107,8 +116,8 @@ export interface LinhaAlteracao {
   quando: string;
   descricao: string;
   mudanca: string;
+  /** O texto livre de quem alterou; nos registros antigos, também o motivo da lista. */
   motivo: string;
-  detalhe: string;
   antecedencia: Selo | null;
 }
 
@@ -148,7 +157,8 @@ export interface ResumoEquipe {
   }[];
   dias: { dia: Ymd; rotulo: string }[];
   situacao: { nome: string; celulas: CelulaEquipe[] }[];
-  atencao: { nome: string; dia: string; descricao: string; planoAcao: string; selo: Selo }[];
+  /** Metas cujo último dia já passou sem resultado indicado. */
+  pendentes: { nome: string; dia: string; descricao: string; selo: Selo }[];
 }
 
 export interface RelatorioSemana {
@@ -178,7 +188,6 @@ export interface EntradaRelatorio {
     dias: DiaExpediente[];
     semanas: PlanoSemana[];
     alteracoes: AlteracaoPlano[];
-    jornadas: Record<string, Record<string, number>>;
   };
   entradas: TimeEntry[];
   tarefas: { id: string; titulo: string }[];
@@ -221,12 +230,32 @@ const TOM_STATUS: Record<StatusMeta, TomRelatorio> = {
 
 const horas = (min: number) => (min > 0 ? formatarDuracao(min) : "—");
 
-/** "Reprogramada para 01/12" ou "Aguardando terceiro" — o encaminhamento da meta não concluída. */
-function encaminhamento(m: Meta): string {
-  if (!exigePlano(m.status)) return "";
-  if (m.encaminhamento === "reprogramar" && m.reprogramadaPara) return `Reprogramada para ${fmtDiaMes(m.reprogramadaPara)}`;
-  if (m.encaminhamento === "aguardando") return "Aguardando terceiro";
-  return "";
+/** Sábado ou domingo: só entram no relatório quando há algo neles. */
+const fimDeSemana = (dia: Ymd) => diaDaSemana(dia) === 0 || diaDaSemana(dia) === 6;
+
+/** "Seg 30/11 a Qua 02/12". */
+const periodoDaMeta = (m: Meta) => `${rotuloDiaCurto(m.dia)} a ${rotuloDiaCurto(fimDaMeta(m))}`;
+
+/** A meta começa na semana: é dela o planejado. */
+const comecaNaSemana = (m: Meta, segunda: Ymd) => m.dia >= segunda && m.dia < somarDias(segunda, 7);
+
+/** O resultado da meta conta na semana do último dia dela. */
+const terminaNaSemana = (m: Meta, segunda: Ymd) => fimDaMeta(m) >= segunda && fimDaMeta(m) < somarDias(segunda, 7);
+
+/** Dias até hoje (exclusive, com `antesDeHoje`) em que houve meta, horas ou encerramento. */
+function diasComAtividade(
+  email: string,
+  dias: Ymd[],
+  metas: Meta[],
+  registros: DiaExpediente[],
+  minutosNoDia: (email: string, dia: Ymd) => number,
+): Ymd[] {
+  return dias.filter(
+    (d) =>
+      metas.some((m) => m.usuarioEmail === email && metaNoDia(m, d)) ||
+      minutosNoDia(email, d) > 0 ||
+      registros.some((x) => x.usuarioEmail === email && x.dia === d && estaEncerrado(x)),
+  );
 }
 
 const juntar = (...p: (string | false | null | undefined)[]) => p.filter(Boolean).join(" · ");
@@ -245,16 +274,18 @@ function secaoPessoa(e: EntradaRelatorio, pessoa: { email: string; nome: string 
     const x = partes(iso);
     return x ? `${x.ddmm} às ${x.hora}` : "";
   };
-  const jornadas = e.dados.jornadas[pessoa.email] ?? {};
   const entradas = e.entradas.filter((x) => x.usuarioEmail === pessoa.email);
 
   const nomeTarefa = (id: string) => (id ? e.tarefas.find((t) => t.id === id)?.titulo ?? "" : "");
   const porMeta = minutosPorMeta(entradas, agora);
   const minutosDe = (id: string) => porMeta.get(id) ?? 0;
 
-  const comparacao = plano ? compararComReferencia(plano, metas, alteracoes) : null;
-  const cumprimento = cumprimentoDoPlanejado(plano, metas, alteracoes);
-  const desfechos = desfechosDoPlanejado(plano, metas, alteracoes);
+  // O planejado é das metas que começam na semana; a de vários dias que veio da
+  // semana anterior aparece nos dias dela, mas não no planejado desta.
+  const doPlano = metas.filter((m) => comecaNaSemana(m, segunda));
+  const comparacao = plano ? compararComReferencia(plano, doPlano, alteracoes) : null;
+  const cumprimento = cumprimentoDoPlanejado(plano, doPlano, alteracoes);
+  const desfechos = desfechosDoPlanejado(plano, doPlano, alteracoes);
 
   // ---- os dias, como na grade da semana
   const saidas = new Map<string, { descricao: string; texto: string }[]>();
@@ -266,7 +297,7 @@ function secaoPessoa(e: EntradaRelatorio, pessoa: { email: string; nome: string 
       texto: juntar(
         fora ? `Levada para ${rotuloDiaCurto(r.para)}, fora desta semana` : `Remanejada para ${rotuloDiaCurto(r.para)}`,
         motivoAlteracaoLabel(r.motivo),
-        r.detalhe,
+        r.detalhe && `Motivo: ${r.detalhe}`,
       ),
     });
     saidas.set(r.de, lista);
@@ -279,11 +310,13 @@ function secaoPessoa(e: EntradaRelatorio, pessoa: { email: string; nome: string 
     const encerrado = estaEncerrado(registro);
     const { intervalos, minutos: minutosLancados } = intervalosDoDia(entradas, dia, agora);
     const minutos = encerrado ? registro!.minutosApontados : minutosLancados;
-    const jornada = jornadas[dia] ?? 0;
-    const doDia = ordenarMetas(metas.filter((m) => m.dia === dia));
+    const doDia = ordenarMetas(metas.filter((m) => metaNoDia(m, dia)));
     const saidasDoDia = saidas.get(dia) ?? [];
-    // Fim de semana e feriado só aparecem quando há algo neles.
-    if (!(jornada > 0 || doDia.length || saidasDoDia.length || minutos > 0 || registro)) continue;
+    // Sábado e domingo só aparecem quando há algo neles.
+    if (fimDeSemana(dia) && !(doDia.length || saidasDoDia.length || minutos > 0 || registro)) continue;
+    // As horas de cada meta no dia, pelo início do lançamento (a régua do vínculo),
+    // no relógio das telas.
+    const porMetaNoDia = minutosPorMeta(entradas.filter((x) => ymdLocal(new Date(x.inicio)) === dia), agora);
 
     const situacao: Selo | null = encerrado
       ? { texto: "Encerrado", tom: "ok" }
@@ -293,53 +326,53 @@ function secaoPessoa(e: EntradaRelatorio, pessoa: { email: string; nome: string 
           ? { texto: "Em andamento", tom: "info" }
           : doDia.length
             ? { texto: "Não encerrado", tom: "alerta" }
-            : jornada ? { texto: "Sem registro", tom: "falha" } : null;
+            : null;
 
     diasDaSemana.push({
       dia,
       rotulo: rotuloDia(dia),
       situacao,
       horario: textoIntervalos(intervalos),
-      horas:
-        minutos > 0
-          ? `${formatarDuracao(minutos)}${jornada ? ` de ${formatarDuracao(jornada)} de jornada` : ""}`
-          : jornada
-            ? dia > hoje ? `Jornada de ${formatarDuracao(jornada)}` : `Nenhuma hora apontada (jornada de ${formatarDuracao(jornada)})`
-            : "",
+      horas: minutos > 0 ? formatarDuracao(minutos) : "",
       justificativa: registro?.justificativaHorario ?? "",
-      metas: doDia.map((m) => linhaMeta(m)),
+      metas: doDia.map((m) => linhaMeta(m, dia, porMetaNoDia.get(m.id) ?? 0)),
       saidas: saidasDoDia,
     });
   }
 
-  function linhaMeta(m: Meta): LinhaMeta {
+  function linhaMeta(m: Meta, dia: Ymd, minutosNoDia: number): LinhaMeta {
     const cancelada = m.status === "cancelada";
+    const emCurso = emAndamentoNoDia(m, dia);
     const s = situacaoNoPlano(m, plano, hoje, alteracoes, metas);
     const marcas = [
+      ehVariosDias(m) && `Vários dias: ${periodoDaMeta(m)}`,
       nomeTarefa(m.tarefaId) && `Tarefa: ${nomeTarefa(m.tarefaId)}`,
       m.reprogramadaDe && `Reprogramada de ${fmtDiaMes(m.reprogramadaDe)}`,
       s.naoPlanejada && !cancelada && "Não planejada",
       s.remanejada && juntar(`Remanejada de ${fmtDiaMes(s.remanejada.de)}`, motivoAlteracaoLabel(s.remanejada.motivo)),
       s.planejadoComo && `Planejado como: ${s.planejadoComo}`,
     ].filter((x): x is string => !!x);
-    // Na cancelada, motivo e detalhe são do cancelamento (o detalhe fica na observação).
+    // Na cancelada, o motivo escrito fica na observação. Registros antigos trazem
+    // também o motivo da antiga lista.
     const motivo = cancelada || exigePlano(m.status) ? motivoAlteracaoLabel(m.motivo) : "";
     const quando = cancelada && s.cancelamento ? partes(s.cancelamento.criadoEm) : null;
     const registrada = quando ? (quando.dia === m.dia ? `registrada às ${quando.hora}` : `registrada em ${quando.ddmm} às ${quando.hora}`) : "";
-    const observacao = cancelada
-      ? juntar(motivo, registrada, m.observacao && `Detalhe: ${m.observacao}`)
-      : motivo
-        ? `${motivo}${m.observacao ? `: ${m.observacao}` : ""}`
-        : m.observacao;
-    const plano_ = exigePlano(m.status) && m.planoAcao ? `${m.planoAcao}${encaminhamento(m) ? ` (${encaminhamento(m)})` : ""}` : "";
+    const observacao = emCurso
+      ? ""
+      : cancelada
+        ? juntar(motivo, registrada, m.observacao && `Motivo: ${m.observacao}`)
+        : motivo
+          ? `${motivo}${m.observacao ? `: ${m.observacao}` : ""}`
+          : m.observacao;
     return {
       descricao: m.descricao,
       cancelada,
       marcas,
-      horas: horas(minutosDe(m.id)),
-      selo: { texto: statusMetaLabel(m.status), tom: TOM_STATUS[m.status] },
+      horas: horas(minutosNoDia),
+      // Nos dias antes do último, a meta de vários dias ainda não tem resultado.
+      selo: emCurso ? { texto: `Até ${rotuloDiaCurto(fimDaMeta(m))}`, tom: "neutro" } : { texto: statusMetaLabel(m.status), tom: TOM_STATUS[m.status] },
       observacao,
-      planoAcao: plano_,
+      planoAcao: !emCurso && exigePlano(m.status) ? m.planoAcao : "",
     };
   }
 
@@ -352,7 +385,6 @@ function secaoPessoa(e: EntradaRelatorio, pessoa: { email: string; nome: string 
 
   function linhaPlanejado(d: DesfechoPlanejado): LinhaPlanejado {
     const minutos = d.cadeia.reduce((s, id) => s + minutosDe(id), 0);
-    const forca = d.desconsiderada ? "Força maior: fora da conta do cumprimento" : "";
     const base = {
       dia: rotuloDiaCurto(d.item.dia),
       descricao: d.item.descricao,
@@ -372,7 +404,7 @@ function secaoPessoa(e: EntradaRelatorio, pessoa: { email: string; nome: string 
       return {
         ...base,
         selo: { texto: "Levada para outra semana", tom: "neutro" },
-        detalhe: juntar(`Para ${rotuloDiaCurto(d.levadaPara)}`, motivoAlteracaoLabel(d.motivo), forca),
+        detalhe: juntar(`Para ${rotuloDiaCurto(d.levadaPara)}`, motivoAlteracaoLabel(d.motivo)),
       };
     }
     const m = d.desfecho;
@@ -388,7 +420,7 @@ function secaoPessoa(e: EntradaRelatorio, pessoa: { email: string; nome: string 
       return {
         ...base,
         selo: { texto: "Cancelada", tom: "neutro" },
-        detalhe: juntar(anterior && onde, motivoAlteracaoLabel(m.motivo), m.observacao && `Detalhe: ${m.observacao}`, forca),
+        detalhe: juntar(anterior && onde, motivoAlteracaoLabel(m.motivo), m.observacao && `Motivo: ${m.observacao}`),
       };
     }
     if (exigePlano(m.status)) {
@@ -408,22 +440,23 @@ function secaoPessoa(e: EntradaRelatorio, pessoa: { email: string; nome: string 
           ? juntar(
               `Reprogramada para ${fmtDiaMes(m.reprogramadaPara)}${m.motivo ? ` (${motivoAlteracaoLabel(m.motivo)})` : ""} e depois levada para ${rotuloDiaCurto(copiaLevada.diaPara)}`,
               motivoAlteracaoLabel(copiaLevada.motivo),
-              forca,
             )
-          : juntar(onde, encaminhamento(m), motivoAlteracaoLabel(m.motivo), forca),
+          : juntar(onde, motivoAlteracaoLabel(m.motivo)),
       };
     }
-    // Pendente: ainda vai acontecer, está acontecendo ou ficou para trás.
+    // Pendente: ainda vai acontecer, está acontecendo ou ficou para trás. A de
+    // vários dias está em andamento do primeiro ao último dia.
+    const ate = ehVariosDias(m) ? `Até ${rotuloDiaCurto(fimDaMeta(m))}` : "";
     if (m.dia > hoje) {
-      return { ...base, selo: { texto: "Prevista", tom: "neutro" }, detalhe: onde || `Para ${rotuloDiaCurto(m.dia)}` };
+      return { ...base, selo: { texto: "Prevista", tom: "neutro" }, detalhe: juntar(onde || `Para ${rotuloDiaCurto(m.dia)}`, ate) };
     }
-    if (m.dia === hoje) {
-      return { ...base, selo: { texto: "Em andamento", tom: "info" }, detalhe: onde };
+    if (fimDaMeta(m) >= hoje) {
+      return { ...base, selo: { texto: "Em andamento", tom: "info" }, detalhe: juntar(onde, ate) };
     }
     return {
       ...base,
       selo: { texto: "Pendente", tom: "alerta" },
-      detalhe: juntar(onde, `O dia ${fmtDiaMes(m.dia)} ainda não foi encerrado`),
+      detalhe: juntar(onde, "Sem resultado indicado"),
     };
   }
 
@@ -444,15 +477,16 @@ function secaoPessoa(e: EntradaRelatorio, pessoa: { email: string; nome: string 
       const planejadoEm = diaPlanejado({ id: a.metaId }, plano, hoje, registros) || a.diaDe;
       const mudanca =
         a.tipo === "mudanca_dia" ? `De ${rotuloDiaCurto(a.diaDe)} para ${rotuloDiaCurto(a.diaPara)}` : a.tipo === "cancelamento" ? "Cancelada" : "Reativada";
-      const motivo =
-        motivoAlteracaoLabel(a.motivo) || (a.tipo === "mudanca_dia" && a.diaPara === planejadoEm ? "Retorno ao dia planejado" : "");
+      const motivo = juntar(
+        motivoAlteracaoLabel(a.motivo) || (a.tipo === "mudanca_dia" && a.diaPara === planejadoEm ? "Retorno ao dia planejado" : ""),
+        a.detalhe,
+      );
       const ant = a.tipo === "reativacao" ? null : antecedencia(a, planejadoEm);
       return {
         quando: diaEHora(a.criadoEm),
         descricao: a.descricao,
         mudanca,
         motivo,
-        detalhe: a.detalhe,
         antecedencia:
           ant === "antes"
             ? { texto: "Com antecedência", tom: "ok" }
@@ -480,24 +514,26 @@ function secaoPessoa(e: EntradaRelatorio, pessoa: { email: string; nome: string 
   }
 
   // Só o que já foi classificado: a meta pendente de um dia que ainda não chegou
-  // não é descumprimento (a mesma régua da grade da semana).
-  const resumo = resumirMetas(metas.filter((m) => m.status !== "pendente"));
-  const comJornada = diasDaSemana.filter((d) => (jornadas[d.dia] ?? 0) > 0 && d.dia <= hoje);
+  // não é descumprimento (a mesma régua da grade da semana). O resultado conta
+  // na semana do último dia da meta.
+  const resumo = resumirMetas(metas.filter((m) => terminaNaSemana(m, segunda) && m.status !== "pendente"));
+  const ateHoje = diasDaSemana.map((d) => d.dia).filter((d) => d <= hoje);
+  const minutosNoDia = (_: string, dia: Ymd) => intervalosDoDia(entradas, dia, agora).minutos;
+  const comAtividade = diasComAtividade(pessoa.email, ateHoje, metas, dias, minutosNoDia).length;
   const encerrados = diasDaSemana.filter((d) => estaEncerrado(dias.find((x) => x.dia === d.dia))).length;
   const totalMin = minutosDaSemana(dias, entradas, segunda, agora);
-  const jornadaMin = diasDaSemana.reduce((s, d) => s + (jornadas[d.dia] ?? 0), 0);
 
   const indicadores: Indicador[] = [
     cumprimento
-      ? {
-          rotulo: "Cumprimento do planejado",
-          valor: `${cumprimento.concluidas} de ${cumprimento.base}`,
-          sub: cumprimento.desconsideradas ? contagem(cumprimento.desconsideradas, "desconsiderada", "desconsideradas") : "Nenhuma desconsiderada",
-        }
+      ? { rotulo: "Cumprimento do planejado", valor: `${cumprimento.concluidas} de ${cumprimento.base}`, sub: "Metas planejadas concluídas" }
       : { rotulo: "Cumprimento do planejado", valor: "—", sub: plano ? "Sem referência para comparar" : "Sem planejamento enviado" },
     { rotulo: "Metas concluídas", valor: resumo.total ? `${resumo.completas} de ${resumo.total}` : "—", sub: "Entre as já classificadas" },
-    { rotulo: "Horas apontadas", valor: formatarDuracao(totalMin), sub: jornadaMin ? `de ${formatarDuracao(jornadaMin)} de jornada` : "" },
-    { rotulo: "Dias encerrados", valor: `${encerrados} de ${comJornada.length}`, sub: "Dias com jornada até hoje" },
+    { rotulo: "Horas apontadas", valor: formatarDuracao(totalMin) },
+    {
+      rotulo: "Dias encerrados",
+      valor: comAtividade > encerrados ? `${encerrados} de ${comAtividade}` : String(encerrados),
+      sub: "Dias com metas ou horas até hoje",
+    },
   ];
 
   return {
@@ -536,25 +572,27 @@ function resumoEquipe(e: EntradaRelatorio, secoes: SecaoPessoa[]): ResumoEquipe 
   const { segunda, hoje, agora } = e;
   const todosDias = Array.from({ length: 7 }, (_, i) => somarDias(segunda, i));
   const emails = e.pessoas.map((p) => p.email);
-  const { metas, dias, semanas, alteracoes, jornadas } = e.dados;
+  const { metas, dias, semanas, alteracoes } = e.dados;
   const planoDe = (email: string) => semanas.find((s) => s.usuarioEmail === email && s.semana === segunda);
   const registrosDoPlano = alteracoes.filter((a) => a.noPlano);
   const entradasDe = (email: string) => e.entradas.filter((x) => x.usuarioEmail === email);
 
-  // Sábado e domingo só viram coluna quando alguém tem jornada ou registro neles.
+  const minutosNoDia = (email: string, dia: Ymd) => intervalosDoDia(entradasDe(email), dia, agora).minutos;
+
+  // Sábado e domingo só viram coluna quando alguém tem meta ou registro neles.
   const diasVisiveis = todosDias.filter(
-    (d) => emails.some((p) => (jornadas[p]?.[d] ?? 0) > 0) || metas.some((m) => m.dia === d) || dias.some((x) => x.dia === d),
+    (d) => !fimDeSemana(d) || metas.some((m) => metaNoDia(m, d)) || dias.some((x) => x.dia === d),
   );
 
   function celula(email: string, dia: Ymd): CelulaEquipe {
     const registro = dias.find((x) => x.usuarioEmail === email && x.dia === dia);
-    const doDia = metas.filter((m) => m.usuarioEmail === email && m.dia === dia);
-    const jornada = jornadas[email]?.[dia] ?? 0;
+    const doDia = metas.filter((m) => m.usuarioEmail === email && metaNoDia(m, dia));
     if (estaEncerrado(registro)) {
-      const r = resumirMetas(doDia);
-      return { tom: "ok", texto: `${r.completas} de ${r.total}`, detalhe: formatarDuracao(registro!.minutosApontados) };
+      // A meta de vários dias que continua depois deste dia ainda não tem resultado.
+      const r = resumirMetas(doDia.filter((m) => !emAndamentoNoDia(m, dia)));
+      return { tom: "ok", texto: r.total ? `${r.completas} de ${r.total}` : "Encerrado", detalhe: formatarDuracao(registro!.minutosApontados) };
     }
-    const minutos = intervalosDoDia(entradasDe(email), dia, agora).minutos;
+    const minutos = minutosNoDia(email, dia);
     const h = minutos > 0 ? formatarDuracao(minutos) : "";
     if (dia > hoje) {
       const planejadas = doDia.filter((m) => m.status !== "cancelada").length;
@@ -565,7 +603,6 @@ function resumoEquipe(e: EntradaRelatorio, secoes: SecaoPessoa[]): ResumoEquipe 
       return doDia.length || minutos ? { tom: "info", texto: "Em andamento", detalhe: h } : { tom: null, texto: "", detalhe: "" };
     }
     if (doDia.length) return { tom: "alerta", texto: "Não encerrado", detalhe: h };
-    if (jornada) return { tom: "falha", texto: "Sem registro", detalhe: h };
     return { tom: null, texto: "", detalhe: h };
   }
 
@@ -581,46 +618,47 @@ function resumoEquipe(e: EntradaRelatorio, secoes: SecaoPessoa[]): ResumoEquipe 
     return segunda <= hoje ? { tom: "alerta", texto: "Não enviado", detalhe: "" } : { tom: null, texto: "—", detalhe: "" };
   }
 
-  const esperados = emails.reduce(
-    (s, p) => s + todosDias.filter((d) => d < hoje && ((jornadas[p]?.[d] ?? 0) > 0 || metas.some((m) => m.usuarioEmail === p && m.dia === d))).length,
-    0,
-  );
+  // Dias passados em que houve meta, horas ou encerramento: o denominador. Sem
+  // jornada deduzida, dia sem nada não conta como faltante.
+  const antesDeHoje = todosDias.filter((d) => d < hoje);
+  const comAtividade = emails.reduce((s, p) => s + diasComAtividade(p, antesDeHoje, metas, dias, minutosNoDia).length, 0);
   const encerradosAntesDeHoje = dias.filter((x) => estaEncerrado(x) && x.dia < hoje && emails.includes(x.usuarioEmail)).length;
+  const cumprimentoDe = (email: string) =>
+    cumprimentoDoPlanejado(
+      planoDe(email),
+      metas.filter((m) => m.usuarioEmail === email && comecaNaSemana(m, segunda)),
+      alteracoes.filter((a) => a.usuarioEmail === email),
+    );
   // A soma dos numeradores e dos denominadores de cada pessoa, como no painel.
-  const soma = { algum: false, concluidas: 0, base: 0, desconsideradas: 0 };
+  const soma = { algum: false, concluidas: 0, base: 0 };
   for (const p of emails) {
-    const c = cumprimentoDoPlanejado(planoDe(p), metas.filter((m) => m.usuarioEmail === p), alteracoes.filter((a) => a.usuarioEmail === p));
+    const c = cumprimentoDe(p);
     if (!c) continue;
     soma.algum = true;
     soma.concluidas += c.concluidas;
     soma.base += c.base;
-    soma.desconsideradas += c.desconsideradas;
   }
-  const daEquipe = metas.filter((m) => emails.includes(m.usuarioEmail));
-  const aguardando = daEquipe.filter((m) => exigePlano(m.status) && m.encaminhamento === "aguardando");
-  // Mais de um adiamento e ainda em aberto: é onde a demanda está travando.
-  const adiadas = daEquipe.filter((m) => m.reprogramacoes > 1 && m.status === "pendente");
+  // As metas cujo último dia já passou e que ficaram sem resultado.
+  const pendentes = metas
+    .filter((m) => emails.includes(m.usuarioEmail) && m.status === "pendente" && terminaNaSemana(m, segunda) && fimDaMeta(m) < hoje)
+    .sort((a, b) => (fimDaMeta(a) < fimDaMeta(b) ? -1 : fimDaMeta(a) > fimDaMeta(b) ? 1 : 0));
+  const totalMinutos = emails.reduce((s, p) => s + minutosDaSemana(dias.filter((x) => x.usuarioEmail === p), entradasDe(p), segunda, agora), 0);
   const nomeDe = (email: string) => e.pessoas.find((p) => p.email === email)?.nome ?? email;
 
   return {
     indicadores: [
-      { rotulo: "Encerramentos até ontem", valor: `${encerradosAntesDeHoje} de ${esperados}` },
+      {
+        rotulo: "Encerramentos até ontem",
+        valor: comAtividade > encerradosAntesDeHoje ? `${encerradosAntesDeHoje} de ${comAtividade}` : String(encerradosAntesDeHoje),
+      },
       soma.algum
-        ? {
-            rotulo: "Cumprimento do planejado",
-            valor: `${soma.concluidas} de ${soma.base}`,
-            sub: soma.desconsideradas ? contagem(soma.desconsideradas, "desconsiderada", "desconsideradas") : "Nenhuma desconsiderada",
-          }
+        ? { rotulo: "Cumprimento do planejado", valor: `${soma.concluidas} de ${soma.base}`, sub: "Metas planejadas concluídas" }
         : { rotulo: "Cumprimento do planejado", valor: "—", sub: "Ninguém enviou o planejamento" },
-      { rotulo: "Aguardando terceiro", valor: String(aguardando.length), tom: aguardando.length ? "alerta" : undefined },
-      { rotulo: "Adiadas mais de uma vez", valor: String(adiadas.length), tom: adiadas.length ? "falha" : undefined },
+      { rotulo: "Pendentes de dias passados", valor: String(pendentes.length), tom: pendentes.length ? "alerta" : undefined },
+      { rotulo: "Horas apontadas", valor: formatarDuracao(totalMinutos) },
     ],
     linhas: secoes.map((s) => {
-      const c = cumprimentoDoPlanejado(
-        planoDe(s.email),
-        metas.filter((m) => m.usuarioEmail === s.email),
-        alteracoes.filter((a) => a.usuarioEmail === s.email),
-      );
+      const c = cumprimentoDe(s.email);
       const pct = c && c.base ? ` (${Math.round((c.concluidas / c.base) * 100)}%)` : "";
       const ind = (rotulo: string) => s.indicadores.find((i) => i.rotulo === rotulo);
       const h = ind("Horas apontadas");
@@ -630,28 +668,18 @@ function resumoEquipe(e: EntradaRelatorio, secoes: SecaoPessoa[]): ResumoEquipe 
         planejadas: c ? String(c.planejadas) : "—",
         concluidas: c ? String(c.concluidas) : "—",
         cumprimento: c ? `${c.concluidas} de ${c.base}${pct}` : "—",
-        horas: h ? `${h.valor}${h.sub ? ` ${h.sub}` : ""}` : "—",
+        horas: h ? h.valor : "—",
         diasEncerrados: ind("Dias encerrados")?.valor ?? "—",
       };
     }),
     dias: diasVisiveis.map((d) => ({ dia: d, rotulo: rotuloDiaCurto(d) })),
     situacao: secoes.map((s) => ({ nome: s.nome, celulas: diasVisiveis.map((d) => celula(s.email, d)) })),
-    atencao: [
-      ...adiadas.map((m) => ({
-        nome: nomeDe(m.usuarioEmail),
-        dia: fmtDiaMes(m.dia),
-        descricao: m.descricao,
-        planoAcao: m.planoAcao,
-        selo: { texto: `Adiada ${m.reprogramacoes} vezes`, tom: "falha" as const },
-      })),
-      ...aguardando.map((m) => ({
-        nome: nomeDe(m.usuarioEmail),
-        dia: fmtDiaMes(m.dia),
-        descricao: m.descricao,
-        planoAcao: m.planoAcao,
-        selo: { texto: "Aguardando terceiro", tom: "alerta" as const },
-      })),
-    ],
+    pendentes: pendentes.map((m) => ({
+      nome: nomeDe(m.usuarioEmail),
+      dia: ehVariosDias(m) ? `${fmtDiaMes(m.dia)} a ${fmtDiaMes(fimDaMeta(m))}` : fmtDiaMes(m.dia),
+      descricao: m.descricao,
+      selo: { texto: "Pendente", tom: "alerta" as const },
+    })),
   };
 }
 

@@ -4,10 +4,11 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 /**
- * As alterações por força maior pelas ROTAS de verdade: o envio forma a
- * referência, a chuva leva a vistoria de quarta para quinta, o cliente cancela
- * o orçamento, a meta do plano não é mais excluída, e o encerramento do dia
- * conta tudo isso no aviso — sem aviso novo nem aprovação.
+ * As alterações no planejamento pelas ROTAS de verdade: o envio forma a
+ * referência, a vistoria vai de quarta para quinta, o cliente cancela o
+ * orçamento, a meta do plano não é mais excluída, e o encerramento do dia conta
+ * tudo isso no aviso — sem aviso novo nem aprovação. O motivo é texto livre e
+ * opcional (decisão de 12/2026).
  *
  * Mesmo arranjo do `expediente-rotas.test.ts`: `chdir` para um diretório
  * temporário e só a sessão fingida. O relógio (`Date`) é congelado em cada
@@ -128,8 +129,6 @@ const TER_8H = "2099-01-06T11:00:00.000Z";
 const QUA_7H = "2099-01-07T10:00:00.000Z";
 const QUA_9H = "2099-01-07T12:00:00.000Z";
 const QUA_19H = "2099-01-07T22:00:00.000Z";
-const QUI_9H = "2099-01-08T12:00:00.000Z";
-const JUSTIFICATIVA = { justificativaHorario: "Dia de campo." };
 
 describe("Semana com o planejamento enviado na segunda", () => {
   const ids: Record<string, string> = {};
@@ -139,6 +138,7 @@ describe("Semana com o planejamento enviado na segunda", () => {
     await noInstante(SEG_8H, async () => {
       ids.memorial = (await novaMeta("Memorial descritivo do SPDA", SEG)).id;
       ids.terca = (await novaMeta("Levantamento em campo", TER)).id;
+      ids.croqui = (await novaMeta("Croqui da cobertura", TER)).id;
       ids.vistoria = (await novaMeta("Vistoria na Escola Horizonte", QUA)).id;
       ids.visita = (await novaMeta("Visita técnica", QUA)).id;
       ids.comHoras = (await novaMeta("Orçamento das luminárias", QUA)).id;
@@ -146,51 +146,40 @@ describe("Semana com o planejamento enviado na segunda", () => {
       ids.orcamento = (await novaMeta("Orçamento solar", SEX)).id;
 
       const corpo = await corpoDe(await r.enviarSemana.POST(req({}), ctxSemana(SEG)));
-      expect(corpo.plano).toMatchObject({ envios: 1, metas: 7, referenciaEm: SEG_8H });
+      expect(corpo.plano).toMatchObject({ envios: 1, metas: 8, referenciaEm: SEG_8H });
       expect(corpo.plano.itens.map((i: { metaId: string }) => i.metaId)).toEqual([
-        ids.memorial, ids.terca, ids.vistoria, ids.visita, ids.comHoras, ids.relatorio, ids.orcamento,
+        ids.memorial, ids.terca, ids.croqui, ids.vistoria, ids.visita, ids.comHoras, ids.relatorio, ids.orcamento,
       ]);
       expect(corpo.diferencas).toBeNull();
     });
   });
 
-  it("a cópia reprogramada no encerramento da segunda fica fora da referência: a origem já a representa", async () => {
+  it("encerrar a segunda com a meta pendente não cria cópia nem mexe na referência", async () => {
     await noInstante(SEG_17H, async () => {
-      await r.metaId.PATCH(
-        req({ status: "parcial", observacao: "Faltou a planta.", planoAcao: "Pedir a planta.", encaminhamento: "reprogramar", reprogramadaPara: TER }, "PATCH"),
-        ctxId(ids.memorial),
-      );
-      const res = await r.encerrar.POST(req(JUSTIFICATIVA), ctxDia(SEG));
+      const res = await r.encerrar.POST(req({}), ctxDia(SEG));
       expect(res.status).toBe(200);
     });
-    const copia = (await (await expediente()).listCopias([ids.memorial]))[0];
-    ids.copia = copia.id;
-    // Sete demandas, sete itens: com a cópia, o memorial contaria duas vezes.
+    expect(await (await expediente()).listCopias([ids.memorial])).toEqual([]);
     const itens = (await semana())?.itens ?? [];
-    expect(itens).toHaveLength(7);
-    expect(itens.map((i) => i.metaId)).not.toContain(copia.id);
+    expect(itens).toHaveLength(8);
     expect(itens).toContainEqual(expect.objectContaining({ metaId: ids.memorial, dia: SEG }));
   });
 
-  it("mudar de dia mantém o id, vai para o fim do dia de destino, grava o registro e não soma em reprogramacoes", async () => {
+  it("mudar de dia sem motivo: mantém o id, vai para o fim do dia de destino e grava o registro", async () => {
     await noInstante(TER_8H, async () => {
-      // Referência fixa desde terça: a continuação do memorial pede o motivo.
-      expect(await recusa(await alterar(ids.copia, { acao: "mudar_dia", dia: QUI }))).toEqual({
-        status: 422,
-        error: "Informe o motivo: a meta faz parte do planejamento enviado.",
-      });
-      const res = await alterar(ids.copia, { acao: "mudar_dia", dia: QUI, motivo: "terceiros", detalhe: "Aguardando a planta." });
+      // Referência fixa desde terça, e mesmo assim o motivo é opcional.
+      const res = await alterar(ids.croqui, { acao: "mudar_dia", dia: QUI, detalhe: "Aguardando a planta." });
       expect(res.status).toBe(200);
       const { meta, alteracao } = await corpoDe(res);
-      expect(meta).toMatchObject({ id: ids.copia, dia: QUI, ordem: 2, reprogramacoes: 1, status: "pendente" });
+      expect(meta).toMatchObject({ id: ids.croqui, dia: QUI, ordem: 2, reprogramacoes: 0, status: "pendente" });
       expect(alteracao).toMatchObject({
-        metaId: ids.copia, tipo: "mudanca_dia", diaDe: TER, diaPara: QUI, motivo: "terceiros", detalhe: "Aguardando a planta.", noPlano: true,
+        metaId: ids.croqui, tipo: "mudanca_dia", diaDe: TER, diaPara: QUI, motivo: "", detalhe: "Aguardando a planta.", noPlano: true,
       });
 
       const corpo = await corpoDe(await r.lista.GET(get(`desde=${SEG}&ate=2099-01-12`)));
-      expect(corpo.alteracoes).toEqual([expect.objectContaining({ metaId: ids.copia, diaPara: QUI })]);
+      expect(corpo.alteracoes).toEqual([expect.objectContaining({ metaId: ids.croqui, diaPara: QUI })]);
       // A referência fixa não acompanha: ela é o planejado.
-      expect(corpo.semanas[0].itens.map((i: { metaId: string }) => i.metaId)).not.toContain(ids.copia);
+      expect(corpo.semanas[0].itens).toContainEqual(expect.objectContaining({ metaId: ids.croqui, dia: TER }));
     });
   });
 
@@ -204,28 +193,25 @@ describe("Semana com o planejamento enviado na segunda", () => {
 
       usuarioAtual = TIAGO;
       try {
-        expect((await alterar(ids.vistoria, { acao: "mudar_dia", dia: QUI, motivo: "clima" })).status).toBe(403);
+        expect((await alterar(ids.vistoria, { acao: "mudar_dia", dia: QUI })).status).toBe(403);
       } finally {
         usuarioAtual = PAULO;
       }
 
-      expect(await recusa(await alterar(ids.vistoria, { acao: "mudar_dia", dia: TER, motivo: "clima" }))).toEqual({
+      expect(await recusa(await alterar(ids.vistoria, { acao: "mudar_dia", dia: TER }))).toEqual({
         status: 422, error: "A nova data não pode ser anterior a hoje.",
       });
-      expect(await recusa(await alterar(ids.terca, { acao: "mudar_dia", dia: QUI, motivo: "clima" }))).toEqual({
+      expect(await recusa(await alterar(ids.terca, { acao: "mudar_dia", dia: QUI }))).toEqual({
         status: 409,
-        error: "Metas de dias que já passaram não mudam de dia. Classifique a meta no encerramento desse dia e reprograme-a.",
+        error: "Metas de dias que já passaram não mudam de dia. Para continuar a meta em outros dias, estenda o período dela.",
       });
       expect(await recusa(await alterar(ids.vistoria, { acao: "mudar_dia", dia: QUA }))).toEqual({
         status: 422, error: "Escolha uma data diferente da atual.",
       });
-      expect(await recusa(await alterar(ids.vistoria, { acao: "mudar_dia", dia: QUI, motivo: "outro" }))).toEqual({
-        status: 422, error: "Descreva o motivo.",
-      });
 
       await fechar(SEX, "2099-01-07T09:00:00.000Z");
       try {
-        expect(await recusa(await alterar(ids.vistoria, { acao: "mudar_dia", dia: SEX, motivo: "clima" }))).toEqual({
+        expect(await recusa(await alterar(ids.vistoria, { acao: "mudar_dia", dia: SEX }))).toEqual({
           status: 409, error: "O dia 09/01 já foi encerrado. Escolha outra data.",
         });
       } finally {
@@ -234,7 +220,7 @@ describe("Semana com o planejamento enviado na segunda", () => {
 
       await fechar(QUI, "2099-01-07T09:00:00.000Z");
       try {
-        expect(await recusa(await alterar(ids.relatorio, { acao: "mudar_dia", dia: SEX, motivo: "clima" }))).toEqual({
+        expect(await recusa(await alterar(ids.relatorio, { acao: "mudar_dia", dia: SEX }))).toEqual({
           status: 409, error: "Este dia já foi encerrado. Reabra o expediente para alterar as metas.",
         });
       } finally {
@@ -245,12 +231,12 @@ describe("Semana com o planejamento enviado na segunda", () => {
         usuarioEmail: PAULO.email, metaId: ids.comHoras, descricao: "Orçamento das luminárias", cliente: "", categoria: "", tags: [],
         inicio: "2099-01-07T10:00:00.000Z", fim: "2099-01-07T11:00:00.000Z",
       });
-      expect(await recusa(await alterar(ids.comHoras, { acao: "mudar_dia", dia: QUI, motivo: "clima" }))).toEqual({
-        status: 409, error: "Esta meta já tem horas apontadas. Classifique-a como Parcial no encerramento e reprograme-a.",
+      expect(await recusa(await alterar(ids.comHoras, { acao: "mudar_dia", dia: QUI }))).toEqual({
+        status: 409, error: "Esta meta já tem horas apontadas e não muda de dia. Para continuar em outros dias, estenda o período dela.",
       });
 
       await r.metaId.PATCH(req({ status: "completo" }, "PATCH"), ctxId(ids.relatorio));
-      expect(await recusa(await alterar(ids.relatorio, { acao: "mudar_dia", dia: SEX, motivo: "clima" }))).toEqual({
+      expect(await recusa(await alterar(ids.relatorio, { acao: "mudar_dia", dia: SEX }))).toEqual({
         status: 409, error: "Somente metas pendentes podem mudar de dia ou ser canceladas.",
       });
       await r.metaId.PATCH(req({ status: "pendente" }, "PATCH"), ctxId(ids.relatorio));
@@ -260,23 +246,24 @@ describe("Semana com o planejamento enviado na segunda", () => {
     });
   });
 
-  it("voltar ao dia planejado dispensa o motivo", async () => {
+  it("ir e voltar ao dia planejado: o motivo, quando há, é o texto digitado", async () => {
     await noInstante(QUA_7H, async () => {
-      const ida = await alterar(ids.vistoria, { acao: "mudar_dia", dia: QUI, motivo: "clima", detalhe: "Chuva forte desde as 6h." });
+      const ida = await alterar(ids.vistoria, { acao: "mudar_dia", dia: QUI, detalhe: "Chuva forte desde as 6h." });
       expect(ida.status).toBe(200);
-      expect((await alterar(ids.vistoria, { acao: "mudar_dia", dia: SEX })).status).toBe(422);
+      expect((await corpoDe(ida)).alteracao).toMatchObject({ motivo: "", detalhe: "Chuva forte desde as 6h." });
+      expect((await alterar(ids.vistoria, { acao: "mudar_dia", dia: SEX })).status).toBe(200);
       const volta = await alterar(ids.vistoria, { acao: "mudar_dia", dia: QUA });
       expect(volta.status).toBe(200);
-      expect((await corpoDe(volta)).alteracao).toMatchObject({ diaDe: QUI, diaPara: QUA, motivo: "", noPlano: true });
+      expect((await corpoDe(volta)).alteracao).toMatchObject({ diaDe: SEX, diaPara: QUA, motivo: "", detalhe: "", noPlano: true });
     });
   });
 
-  it("cancelar exige o motivo, e reativar volta a pendente sem apagar o registro", async () => {
+  it("cancelar não exige motivo, e reativar volta a pendente sem apagar o registro", async () => {
     await noInstante(QUA_9H, async () => {
-      expect(await recusa(await alterar(ids.orcamento, { acao: "cancelar" }))).toEqual({ status: 422, error: "Informe o motivo do cancelamento." });
-      expect(await recusa(await alterar(ids.orcamento, { acao: "cancelar", motivo: "outro" }))).toEqual({ status: 422, error: "Descreva o motivo." });
-      // "Condição climática" não cancela: a chuva muda o dia, não a demanda.
-      expect((await alterar(ids.orcamento, { acao: "cancelar", motivo: "clima" })).status).toBe(422);
+      const semMotivo = await alterar(ids.orcamento, { acao: "cancelar" });
+      expect(semMotivo.status).toBe(200);
+      expect((await corpoDe(semMotivo)).meta).toMatchObject({ status: "cancelada", motivo: "", observacao: "" });
+      expect((await alterar(ids.orcamento, { acao: "reativar" })).status).toBe(200);
 
       await r.metaId.PATCH(req({ status: "completo" }, "PATCH"), ctxId(ids.relatorio));
       expect(await recusa(await alterar(ids.relatorio, { acao: "cancelar", motivo: "cliente" }))).toEqual({
@@ -284,9 +271,9 @@ describe("Semana com o planejamento enviado na segunda", () => {
       });
       await r.metaId.PATCH(req({ status: "pendente" }, "PATCH"), ctxId(ids.relatorio));
 
-      const res = await alterar(ids.orcamento, { acao: "cancelar", motivo: "cliente", detalhe: "Pedido do gestor do contrato." });
+      const res = await alterar(ids.orcamento, { acao: "cancelar", detalhe: "Pedido do gestor do contrato." });
       expect(res.status).toBe(200);
-      expect((await corpoDe(res)).meta).toMatchObject({ status: "cancelada", motivo: "cliente", observacao: "Pedido do gestor do contrato." });
+      expect((await corpoDe(res)).meta).toMatchObject({ status: "cancelada", motivo: "", observacao: "Pedido do gestor do contrato." });
 
       expect(await recusa(await r.metaId.PATCH(req({ descricao: "Outra" }, "PATCH"), ctxId(ids.orcamento)))).toEqual({
         status: 409, error: "Reative a meta para alterá-la.",
@@ -299,20 +286,22 @@ describe("Semana com o planejamento enviado na segunda", () => {
       expect(reativada.meta).toMatchObject({ status: "pendente", motivo: "", observacao: "" });
       const registros = await (await expediente()).listAlteracoesDasMetas([ids.orcamento]);
       expect(registros.map((a) => [a.tipo, a.motivo, a.detalhe])).toEqual([
-        ["cancelamento", "cliente", "Pedido do gestor do contrato."],
+        ["cancelamento", "", ""],
+        ["reativacao", "", ""],
+        ["cancelamento", "", "Pedido do gestor do contrato."],
         ["reativacao", "", ""],
       ]);
 
       // Para o encerramento de quarta: uma cancelada do dia e uma meta de outro dia remanejada hoje.
-      expect((await alterar(ids.visita, { acao: "cancelar", motivo: "terceiros", detalhe: "Cliente sem acesso à subestação." })).status).toBe(200);
-      expect((await alterar(ids.relatorio, { acao: "mudar_dia", dia: SEX, motivo: "prioridade" })).status).toBe(200);
+      expect((await alterar(ids.visita, { acao: "cancelar", detalhe: "Cliente sem acesso à subestação." })).status).toBe(200);
+      expect((await alterar(ids.relatorio, { acao: "mudar_dia", dia: SEX })).status).toBe(200);
     });
   });
 
   it("a meta do plano e a com horas não são excluídas; a não planejada sem horas, sim", async () => {
     await noInstante(QUA_9H, async () => {
       expect(await recusa(await r.metaId.DELETE(req({}, "DELETE"), ctxId(ids.vistoria)))).toEqual({
-        status: 409, error: "Esta meta faz parte do planejamento enviado. Use Cancelar meta e informe o motivo.",
+        status: 409, error: "Esta meta faz parte do planejamento enviado. Use Cancelar meta.",
       });
 
       ids.atendimento = (await novaMeta("Atendimento urgente na obra", QUA)).id;
@@ -322,7 +311,7 @@ describe("Semana com o planejamento enviado na segunda", () => {
         inicio: "2099-01-09T12:00:00.000Z", fim: "2099-01-09T12:20:00.000Z",
       });
       expect(await recusa(await r.metaId.DELETE(req({}, "DELETE"), ctxId(ids.ligacao)))).toEqual({
-        status: 409, error: "Esta meta tem horas apontadas. Para retirá-la, use Cancelar meta e informe o motivo.",
+        status: 409, error: "Esta meta tem horas apontadas. Para retirá-la, use Cancelar meta.",
       });
 
       const duplicada = await novaMeta("Ligação para o cliente", SEX);
@@ -334,7 +323,7 @@ describe("Semana com o planejamento enviado na segunda", () => {
       });
 
       // A referência fixa não mudou com nada disso.
-      expect((await semana())?.itens).toHaveLength(7);
+      expect((await semana())?.itens).toHaveLength(8);
     });
   });
 
@@ -344,9 +333,9 @@ describe("Semana com o planejamento enviado na segunda", () => {
       const corpo = await corpoDe(await r.enviarSemana.POST(req({}), ctxSemana(SEG)));
       expect(corpo.plano).toMatchObject({ envios: 2, metas: 9, referenciaEm: SEG_8H, itens: antes?.itens });
       expect(corpo.diferencas.canceladas).toHaveLength(1);
-      // O relatório e a continuação do memorial, que foi de terça para quinta.
+      // O relatório e o croqui, que foi de terça para quinta.
       expect(corpo.diferencas.remanejadas.map((x: { item: { metaId: string } }) => x.item.metaId).sort()).toEqual(
-        [ids.copia, ids.relatorio].sort(),
+        [ids.croqui, ids.relatorio].sort(),
       );
       expect(corpo.diferencas.naoPlanejadas.map((m: { id: string }) => m.id).sort()).toEqual([ids.atendimento, ids.ligacao].sort());
 
@@ -363,36 +352,15 @@ describe("Semana com o planejamento enviado na segunda", () => {
       for (const id of [ids.vistoria, ids.comHoras, ids.atendimento]) {
         await r.metaId.PATCH(req({ status: "completo" }, "PATCH"), ctxId(id));
       }
-      const res = await r.encerrar.POST(req(JUSTIFICATIVA), ctxDia(QUA));
+      const res = await r.encerrar.POST(req({}), ctxDia(QUA));
       expect(res.status).toBe(200);
 
       const aviso = (await avisosDe(RAFAEL.email)).find((a) => a.tipo === "expediente_encerrado" && a.mensagem.startsWith("07/01"));
       // A vistoria foi e voltou hoje, e a visita foi cancelada — as duas são do
       // próprio dia. A alteração contada é a do relatório, de quinta.
       expect(aviso?.mensagem).toBe(
-        "07/01 · 3 de 3 metas concluídas · 1 cancelada · 1 alteração no planejamento · 1 não planejada · 1h apontadas de 8h de jornada.",
+        "07/01 · 3 de 3 metas concluídas · 1 cancelada · 1 alteração no planejamento · 1 não planejada · 1h apontadas.",
       );
-    });
-  });
-
-  it("reencerrar o dia de origem não move a cópia que a pessoa remanejou", async () => {
-    await noInstante(QUI_9H, async () => {
-      expect((await r.reabrir.POST(req({}), ctxDia(SEG))).status).toBe(200);
-      await r.metaId.PATCH(req({ reprogramadaPara: QUA }, "PATCH"), ctxId(ids.memorial));
-      const recusado = await r.encerrar.POST(req(JUSTIFICATIVA), ctxDia(SEG));
-      expect(recusado.status).toBe(422);
-      expect((await corpoDe(recusado)).pendencias).toEqual([
-        {
-          metaId: ids.memorial,
-          mensagem: "A meta “Memorial descritivo do SPDA” já foi trabalhada em 08/01. Mantenha a reprogramação para essa data.",
-        },
-      ]);
-
-      await r.metaId.PATCH(req({ reprogramadaPara: QUI }, "PATCH"), ctxId(ids.memorial));
-      const res = await r.encerrar.POST(req(JUSTIFICATIVA), ctxDia(SEG));
-      expect(res.status).toBe(200);
-      expect((await corpoDe(res)).reprogramadas).toBe(0);
-      expect(await (await expediente()).listCopias([ids.memorial])).toEqual([expect.objectContaining({ id: ids.copia, dia: QUI })]);
     });
   });
 });
@@ -475,34 +443,37 @@ describe("A continuação de uma meta planejada e o cronômetro", () => {
   const PROXIMA_SEG = "2099-02-09";
   const ids: Record<string, string> = {};
 
-  it("a cópia criada depois que a referência fixou só sai pelo cancelamento e muda de dia com motivo", async () => {
+  it("a meta planejada que não terminou continua pelo período: nada de cópia em outro dia", async () => {
     await noInstante("2099-02-02T11:00:00.000Z", async () => {
       ids.laudo = (await novaMeta("Laudo do SPDA", TER2)).id;
       ids.vistoria = (await novaMeta("Vistoria na obra", QUA2)).id;
       ids.relatorio = (await novaMeta("Relatório final", QUI2)).id;
+      ids.materiais = (await novaMeta("Lista de materiais", QUI2)).id;
       expect((await r.enviarSemana.POST(req({}), ctxSemana(SEG2))).status).toBe(200);
     });
-    // Terça, 18h: o laudo fica parcial e vai para quarta, com a referência já fixa.
+    // Terça, 18h: o laudo não terminou e passa a ir até quarta.
     await noInstante("2099-02-03T21:00:00.000Z", async () => {
-      await r.metaId.PATCH(
-        req({ status: "parcial", observacao: "Faltou o croqui.", planoAcao: "Terminar o croqui.", encaminhamento: "reprogramar", reprogramadaPara: QUA2 }, "PATCH"),
-        ctxId(ids.laudo),
-      );
-      expect((await r.encerrar.POST(req(JUSTIFICATIVA), ctxDia(TER2))).status).toBe(200);
+      const estendida = await r.metaId.PATCH(req({ diaFim: QUA2 }, "PATCH"), ctxId(ids.laudo));
+      expect((await corpoDe(estendida)).meta).toMatchObject({ dia: TER2, diaFim: QUA2, status: "pendente" });
+      expect((await r.encerrar.POST(req({}), ctxDia(TER2))).status).toBe(200);
+      const aviso = (await avisosDe(RAFAEL.email)).find((a) => a.tipo === "expediente_encerrado" && a.mensagem.startsWith("03/02"));
+      expect(aviso?.mensagem).toBe("03/02 · 1 em andamento (vários dias) · 0min apontadas.");
     });
-    ids.copia = (await (await expediente()).listCopias([ids.laudo]))[0].id;
+    expect(await (await expediente()).listCopias([ids.laudo])).toEqual([]);
 
     await noInstante("2099-02-04T11:00:00.000Z", async () => {
-      expect(await recusa(await r.metaId.DELETE(req({}, "DELETE"), ctxId(ids.copia)))).toEqual({
-        status: 409, error: "Esta meta faz parte do planejamento enviado. Use Cancelar meta e informe o motivo.",
+      // Com a terça encerrada, a meta segue editável: o último dia está aberto.
+      expect(await recusa(await r.metaId.DELETE(req({}, "DELETE"), ctxId(ids.laudo)))).toEqual({
+        status: 409, error: "Esta meta faz parte do planejamento enviado. Use Cancelar meta.",
       });
-      expect(await recusa(await alterar(ids.copia, { acao: "mudar_dia", dia: PROXIMA_SEG }))).toEqual({
-        status: 422, error: "Informe o motivo: a meta faz parte do planejamento enviado.",
+      expect(await recusa(await alterar(ids.laudo, { acao: "mudar_dia", dia: PROXIMA_SEG }))).toEqual({
+        status: 409,
+        error: "Metas de dias que já passaram não mudam de dia. Para continuar a meta em outros dias, estenda o período dela.",
       });
-      const res = await alterar(ids.copia, { acao: "mudar_dia", dia: PROXIMA_SEG, motivo: "terceiros", detalhe: "Aguardando o croqui." });
+      // Uma meta de outro dia vai para a semana seguinte: conta no aviso de hoje.
+      const res = await alterar(ids.materiais, { acao: "mudar_dia", dia: PROXIMA_SEG, detalhe: "Aguardando o fornecedor." });
       expect(res.status).toBe(200);
-      // No plano: aparece na seção "Alterações no planejamento" do painel.
-      expect((await corpoDe(res)).alteracao).toMatchObject({ diaDe: QUA2, diaPara: PROXIMA_SEG, motivo: "terceiros", noPlano: true });
+      expect((await corpoDe(res)).alteracao).toMatchObject({ diaDe: QUI2, diaPara: PROXIMA_SEG, motivo: "", noPlano: true });
     });
   });
 
@@ -514,13 +485,13 @@ describe("A continuação de uma meta planejada e o cronômetro", () => {
         inicio: "2099-02-04T12:00:00.000Z",
       });
       ids.lancamento = rodando.id;
-      expect(await recusa(await alterar(ids.vistoria, { acao: "cancelar", motivo: "cliente" }))).toEqual({
+      expect(await recusa(await alterar(ids.vistoria, { acao: "cancelar" }))).toEqual({
         status: 409, error: "Pare o cronômetro desta meta antes de cancelá-la.",
       });
       expect(await (await expediente()).listAlteracoesDasMetas([ids.vistoria])).toEqual([]);
 
       await lancamentos.update(rodando.id, { fim: "2099-02-04T12:30:00.000Z" });
-      expect((await alterar(ids.vistoria, { acao: "cancelar", motivo: "cliente", detalhe: "O cliente desmarcou." })).status).toBe(200);
+      expect((await alterar(ids.vistoria, { acao: "cancelar", detalhe: "O cliente desmarcou." })).status).toBe(200);
     });
   });
 
@@ -541,19 +512,44 @@ describe("A continuação de uma meta planejada e o cronômetro", () => {
     });
   });
 
-  it("o aviso de encerramento não conta a meta que voltou ao dia planejado", async () => {
+  it("no último dia a meta de vários dias conta como as outras; a que voltou ao dia planejado não conta como alteração", async () => {
     await noInstante("2099-02-04T12:00:00.000Z", async () => {
-      expect((await alterar(ids.relatorio, { acao: "mudar_dia", dia: SEX2, motivo: "clima" })).status).toBe(200);
+      expect((await alterar(ids.relatorio, { acao: "mudar_dia", dia: SEX2 })).status).toBe(200);
       expect((await alterar(ids.relatorio, { acao: "mudar_dia", dia: QUI2 })).status).toBe(200);
     });
     await noInstante("2099-02-04T22:00:00.000Z", async () => {
-      expect((await r.encerrar.POST(req(JUSTIFICATIVA), ctxDia(QUA2))).status).toBe(200);
+      await r.metaId.PATCH(req({ status: "completo" }, "PATCH"), ctxId(ids.laudo));
+      expect((await r.encerrar.POST(req({}), ctxDia(QUA2))).status).toBe(200);
       const aviso = (await avisosDe(RAFAEL.email)).find((a) => a.tipo === "expediente_encerrado" && a.mensagem.startsWith("04/02"));
-      // A vistoria foi cancelada no próprio dia; a continuação do laudo saiu dele
-      // para a semana seguinte. O relatório foi e voltou: está onde foi planejado.
+      // O laudo (de terça a quarta) foi concluído hoje; a vistoria foi cancelada
+      // no próprio dia; a lista de materiais saiu de quinta para a semana
+      // seguinte. O relatório foi e voltou: está onde foi planejado.
       expect(aviso?.mensagem).toBe(
-        "04/02 · Nenhuma meta registrada · 1 cancelada · 1 alteração no planejamento · 1h 5min apontadas de 8h de jornada.",
+        "04/02 · 1 de 1 meta concluída · 1 cancelada · 1 alteração no planejamento · 1h 5min apontadas.",
       );
+    });
+  });
+});
+
+describe("Meta de vários dias muda de dia inteira", () => {
+  // Semana de 16/02/2099 (segunda) a 22/02. Nunca enviada: muda livremente.
+  it("o período anda junto, e o novo último dia não pode estar encerrado", async () => {
+    await noInstante("2099-02-16T11:00:00.000Z", async () => {
+      const criada = await r.metas.POST(req({ dia: "2099-02-17", diaFim: "2099-02-18", descricao: "Projeto do quadro geral" }));
+      expect(criada.status).toBe(201);
+      const { id } = (await corpoDe(criada)).meta;
+
+      const res = await alterar(id, { acao: "mudar_dia", dia: "2099-02-19" });
+      expect(res.status).toBe(200);
+      expect((await corpoDe(res)).meta).toMatchObject({ dia: "2099-02-19", diaFim: "2099-02-20" });
+
+      await (await expediente()).salvarDia({
+        usuarioEmail: PAULO.email, dia: "2099-02-21", encerradoEm: "2099-02-16T11:00:00.000Z", encerramentos: 1,
+        justificativaHorario: "", minutosApontados: 0, minutosJornada: 0,
+      });
+      expect(await recusa(await alterar(id, { acao: "mudar_dia", dia: "2099-02-20" }))).toEqual({
+        status: 409, error: "O dia 21/02 já foi encerrado. Escolha outra data.",
+      });
     });
   });
 });

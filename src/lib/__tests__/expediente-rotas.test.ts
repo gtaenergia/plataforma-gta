@@ -4,9 +4,10 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 /**
- * O dia do Expediente pelas ROTAS de verdade: registrar metas, tentar encerrar
- * com pendência, preencher, encerrar, ver a meta reprogramada aparecer no dia
- * escolhido e o aviso chegar a quem acompanha a equipe — e a ninguém mais.
+ * O dia do Expediente pelas ROTAS de verdade: registrar metas, encerrar com o
+ * que estiver (nada é exigido desde 12/2026), ver o aviso chegar a quem
+ * acompanha a equipe — e a ninguém mais —, e a meta de vários dias atravessar
+ * o período.
  *
  * Mesmo arranjo do `crm-followup-rotas.test.ts`: `chdir` para um diretório
  * temporário (os stores gravam em `data/`) e só a sessão fingida.
@@ -51,10 +52,15 @@ const ctxSemana = (semana: string) => ({ params: Promise.resolve({ semana }) });
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const corpoDe = async (res: Response) => res.json() as Promise<any>;
 
-async function novaMeta(descricao: string, dia = DIA) {
-  const res = await r.metas.POST(req({ dia, descricao }));
+async function novaMeta(descricao: string, dia = DIA, diaFim = "") {
+  const res = await r.metas.POST(req({ dia, descricao, ...(diaFim ? { diaFim } : {}) }));
   expect(res.status).toBe(201);
-  return (await corpoDe(res)).meta as { id: string; ordem: number };
+  return (await corpoDe(res)).meta as { id: string; ordem: number; diaFim: string };
+}
+
+async function ultimoAviso(email: string) {
+  const { getNotificacaoStore } = await import("@/lib/notificacoes/store");
+  return (await getNotificacaoStore().listPara(email))[0];
 }
 
 beforeAll(async () => {
@@ -106,56 +112,25 @@ describe("Expediente do dia", () => {
     expect([a.ordem, b.ordem]).toEqual([1, 2]);
   });
 
-  it("recusa encerrar com meta sem classificação e horário sem justificativa", async () => {
+  it("encerra com as metas pendentes e sem justificativa de horário: nada é exigido", async () => {
     const res = await r.encerrar.POST(req({}), ctxDia(DIA));
-    expect(res.status).toBe(422);
-    const { pendencias } = await corpoDe(res);
-    // Duas metas pendentes + seis horas apontadas contra a jornada padrão de oito.
-    expect(pendencias).toHaveLength(3);
-    expect(pendencias[2].mensagem).toContain("6h");
-  });
-
-  it("encerra depois de preenchido e reprograma o que ficou para trás", async () => {
-    await r.metaId.PATCH(req({ status: "completo" }, "PATCH"), ctxId(ids.revit));
-    await r.metaId.PATCH(
-      req(
-        {
-          status: "parcial",
-          observacao: "Feito considerando o consumo de setembro como a média de todos os meses.",
-          planoAcao: "Refazer com o histórico completo do cliente.",
-          encaminhamento: "reprogramar",
-          reprogramadaPara: "2026-10-19",
-        },
-        "PATCH",
-      ),
-      ctxId(ids.orcamento),
-    );
-
-    const res = await r.encerrar.POST(req({ justificativaHorario: "Saída antecipada para a vistoria." }), ctxDia(DIA));
     expect(res.status).toBe(200);
     const corpo = await corpoDe(res);
-    expect(corpo.dia).toMatchObject({ minutosApontados: 360, minutosJornada: 480, encerramentos: 1 });
-    expect(corpo.reprogramadas).toBe(1);
+    // Sem jornada deduzida: só as horas apontadas.
+    expect(corpo.dia).toMatchObject({ minutosApontados: 360, minutosJornada: 0, encerramentos: 1, justificativaHorario: "" });
+    expect(corpo.cronometroParado).toBe(false);
     // Recebem os dois administradores — Rafael e o que o store de
     // desenvolvimento semeia. Tiago e o próprio Paulo, não.
     expect(corpo.avisados).toBe(2);
 
-    const { getNotificacaoStore } = await import("@/lib/notificacoes/store");
-    const avisos = await getNotificacaoStore().listPara(RAFAEL.email);
-    expect(avisos[0]).toMatchObject({
+    expect(await ultimoAviso(RAFAEL.email)).toMatchObject({
       tipo: "expediente_encerrado",
       titulo: "Expediente encerrado: Paulo Souza",
       link: `/expediente?usuario=${encodeURIComponent(PAULO.email)}&dia=${DIA}`,
-      mensagem: "16/10 · 1 de 2 metas concluídas · 1 parcial · 6h apontadas de 8h de jornada.",
+      mensagem: "16/10 · 0 de 2 metas concluídas · 2 pendentes · 6h apontadas.",
     });
+    const { getNotificacaoStore } = await import("@/lib/notificacoes/store");
     expect(await getNotificacaoStore().listPara(TIAGO.email)).toEqual([]);
-  });
-
-  it("a meta reprogramada aparece pendente e no topo do dia escolhido", async () => {
-    await novaMeta("Contato com vendedores", "2026-10-19");
-    const { metas } = await corpoDe(await r.lista.GET(get("desde=2026-10-19&ate=2026-10-20")));
-    const copia = metas.find((m: { origemId: string }) => m.origemId === ids.orcamento);
-    expect(copia).toMatchObject({ status: "pendente", ordem: 0, reprogramadaDe: DIA, reprogramacoes: 1 });
   });
 
   it("dia encerrado não aceita meta nova nem edição", async () => {
@@ -171,19 +146,34 @@ describe("Expediente do dia", () => {
     usuarioAtual = PAULO;
   });
 
-  it("reabrir e encerrar de novo move a cópia e avisa como atualização", async () => {
-    await r.metaId.PATCH(req({ reprogramadaPara: "2026-10-20" }, "PATCH"), ctxId(ids.orcamento));
-    const res = await r.encerrar.POST(req({ justificativaHorario: "Saída antecipada para a vistoria." }), ctxDia(DIA));
+  it("reabrir, preencher e encerrar de novo avisa como atualização, sem criar meta em outro dia", async () => {
+    await r.metaId.PATCH(req({ status: "completo" }, "PATCH"), ctxId(ids.revit));
+    const parcial = await r.metaId.PATCH(
+      req(
+        {
+          status: "parcial",
+          observacao: "Feito considerando o consumo de setembro como a média de todos os meses.",
+          planoAcao: "Refazer com o histórico completo do cliente.",
+          // A tela antiga ainda aberta pode mandar o encaminhamento: é ignorado.
+          encaminhamento: "reprogramar",
+          reprogramadaPara: "2026-10-19",
+        },
+        "PATCH",
+      ),
+      ctxId(ids.orcamento),
+    );
+    expect((await corpoDe(parcial)).meta).toMatchObject({ status: "parcial", encaminhamento: "", reprogramadaPara: "" });
+
+    const res = await r.encerrar.POST(req({}), ctxDia(DIA));
     expect(res.status).toBe(200);
     expect((await corpoDe(res)).dia.encerramentos).toBe(2);
+    expect(await ultimoAviso(RAFAEL.email)).toMatchObject({
+      titulo: "Expediente atualizado: Paulo Souza",
+      mensagem: "16/10 · 1 de 2 metas concluídas · 1 parcial · 6h apontadas.",
+    });
 
-    const { metas } = await corpoDe(await r.lista.GET(get("desde=2026-10-19&ate=2026-10-21")));
-    const copias = metas.filter((m: { origemId: string }) => m.origemId === ids.orcamento);
-    expect(copias).toEqual([expect.objectContaining({ dia: "2026-10-20" })]);
-
-    const { getNotificacaoStore } = await import("@/lib/notificacoes/store");
-    const avisos = await getNotificacaoStore().listPara(RAFAEL.email);
-    expect(avisos[0]?.titulo).toBe("Expediente atualizado: Paulo Souza");
+    const { metas } = await corpoDe(await r.lista.GET(get("desde=2026-10-16&ate=2026-10-23")));
+    expect(metas.map((m: { id: string }) => m.id).sort()).toEqual([ids.orcamento, ids.revit].sort());
   });
 
   it("a equipe só é visível a quem acompanha", async () => {
@@ -194,8 +184,8 @@ describe("Expediente do dia", () => {
     usuarioAtual = PAULO;
     expect(corpo.participantes).toEqual([PAULO.email]);
     expect(corpo.dias).toHaveLength(1);
-    // Jornada padrão: oito horas na sexta, nada no sábado.
-    expect(corpo.jornadas[PAULO.email]).toMatchObject({ "2026-10-16": 480, "2026-10-17": 0 });
+    // A jornada saiu do Expediente: a resposta não a traz mais.
+    expect(corpo.jornadas).toBeUndefined();
   });
 
   it("não encerra um dia que ainda não chegou", async () => {
@@ -212,9 +202,7 @@ describe("Expediente do dia", () => {
     expect(corpo.plano).toMatchObject({ semana: "2099-01-05", envios: 1, metas: 1 });
     expect(corpo.avisados).toBe(2);
 
-    const { getNotificacaoStore } = await import("@/lib/notificacoes/store");
-    const avisos = await getNotificacaoStore().listPara(RAFAEL.email);
-    expect(avisos[0]).toMatchObject({
+    expect(await ultimoAviso(RAFAEL.email)).toMatchObject({
       tipo: "expediente_planejamento",
       titulo: "Planejamento da semana: Paulo Souza",
       mensagem: "05/01 a 11/01 · 1 meta em 1 dia.",
@@ -229,9 +217,10 @@ describe("Expediente do dia", () => {
     await novaMeta("Levantamento em campo", "2099-01-07");
     const corpo = await corpoDe(await r.enviarSemana.POST(req({}), ctxSemana("2099-01-05")));
     expect(corpo.plano).toMatchObject({ envios: 2, metas: 2 });
-    const { getNotificacaoStore } = await import("@/lib/notificacoes/store");
-    const avisos = await getNotificacaoStore().listPara(RAFAEL.email);
-    expect(avisos[0]).toMatchObject({ titulo: "Planejamento atualizado: Paulo Souza", mensagem: "05/01 a 11/01 · 2 metas em 2 dias." });
+    expect(await ultimoAviso(RAFAEL.email)).toMatchObject({
+      titulo: "Planejamento atualizado: Paulo Souza",
+      mensagem: "05/01 a 11/01 · 2 metas em 2 dias.",
+    });
   });
 
   it("recusa semana que não começa na segunda, semana encerrada e semana sem metas", async () => {
@@ -246,67 +235,6 @@ describe("Expediente do dia", () => {
     expect((await r.lista.GET(get("desde=2026-02-31&ate=2026-03-02"))).status).toBe(400);
   });
 
-  // A cópia ainda pendente em que o cronômetro já correu. Antes, reencerrar o
-  // dia de origem com outra data a movia, e com a meta concluída a apagava — e
-  // as horas ficavam ligadas a uma meta de outro dia, ou a nenhuma.
-  it("reencerrar o dia de origem não mexe na cópia que já tem horas", async () => {
-    const ORIGEM = "2026-10-06";
-    const justificativa = { justificativaHorario: "Dia de vistorias externas." };
-    const origem = await novaMeta("Memorial descritivo do SPDA", ORIGEM);
-    await r.metaId.PATCH(
-      req(
-        {
-          status: "parcial",
-          observacao: "Faltou a planta de cobertura.",
-          planoAcao: "Pedir a planta ao cliente.",
-          encaminhamento: "reprogramar",
-          reprogramadaPara: "2026-10-07",
-        },
-        "PATCH",
-      ),
-      ctxId(origem.id),
-    );
-    expect((await r.encerrar.POST(req(justificativa), ctxDia(ORIGEM))).status).toBe(200);
-
-    const copias = async () => {
-      const { metas } = await corpoDe(await r.lista.GET(get("desde=2026-10-06&ate=2026-10-13")));
-      return metas.filter((m: { origemId: string }) => m.origemId === origem.id);
-    };
-    const [copia] = await copias();
-    expect(copia).toMatchObject({ dia: "2026-10-07", status: "pendente" });
-
-    const { getTrackerStore } = await import("@/lib/tracker/store");
-    await getTrackerStore().create({
-      usuarioEmail: PAULO.email, metaId: copia.id, descricao: "", cliente: "", categoria: "", tags: [],
-      inicio: "2026-10-07T12:00:00.000Z", fim: "2026-10-07T13:30:00.000Z",
-    });
-
-    // Outra data não é aceita: a cópia ficaria no dia 07, e a meta de origem
-    // — e o relatório — diriam 08.
-    await r.reabrir.POST(req({}), ctxDia(ORIGEM));
-    await r.metaId.PATCH(req({ reprogramadaPara: "2026-10-08" }, "PATCH"), ctxId(origem.id));
-    const recusado = await r.encerrar.POST(req(justificativa), ctxDia(ORIGEM));
-    expect(recusado.status).toBe(422);
-    expect((await corpoDe(recusado)).pendencias).toEqual([
-      {
-        metaId: origem.id,
-        mensagem: "A meta “Memorial descritivo do SPDA” já foi trabalhada em 07/10. Mantenha a reprogramação para essa data.",
-      },
-    ]);
-    expect(await copias()).toEqual([expect.objectContaining({ id: copia.id, dia: "2026-10-07" })]);
-
-    await r.metaId.PATCH(req({ reprogramadaPara: "2026-10-07" }, "PATCH"), ctxId(origem.id));
-    const res = await r.encerrar.POST(req(justificativa), ctxDia(ORIGEM));
-    expect(res.status).toBe(200);
-    expect((await corpoDe(res)).reprogramadas).toBe(0);
-    expect(await copias()).toEqual([expect.objectContaining({ id: copia.id, dia: "2026-10-07" })]);
-
-    await r.reabrir.POST(req({}), ctxDia(ORIGEM));
-    await r.metaId.PATCH(req({ status: "completo" }, "PATCH"), ctxId(origem.id));
-    expect((await r.encerrar.POST(req(justificativa), ctxDia(ORIGEM))).status).toBe(200);
-    expect(await copias()).toEqual([expect.objectContaining({ id: copia.id, dia: "2026-10-07" })]);
-  });
-
   it("meta com horas não é excluída; sem elas, é", async () => {
     const { getTrackerStore } = await import("@/lib/tracker/store");
     const meta = await novaMeta("Vistoria na Escola Horizonte", "2026-10-13");
@@ -317,17 +245,15 @@ describe("Expediente do dia", () => {
 
     const recusado = await r.metaId.DELETE(req({}, "DELETE"), ctxId(meta.id));
     expect(recusado.status).toBe(409);
-    expect((await corpoDe(recusado)).error).toBe(
-      "Esta meta tem horas apontadas. Para retirá-la, use Cancelar meta e informe o motivo.",
-    );
+    expect((await corpoDe(recusado)).error).toBe("Esta meta tem horas apontadas. Para retirá-la, use Cancelar meta.");
 
     await getTrackerStore().update(lancamento.id, { metaId: "" });
     expect((await r.metaId.DELETE(req({}, "DELETE"), ctxId(meta.id))).status).toBe(200);
   });
 
-  // Por último: enquanto corre, o cronômetro de 09/10 alcança o presente e
-  // somaria horas a todos os dias seguintes.
-  it("não encerra com o cronômetro correndo numa meta do dia", async () => {
+  // Por último: o cronômetro parado aqui deixaria de alcançar o presente — mas,
+  // se a parada falhasse, somaria horas a todos os dias seguintes.
+  it("encerrar para o cronômetro que ainda corre no dia", async () => {
     const DIA_CRONOMETRO = "2026-10-09";
     const { getTrackerStore } = await import("@/lib/tracker/store");
     const meta = await novaMeta("Vistoria", DIA_CRONOMETRO);
@@ -336,19 +262,68 @@ describe("Expediente do dia", () => {
       usuarioEmail: PAULO.email, metaId: meta.id, descricao: "Vistoria", cliente: "", categoria: "", tags: [],
       inicio: "2026-10-09T17:00:00.000Z",
     });
-    const justificativa = { justificativaHorario: "Vistoria externa à tarde." };
-    try {
-      const res = await r.encerrar.POST(req(justificativa), ctxDia(DIA_CRONOMETRO));
-      expect(res.status).toBe(422);
-      expect((await corpoDe(res)).pendencias).toEqual([
-        { metaId: meta.id, campo: "cronometro", mensagem: "Pare o cronômetro da meta “Vistoria” antes de encerrar o expediente." },
-      ]);
-    } finally {
-      await getTrackerStore().update(rodando.id, { fim: "2026-10-09T20:00:00.000Z" });
-    }
-    const res = await r.encerrar.POST(req(justificativa), ctxDia(DIA_CRONOMETRO));
+    const res = await r.encerrar.POST(req({}), ctxDia(DIA_CRONOMETRO));
     expect(res.status).toBe(200);
-    expect((await corpoDe(res)).dia.minutosApontados).toBe(180);
+    const corpo = await corpoDe(res);
+    expect(corpo.cronometroParado).toBe(true);
+    expect((await getTrackerStore().get(rodando.id))?.fim).toBeTruthy();
+    // Das 14:00 à meia-noite de São Paulo: o que passa do dia não entra nele.
+    expect(corpo.dia.minutosApontados).toBe(600);
+  });
+});
+
+describe("meta de vários dias", () => {
+  const INICIO = "2026-10-05";
+  const FIM = "2026-10-07";
+  let id = "";
+
+  it("o último dia não pode ser antes do primeiro", async () => {
+    const res = await r.metas.POST(req({ dia: INICIO, diaFim: "2026-10-04", descricao: "Projeto do SPDA do galpão" }));
+    expect(res.status).toBe(422);
+    expect((await corpoDe(res)).error).toBe("O último dia da meta não pode ser antes de 05/10.");
+  });
+
+  it("aparece em todos os dias do período", async () => {
+    const meta = await novaMeta("Projeto do SPDA do galpão", INICIO, FIM);
+    id = meta.id;
+    expect(meta.diaFim).toBe(FIM);
+    for (const [desde, ate] of [["2026-10-05", "2026-10-06"], ["2026-10-06", "2026-10-07"], ["2026-10-07", "2026-10-08"]]) {
+      const { metas } = await corpoDe(await r.lista.GET(get(`desde=${desde}&ate=${ate}`)));
+      expect(metas.map((m: { id: string }) => m.id)).toContain(id);
+    }
+    const { metas } = await corpoDe(await r.lista.GET(get("desde=2026-10-08&ate=2026-10-09")));
+    expect(metas.map((m: { id: string }) => m.id)).not.toContain(id);
+  });
+
+  it("o período não encolhe para antes de um dia com horas na meta", async () => {
+    const { getTrackerStore } = await import("@/lib/tracker/store");
+    await getTrackerStore().create({
+      usuarioEmail: PAULO.email, metaId: id, descricao: "", cliente: "", categoria: "", tags: [],
+      inicio: "2026-10-06T12:00:00.000Z", fim: "2026-10-06T13:00:00.000Z",
+    });
+    const recusado = await r.metaId.PATCH(req({ diaFim: "2026-10-05" }, "PATCH"), ctxId(id));
+    expect(recusado.status).toBe(409);
+    expect((await corpoDe(recusado)).error).toBe("Esta meta tem horas apontadas em 06/10. O último dia não pode ser antes disso.");
+    expect((await r.metaId.PATCH(req({ diaFim: "2026-10-04" }, "PATCH"), ctxId(id))).status).toBe(422);
+  });
+
+  it("encerrar um dia do meio avisa a meta como em andamento, e ela continua editável", async () => {
+    const res = await r.encerrar.POST(req({}), ctxDia("2026-10-06"));
+    expect(res.status).toBe(200);
+    expect(await ultimoAviso(RAFAEL.email)).toMatchObject({
+      titulo: "Expediente encerrado: Paulo Souza",
+      mensagem: "06/10 · 1 em andamento (vários dias) · 1h apontadas.",
+    });
+    // O resultado é do último dia, que segue aberto.
+    expect((await r.metaId.PATCH(req({ status: "completo" }, "PATCH"), ctxId(id))).status).toBe(200);
+  });
+
+  it("no último dia ela conta como qualquer outra, e depois de encerrado não muda", async () => {
+    const res = await r.encerrar.POST(req({}), ctxDia(FIM));
+    expect(res.status).toBe(200);
+    expect(await ultimoAviso(RAFAEL.email)).toMatchObject({ mensagem: "07/10 · 1 de 1 meta concluída · 0min apontadas." });
+    expect((await r.metaId.PATCH(req({ status: "parcial" }, "PATCH"), ctxId(id))).status).toBe(409);
+    expect((await r.metaId.PATCH(req({ diaFim: "2026-10-08" }, "PATCH"), ctxId(id))).status).toBe(409);
   });
 });
 
@@ -370,33 +345,31 @@ describe("id da meta", () => {
   });
 });
 
-describe("excluir meta já reprogramada", () => {
-  const justificativa = { justificativaHorario: "Dia de vistorias externas." };
+/**
+ * Até 12/2026 o encerramento criava a cópia da meta reprogramada no dia
+ * escolhido. Não cria mais, mas as cópias antigas continuam no banco — e a
+ * exclusão da meta de origem continua cuidando delas.
+ */
+describe("excluir meta com cópia reprogramada (registros antigos)", () => {
   const metasDe = async (desde: string, ate: string) =>
     (await corpoDe(await r.lista.GET(get(`desde=${desde}&ate=${ate}`)))).metas as { id: string; origemId: string }[];
 
-  /** Meta Parcial reprogramada no encerramento; o dia é reaberto em seguida. */
-  async function reprogramada(descricao: string, dia: string, destino: string, ate: string) {
+  /** A meta Parcial e a cópia que o encerramento antigo deixava no destino. */
+  async function reprogramada(descricao: string, dia: string, destino: string) {
     usuarioAtual = PAULO;
     const origem = await novaMeta(descricao, dia);
-    await r.metaId.PATCH(
-      req(
-        { status: "parcial", observacao: "Faltou material.", planoAcao: "Retomar no dia seguinte.", encaminhamento: "reprogramar", reprogramadaPara: destino },
-        "PATCH",
-      ),
-      ctxId(origem.id),
-    );
-    expect((await r.encerrar.POST(req(justificativa), ctxDia(dia))).status).toBe(200);
-    const copia = (await metasDe(dia, ate)).find((m) => m.origemId === origem.id);
-    expect(copia).toBeTruthy();
-    await r.reabrir.POST(req({}), ctxDia(dia));
-    return { origem, copia: copia! };
+    const { getExpedienteStore } = await import("@/lib/expediente/store");
+    const store = getExpedienteStore();
+    await store.updateMeta(origem.id, { status: "parcial", encaminhamento: "reprogramar", reprogramadaPara: destino });
+    const copia = await store.createMeta({
+      usuarioEmail: PAULO.email, dia: destino, ordem: 0, descricao, tarefaId: "", status: "pendente", observacao: "", motivo: "",
+      planoAcao: "", encaminhamento: "", reprogramadaPara: "", origemId: origem.id, reprogramadaDe: dia, reprogramacoes: 1,
+    });
+    return { origem, copia };
   }
 
   it("a cópia intacta sai junto: nenhuma meta fica órfã em outro dia", async () => {
-    // O reencerramento acha as cópias pela origem. Excluída a origem sem elas,
-    // a cópia ficava para sempre no dia seguinte, sem ninguém que a removesse.
-    const { origem, copia } = await reprogramada("Orçamento lançado em duplicidade", "2026-09-28", "2026-09-29", "2026-10-05");
+    const { origem, copia } = await reprogramada("Orçamento lançado em duplicidade", "2026-09-28", "2026-09-29");
     const res = await r.metaId.DELETE(req({}, "DELETE"), ctxId(origem.id));
     expect(res.status).toBe(200);
     expect((await corpoDe(res)).copiasRemovidas).toBe(1);
@@ -406,7 +379,7 @@ describe("excluir meta já reprogramada", () => {
   });
 
   it("com a cópia já trabalhada, a origem não é excluída", async () => {
-    const { origem, copia } = await reprogramada("Memorial da SE", "2026-09-21", "2026-09-22", "2026-09-28");
+    const { origem, copia } = await reprogramada("Memorial da SE", "2026-09-21", "2026-09-22");
     const { getTrackerStore } = await import("@/lib/tracker/store");
     await getTrackerStore().create({
       usuarioEmail: PAULO.email, metaId: copia.id, descricao: "", cliente: "", categoria: "", tags: [],

@@ -28,7 +28,7 @@ let seq = 0;
 function meta(over: Partial<Meta> & Pick<Meta, "id" | "dia" | "descricao">): Meta {
   seq++;
   return {
-    usuarioEmail: ANA, ordem: seq, tarefaId: "", status: "pendente", observacao: "", motivo: "", planoAcao: "",
+    usuarioEmail: ANA, diaFim: "", ordem: seq, tarefaId: "", status: "pendente", observacao: "", motivo: "", planoAcao: "",
     encaminhamento: "", reprogramadaPara: "", origemId: "", reprogramadaDe: "", reprogramacoes: 0,
     criadoEm: "2026-11-23T10:00:00.000Z", atualizadoEm: "2026-11-23T10:00:00.000Z", ...over,
   } as Meta;
@@ -92,10 +92,6 @@ const entrada_: EntradaRelatorio = {
     dias: [dia("2026-11-23"), dia("2026-11-24", { minutosApontados: 420, justificativaHorario: "Saída antecipada combinada." }), dia("2026-11-23", { usuarioEmail: BRUNO })],
     semanas: [plano],
     alteracoes,
-    jornadas: {
-      [ANA]: Object.fromEntries(["2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27"].map((d) => [d, 480])),
-      [BRUNO]: Object.fromEntries(["2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27"].map((d) => [d, 480])),
-    },
   },
   entradas: [
     entrada("e1", "m1", "2026-11-23T11:00:00.000Z", "2026-11-23T15:00:00.000Z"),
@@ -155,14 +151,14 @@ describe("desfechosDoPlanejado", () => {
     expect(de("m2").desfecho?.id).toBe("m2c");
   });
 
-  it("cancelada e levada para outra semana por força maior saem da conta", () => {
-    expect(de("m3")).toMatchObject({ concluida: false, motivo: "cliente", desconsiderada: true });
-    expect(de("m4")).toMatchObject({ desfecho: null, levadaPara: "2026-12-01", motivo: "urgencia", desconsiderada: true, cadeia: [] });
+  it("cancelada e levada para outra semana continuam na conta (sem força maior desde 12/2026)", () => {
+    expect(de("m3")).toMatchObject({ concluida: false, motivo: "cliente", desconsiderada: false });
+    expect(de("m4")).toMatchObject({ desfecho: null, levadaPara: "2026-12-01", motivo: "urgencia", desconsiderada: false, cadeia: [] });
   });
 
   it("o cumprimento do planejado é a contagem dos desfechos", () => {
     const c = cumprimentoDoPlanejado(plano, metasAna, alteracoes)!;
-    expect(c).toMatchObject({ planejadas: 7, concluidas: 2, desconsideradas: 2, base: 5, porMotivo: { cliente: 1, urgencia: 1 } });
+    expect(c).toMatchObject({ planejadas: 7, concluidas: 2, desconsideradas: 0, base: 7, porMotivo: {} });
   });
 
   it("a cópia \"Lançada por engano\" não continua a cadeia", () => {
@@ -210,21 +206,21 @@ describe("montarRelatorioSemana", () => {
     expect(linha("Levantamento de cargas")).toMatchObject({ detalhe: "No dia planejado", tarefa: "Projeto elétrico — Residencial Ipê", horas: "4h" });
     // As horas da meta e da cópia somam: é o mesmo trabalho.
     expect(linha("Orçamento solar")).toMatchObject({ detalhe: "Em Ter 24/11, depois de reprogramada", horas: "5h 30min" });
-    expect(linha("Vistoria na obra").detalhe).toBe("Solicitação do cliente · Detalhe: Pedido do gestor do contrato. · Força maior: fora da conta do cumprimento");
-    expect(linha("Relatório mensal").detalhe).toBe("Para Ter 01/12 · Demanda urgente · Força maior: fora da conta do cumprimento");
-    expect(linha("Memorial descritivo").detalhe).toBe("O dia 25/11 ainda não foi encerrado");
+    expect(linha("Vistoria na obra").detalhe).toBe("Solicitação do cliente · Motivo: Pedido do gestor do contrato.");
+    expect(linha("Relatório mensal").detalhe).toBe("Para Ter 01/12 · Demanda urgente");
+    expect(linha("Memorial descritivo").detalhe).toBe("Sem resultado indicado");
     // O cronômetro em andamento conta até o instante da geração: 2h + 1h.
     expect(linha("Treinamento da equipe").horas).toBe("3h");
   });
 
   it("indicadores e a linha do planejado batem com as contas da tela", () => {
     expect(ana.indicadores.map((i) => [i.rotulo, i.valor, i.sub])).toEqual([
-      ["Cumprimento do planejado", "2 de 5", "2 desconsideradas"],
+      ["Cumprimento do planejado", "2 de 7", "Metas planejadas concluídas"],
       ["Metas concluídas", "3 de 4", "Entre as já classificadas"],
-      ["Horas apontadas", "18h", "de 40h de jornada"],
-      ["Dias encerrados", "2 de 4", "Dias com jornada até hoje"],
+      ["Horas apontadas", "18h", undefined],
+      ["Dias encerrados", "2 de 4", "Dias com metas ou horas até hoje"],
     ]);
-    expect(ana.resumoPlanejado).toBe("Planejado: 7 metas · 2 concluídas · 2 alteradas por força maior · 1 não planejada");
+    expect(ana.resumoPlanejado).toBe("Planejado: 7 metas · 2 concluídas · 1 não planejada");
     expect(ana.planejamento).toBe("Planejamento enviado em 23/11 às 08:30. Planejado fixo desde 24/11.");
   });
 
@@ -236,12 +232,12 @@ describe("montarRelatorioSemana", () => {
     expect(terca.situacao).toEqual({ texto: "Encerrado", tom: "ok" });
   });
 
-  it("dia a dia: observação, plano de ação com o encaminhamento, cancelada e saída do dia", () => {
+  it("dia a dia: observação, plano de ação, cancelada e saída do dia", () => {
     const segunda = ana.dias.find((d) => d.dia === "2026-11-23")!;
     const parcial = segunda.metas.find((m) => m.descricao === "Orçamento solar")!;
     expect(parcial).toMatchObject({
       observacao: "Demanda urgente: Visita técnica urgente à tarde.",
-      planoAcao: "Concluir na terça. (Reprogramada para 24/11)",
+      planoAcao: "Concluir na terça.",
       selo: { texto: "Parcial", tom: "alerta" },
     });
     const terca = ana.dias.find((d) => d.dia === "2026-11-24")!;
@@ -249,7 +245,7 @@ describe("montarRelatorioSemana", () => {
     expect(copia.marcas).toContain("Reprogramada de 23/11");
     const cancelada = terca.metas.find((m) => m.descricao === "Vistoria na obra")!;
     expect(cancelada.cancelada).toBe(true);
-    expect(cancelada.observacao).toBe("Solicitação do cliente · registrada às 09:00 · Detalhe: Pedido do gestor do contrato.");
+    expect(cancelada.observacao).toBe("Solicitação do cliente · registrada às 09:00 · Motivo: Pedido do gestor do contrato.");
     const quarta = ana.dias.find((d) => d.dia === "2026-11-25")!;
     expect(quarta.saidas).toEqual([{ descricao: "Relatório mensal", texto: "Levada para Ter 01/12, fora desta semana · Demanda urgente" }]);
     expect(quarta.situacao).toEqual({ texto: "Não encerrado", tom: "alerta" });
@@ -258,7 +254,7 @@ describe("montarRelatorioSemana", () => {
   it("alterações no planejamento fixo, da mais recente para a mais antiga", () => {
     expect(ana.alteracoes.map((a) => [a.quando, a.descricao, a.mudanca, a.motivo, a.antecedencia?.texto])).toEqual([
       ["25/11 às 16:00", "Relatório mensal", "De Qua 25/11 para Ter 01/12", "Demanda urgente", "No dia"],
-      ["24/11 às 09:00", "Vistoria na obra", "Cancelada", "Solicitação do cliente", "No dia"],
+      ["24/11 às 09:00", "Vistoria na obra", "Cancelada", "Solicitação do cliente · Pedido do gestor do contrato.", "No dia"],
     ]);
   });
 
@@ -272,13 +268,14 @@ describe("montarRelatorioSemana", () => {
   it("resumo da equipe: os mesmos números do painel", () => {
     const e = r.equipe!;
     expect(e.indicadores.map((i) => [i.rotulo, i.valor, i.sub ?? ""])).toEqual([
-      ["Encerramentos até ontem", "3 de 6", ""],
-      ["Cumprimento do planejado", "2 de 5", "2 desconsideradas"],
-      ["Aguardando terceiro", "0", ""],
-      ["Adiadas mais de uma vez", "0", ""],
+      // O denominador são os dias com metas ou horas, e não uma jornada deduzida.
+      ["Encerramentos até ontem", "3 de 4", ""],
+      ["Cumprimento do planejado", "2 de 7", "Metas planejadas concluídas"],
+      ["Pendentes de dias passados", "1", ""],
+      ["Horas apontadas", "26h", ""],
     ]);
     expect(e.linhas.map((l) => [l.nome, l.planejamento.texto, l.cumprimento])).toEqual([
-      ["Ana Souza", "Enviado", "2 de 5 (40%)"],
+      ["Ana Souza", "Enviado", "2 de 7 (29%)"],
       ["Bruno Lima", "Não enviado", "—"],
     ]);
     expect(e.situacao[0].celulas.map((c) => c.texto)).toEqual(["1 de 2", "2 de 2", "Não encerrado", "Em andamento", "1 planejada"]);
@@ -289,22 +286,22 @@ describe("montarRelatorioSemana", () => {
     const comCaio = montarRelatorioSemana({
       ...entrada_,
       pessoas: [...entrada_.pessoas, { email: CAIO, nome: "Caio Rocha" }],
-      dados: { ...entrada_.dados, jornadas: { ...entrada_.dados.jornadas, [CAIO]: { "2026-11-26": 480 } } },
     });
     const caio = comCaio.equipe!.situacao.find((s) => s.nome === "Caio Rocha")!;
     const hoje = comCaio.equipe!.dias.findIndex((d) => d.dia === HOJE);
     expect(caio.celulas[hoje]).toEqual({ tom: null, texto: "", detalhe: "" });
   });
 
-  it("pontos de atenção: aguardando terceiro e adiada mais de uma vez", () => {
-    const aguardando = meta({ id: "pa1", dia: "2026-11-24", descricao: "Cotação", status: "parcial", encaminhamento: "aguardando", planoAcao: "Cobrar o fornecedor.", observacao: "x" });
-    const adiada = meta({ id: "pa2", dia: "2026-11-27", descricao: "Memorial", reprogramacoes: 2, origemId: "zz", reprogramadaDe: "2026-11-25" });
-    const r = montarRelatorioSemana({ ...entrada_, dados: { ...entrada_.dados, metas: [...entrada_.dados.metas, aguardando, adiada] } });
-    expect(r.equipe!.atencao.map((a) => [a.descricao, a.selo.texto, a.planoAcao])).toEqual([
-      ["Memorial", "Adiada 2 vezes", ""],
-      ["Cotação", "Aguardando terceiro", "Cobrar o fornecedor."],
+  it("pendentes de dias passados: a de vários dias só conta depois do último dia", () => {
+    const terminou = meta({ id: "pa1", dia: "2026-11-23", diaFim: "2026-11-24", descricao: "Cotação" });
+    const emCurso = meta({ id: "pa2", dia: "2026-11-24", diaFim: "2026-11-27", descricao: "Memorial de cálculo" });
+    const comResultado = meta({ id: "pa3", dia: "2026-11-23", descricao: "Croqui", status: "parcial" });
+    const r = montarRelatorioSemana({ ...entrada_, dados: { ...entrada_.dados, metas: [...entrada_.dados.metas, terminou, emCurso, comResultado] } });
+    expect(r.equipe!.pendentes.map((a) => [a.nome, a.dia, a.descricao, a.selo.texto])).toEqual([
+      ["Ana Souza", "23/11 a 24/11", "Cotação", "Pendente"],
+      ["Ana Souza", "25/11", "Memorial descritivo", "Pendente"],
     ]);
-    expect(r.equipe!.indicadores.slice(2).map((i) => i.valor)).toEqual(["1", "1"]);
+    expect(r.equipe!.indicadores[2]).toMatchObject({ rotulo: "Pendentes de dias passados", valor: "2", tom: "alerta" });
   });
 
   it("de uma pessoa só: sem resumo da equipe", () => {
@@ -332,7 +329,7 @@ describe("montarRelatorioSemana", () => {
     ]);
   });
 
-  it("planejada não realizada por força maior sai da conta; parcial por tempo insuficiente fica", () => {
+  it("planejada não realizada ou parcial: o motivo aparece, e as duas contam no cumprimento", () => {
     const clima = meta({
       id: "f1", dia: "2026-11-24", descricao: "Medição de aterramento", status: "nao_realizado", motivo: "clima",
       observacao: "Chuva.", planoAcao: "Medir com o solo seco.", encaminhamento: "reprogramar", reprogramadaPara: "2026-11-30",
@@ -343,11 +340,11 @@ describe("montarRelatorioSemana", () => {
     });
     const ana = soAna([clima, tempo], [clima, tempo]);
     expect(ana.planejado!.map((l) => [l.selo.texto, l.selo.tom, l.detalhe])).toEqual([
-      ["Não realizado", "falha", "Reprogramada para 30/11 · Condição climática · Força maior: fora da conta do cumprimento"],
-      ["Parcial", "alerta", "Aguardando terceiro · Tempo insuficiente"],
+      ["Não realizado", "falha", "Condição climática"],
+      ["Parcial", "alerta", "Tempo insuficiente"],
     ]);
-    expect(ana.indicadores[0]).toMatchObject({ valor: "0 de 1", sub: "1 desconsiderada" });
-    expect(ana.resumoPlanejado).toBe("Planejado: 2 metas · 0 concluídas · 1 alterada por força maior");
+    expect(ana.indicadores[0]).toMatchObject({ valor: "0 de 2", sub: "Metas planejadas concluídas" });
+    expect(ana.resumoPlanejado).toBe("Planejado: 2 metas · 0 concluídas");
   });
 
   it("remanejada dentro da semana: concluída em outro dia, ou ainda por vir", () => {
@@ -380,7 +377,7 @@ describe("montarRelatorioSemana", () => {
     const ana = soAna([m, c1, c2], [m]);
     expect(ana.planejado![0]).toMatchObject({
       selo: { texto: "Pendente", tom: "alerta" },
-      detalhe: "Parcial em 24/11, reprogramada para Qua 25/11 (2 reprogramações) · O dia 25/11 ainda não foi encerrado",
+      detalhe: "Parcial em 24/11, reprogramada para Qua 25/11 (2 reprogramações) · Sem resultado indicado",
     });
   });
 

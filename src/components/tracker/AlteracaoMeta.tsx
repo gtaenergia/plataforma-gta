@@ -2,22 +2,14 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Alert, Marca, Segmented } from "@/components/ui";
-import { fmtDiaMes } from "@/lib/capacidade/datas";
+import { fmtDiaMes, somarDias } from "@/lib/capacidade/datas";
 import type { SituacaoNoPlano } from "@/lib/expediente/regras";
-import {
-  ehYmdReal,
-  motivoAlteracaoLabel,
-  motivoExigeDetalhe,
-  motivosPara,
-  type Meta,
-  type MotivoAlteracao,
-  type UsoMotivo,
-} from "@/lib/expediente/types";
-import { TOM_STATUS, ymdLocal } from "./comum";
+import { ehVariosDias, ehYmdReal, fimDaMeta, motivoAlteracaoLabel, type Meta } from "@/lib/expediente/types";
+import { TOM_STATUS, rotuloDiaCurto, ymdLocal } from "./comum";
 
 /**
  * As alterações no planejamento vistas da tela: o painel que muda a meta de dia
- * ou a cancela, os botões de motivo e as marcas que o planejado deixa na meta.
+ * ou a cancela e as marcas que o planejado deixa na meta.
  * Usado no dia, no planejamento da semana e na grade semanal, para as três
  * dizerem a mesma coisa da mesma meta.
  */
@@ -26,38 +18,6 @@ export type AcaoAlteracao = "mudar_dia" | "cancelar";
 
 /** A reativação sem resposta do servidor (rede caída), no dia e no planejamento. */
 export const SEM_CONEXAO_REATIVAR = "Não foi possível reativar a meta. Verifique a conexão e tente novamente.";
-
-/**
- * Os motivos com um toque, em botões que quebram linha: num alternador de uma
- * linha só, os sete motivos não cabem nos 360px do celular. `opcional` deixa
- * desmarcar tocando de novo — é o "Motivo (opcional)" do encerramento.
- */
-export function BotoesMotivo({
-  uso, value, onChange, rotuloId, opcional = false,
-}: {
-  uso: UsoMotivo;
-  value: MotivoAlteracao | "";
-  onChange: (m: MotivoAlteracao | "") => void;
-  /** Id do rótulo visível do grupo. */
-  rotuloId: string;
-  opcional?: boolean;
-}) {
-  return (
-    <div role="group" aria-labelledby={rotuloId} className="flex flex-wrap gap-2">
-      {motivosPara(uso).map((m) => (
-        <button
-          key={m.value}
-          type="button"
-          aria-pressed={value === m.value}
-          onClick={() => onChange(opcional && value === m.value ? "" : m.value)}
-          className="segmented-item toque border border-slate-200 text-xs dark:border-slate-700"
-        >
-          {m.label}
-        </button>
-      ))}
-    </div>
-  );
-}
 
 /**
  * "Não planejada", "Remanejada de 23/10 · motivo" e "Planejado como: …", para o
@@ -90,8 +50,9 @@ function quandoRegistrada(iso: string, dia: string): string {
 }
 
 /**
- * "Cancelada · Solicitação do cliente · registrada às 09:12" e o detalhe. A
- * descrição riscada fica com quem desenha o cartão.
+ * "Cancelada · registrada às 09:12" e o motivo escrito, quando houver. Registros
+ * anteriores a 12/2026 trazem também o motivo da antiga lista. A descrição
+ * riscada fica com quem desenha o cartão.
  */
 export function LinhaCancelada({ meta, situacao }: { meta: Meta; situacao: SituacaoNoPlano }) {
   const quando = situacao.cancelamento ? quandoRegistrada(situacao.cancelamento.criadoEm, meta.dia) : "";
@@ -102,26 +63,16 @@ export function LinhaCancelada({ meta, situacao }: { meta: Meta; situacao: Situa
         <Marca tone={TOM_STATUS.cancelada}>Cancelada</Marca>
         {partes.length > 0 && <span className="text-slate-700 dark:text-slate-300">· {partes.join(" · ")}</span>}
       </p>
-      {meta.observacao && <p className="mt-0.5 hint">Detalhe: {meta.observacao}</p>}
+      {meta.observacao && <p className="mt-0.5 hint">Motivo: {meta.observacao}</p>}
     </>
   );
-}
-
-/** Texto de apoio do Detalhe: quem pediu é o que quem acompanha a equipe vai perguntar. */
-function apoioDoDetalhe(motivo: MotivoAlteracao | ""): string {
-  if (motivo === "cliente") return "Informe quem solicitou. Ex.: pedido do gestor do contrato.";
-  if (motivo === "prioridade") return "Informe quem redefiniu a prioridade.";
-  if (motivoExigeDetalhe(motivo)) return "Obrigatório em Outro motivo.";
-  return "";
 }
 
 /**
  * O painel aberto sob a meta: "Mudar de dia" ou "Cancelar meta".
  *
- * O motivo só é pedido quando a meta está no planejamento fixo e o destino não
- * é o dia planejado — a volta ao planejado não é alteração, e a meta fora do
- * plano muda de dia como antes. Cancelar sempre pede o motivo: é ele que separa
- * a força maior da meta lançada por engano.
+ * O motivo é texto livre e opcional (decisão de 12/2026): nada impede a
+ * alteração, e o que for escrito aparece com ela para quem acompanha.
  *
  * A tela confere o mínimo para responder na hora; a regra é do servidor, e a
  * recusa dele aparece aqui mesmo, junto do botão tocado — no alerta do topo, no
@@ -132,7 +83,7 @@ function apoioDoDetalhe(motivo: MotivoAlteracao | ""): string {
  * duas vezes ao sair.
  */
 export function AlteracaoMeta({
-  meta, acaoInicial, podeMudarDia, semMudarDia, semCancelar = "", situacao, sugestao, hoje, aviso, onConcluido, onFechar, onRascunho,
+  meta, acaoInicial, podeMudarDia, semMudarDia, semCancelar = "", sugestao, hoje, aviso, onConcluido, onFechar, onRascunho,
 }: {
   meta: Meta;
   acaoInicial: AcaoAlteracao;
@@ -141,7 +92,6 @@ export function AlteracaoMeta({
   semMudarDia?: string;
   /** Por que o cancelamento ainda não pode ser confirmado (o cronômetro corre na meta). */
   semCancelar?: string;
-  situacao: SituacaoNoPlano;
   /** A "Nova data" sugerida. */
   sugestao: string;
   hoje: string;
@@ -154,7 +104,6 @@ export function AlteracaoMeta({
 }) {
   const [acao, setAcao] = useState<AcaoAlteracao>(podeMudarDia ? acaoInicial : "cancelar");
   const [dia, setDia] = useState(sugestao);
-  const [motivo, setMotivo] = useState<MotivoAlteracao | "">("");
   const [detalhe, setDetalhe] = useState("");
   const [erro, setErro] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
@@ -166,23 +115,19 @@ export function AlteracaoMeta({
   useEffect(() => {
     avisar.current = onRascunho;
   });
-  const sujo = motivo !== "" || detalhe.trim() !== "" || (acao === "mudar_dia" && dia !== sugestao);
+  const sujo = detalhe.trim() !== "" || (acao === "mudar_dia" && dia !== sugestao);
   useEffect(() => {
     avisar.current(sujo);
   }, [sujo]);
   useEffect(() => () => avisar.current(false), []);
 
-  const precisaMotivo = acao === "cancelar" || (situacao.noPlano && dia !== situacao.diaPlanejado);
-  const uso: UsoMotivo = acao === "cancelar" ? "cancelar" : "mudar_dia";
-
   function trocarAcao(nova: AcaoAlteracao) {
     setAcao(nova);
     setErro(null);
-    // "Lançada por engano" só existe no cancelamento, "Condição climática" só na
-    // mudança de dia: o motivo que não vale na outra ação não fica escolhido.
-    const usoNovo: UsoMotivo = nova === "cancelar" ? "cancelar" : "mudar_dia";
-    if (motivo && !motivosPara(usoNovo).some((m) => m.value === motivo)) setMotivo("");
   }
+
+  /** A meta de vários dias muda de dia inteira: o último dia anda junto. */
+  const novoFim = ehVariosDias(meta) && ehYmdReal(dia) ? somarDias(fimDaMeta(meta), diasEntre(meta.dia, dia)) : "";
 
   /** O que falta, com as mesmas palavras da recusa do servidor. */
   function falta(): string | null {
@@ -192,10 +137,6 @@ export function AlteracaoMeta({
       if (dia < hoje) return "A nova data não pode ser anterior a hoje.";
       if (dia === meta.dia) return "Escolha uma data diferente da atual.";
     }
-    if (precisaMotivo && !motivo) {
-      return acao === "cancelar" ? "Informe o motivo do cancelamento." : "Informe o motivo: a meta faz parte do planejamento enviado.";
-    }
-    if (precisaMotivo && motivoExigeDetalhe(motivo) && !detalhe.trim()) return "Descreva o motivo.";
     return null;
   }
 
@@ -208,10 +149,7 @@ export function AlteracaoMeta({
     setErro(null);
     setEnviando(true);
     try {
-      const corpo =
-        acao === "cancelar"
-          ? { acao, motivo, detalhe: detalhe.trim() }
-          : { acao, dia, motivo: precisaMotivo ? motivo : "", detalhe: precisaMotivo ? detalhe.trim() : "" };
+      const corpo = acao === "cancelar" ? { acao, detalhe: detalhe.trim() } : { acao, dia, detalhe: detalhe.trim() };
       const res = await fetch(`/api/expediente/metas/${meta.id}/alteracao`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -262,37 +200,24 @@ export function AlteracaoMeta({
             value={dia}
             onChange={(e) => setDia(e.target.value)}
           />
-          {situacao.noPlano && dia === situacao.diaPlanejado && (
-            <p className="mt-1 hint">É o dia planejado: a volta dispensa o motivo.</p>
-          )}
+          {novoFim && <p className="mt-1 hint">A meta continua com {rotuloDuracao(meta)}: vai até {rotuloDiaCurto(novoFim)}.</p>}
         </div>
       )}
 
-      {precisaMotivo && (
-        <>
-          <div>
-            <span id={`${idBase}-motivo`} className="field-label">Motivo</span>
-            <BotoesMotivo uso={uso} value={motivo} onChange={setMotivo} rotuloId={`${idBase}-motivo`} />
-          </div>
-          <div>
-            <label className="field-label" htmlFor={`${idBase}-detalhe`}>
-              {motivoExigeDetalhe(motivo) ? "Detalhe" : "Detalhe (opcional)"}
-            </label>
-            <input
-              id={`${idBase}-detalhe`}
-              className="field-input"
-              maxLength={500}
-              value={detalhe}
-              onChange={(e) => setDetalhe(e.target.value)}
-            />
-            {apoioDoDetalhe(motivo) && <p className="mt-1 hint">{apoioDoDetalhe(motivo)}</p>}
-          </div>
-        </>
-      )}
+      <div>
+        <label className="field-label" htmlFor={`${idBase}-detalhe`}>Motivo (opcional)</label>
+        <input
+          id={`${idBase}-detalhe`}
+          className="field-input"
+          maxLength={500}
+          value={detalhe}
+          onChange={(e) => setDetalhe(e.target.value)}
+        />
+      </div>
 
       {acao === "cancelar" && semCancelar && <Alert tone="amber">{semCancelar}</Alert>}
       {acao === "cancelar" && (
-        <p className="hint">A meta continua na lista, riscada e com o motivo. Ela pode ser reativada enquanto o dia estiver aberto.</p>
+        <p className="hint">A meta continua na lista, riscada. Ela pode ser reativada enquanto o dia estiver aberto.</p>
       )}
 
       {erro && <Alert tone="red">{erro}</Alert>}
@@ -305,4 +230,13 @@ export function AlteracaoMeta({
       </div>
     </div>
   );
+}
+
+function diasEntre(de: string, ate: string): number {
+  return Math.round((Date.parse(`${ate}T12:00:00Z`) - Date.parse(`${de}T12:00:00Z`)) / 86400000);
+}
+
+/** "3 dias" — a duração da meta de vários dias. */
+function rotuloDuracao(meta: Pick<Meta, "dia" | "diaFim">): string {
+  return `${diasEntre(meta.dia, fimDaMeta(meta)) + 1} dias`;
 }

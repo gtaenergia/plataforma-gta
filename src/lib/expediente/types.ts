@@ -14,7 +14,12 @@ import { z } from "zod";
  *   linha por meta, cada uma com seu status, é o que permite apontar o que de
  *   fato ficou para trás.
  * - **O horário não é digitado.** Ele sai dos lançamentos do Apontamentos
- *   (`src/lib/tracker`), e a comparação com a jornada vem do Planejamento.
+ *   (`src/lib/tracker`).
+ *
+ * Desde 12/2026 o Expediente é livre: encerra-se o dia a qualquer momento, sem
+ * lista de pendências, sem comparação com jornada e sem motivo de uma lista
+ * pronta (o motivo, quando há, é texto livre na observação). E a meta pode durar
+ * mais de um dia (`diaFim`), com o resultado marcado no último.
  */
 
 export type Ymd = string;
@@ -114,8 +119,14 @@ export interface Meta {
   id: string;
   /** Dono da meta — vem da sessão, nunca do cliente. */
   usuarioEmail: string;
-  /** Dia a que a meta pertence (yyyy-mm-dd, calendário local). */
+  /** Dia a que a meta pertence (yyyy-mm-dd, calendário local) — o primeiro, na meta de vários dias. */
   dia: Ymd;
+  /**
+   * Último dia da meta que dura mais de um dia. "" (ou igual a `dia`) = meta de
+   * um dia só. A meta aparece em cada dia do período, recebe horas em qualquer
+   * um deles, e o resultado é marcado no último.
+   */
+  diaFim: Ymd | "";
   /** Posição na lista do dia. */
   ordem: number;
   descricao: string;
@@ -256,25 +267,27 @@ function motivoSchema(uso: UsoMotivo) {
 
 export const createMetaSchema = z.object({
   dia: ymdSchema,
+  /** "" = só no dia. Quando informado, não pode ser antes de `dia` (a rota confere). */
+  diaFim: ymdSchema.or(z.literal("")).default(""),
   descricao: z.string().trim().min(1, "Descreva a meta").max(500),
   tarefaId: z.string().trim().max(100).default(""),
 });
 
 /**
- * Edição parcial. `reprogramadaPara` aceita "" para limpar; a coerência entre
- * status, encaminhamento e data é cobrada no ENCERRAMENTO, não aqui — enquanto
- * o dia está aberto a pessoa preenche aos poucos, e recusar um rascunho
- * incompleto só faria o texto digitado se perder.
+ * Edição parcial. Nenhum campo é exigido junto com outro: a pessoa preenche aos
+ * poucos, e nada é cobrado no encerramento (decisão de 12/2026). O
+ * encaminhamento (reprogramar ou aguardar terceiro) saiu da tela e não é mais
+ * aceito; os campos ficam na meta só para os registros antigos.
  */
 export const updateMetaSchema = z
   .object({
     descricao: z.string().trim().min(1, "Descreva a meta").max(500),
+    /** O último dia do período; "" volta a meta para um dia só. */
+    diaFim: ymdSchema.or(z.literal("")),
     tarefaId: z.string().trim().max(100),
     status: z.enum(["pendente", "completo", "parcial", "nao_realizado"]),
     observacao: z.string().trim().max(2000),
     planoAcao: z.string().trim().max(2000),
-    encaminhamento: z.enum(["reprogramar", "aguardando"]).or(z.literal("")),
-    reprogramadaPara: ymdSchema.or(z.literal("")),
     // Só os motivos da meta não concluída: o de cancelamento entra pela rota
     // de alteração, que também grava o registro.
     motivo: motivoSchema("nao_concluida").or(z.literal("")),
@@ -320,7 +333,33 @@ export function estaEncerrado(d: Pick<DiaExpediente, "encerradoEm"> | null | und
   return Boolean(d?.encerradoEm);
 }
 
-/** A meta ficou para trás e precisa de observação e plano de ação. */
+/** A meta ficou para trás: a tela oferece observação e plano de ação (opcionais). */
 export function exigePlano(s: StatusMeta): boolean {
   return s === "parcial" || s === "nao_realizado";
+}
+
+// ------------------------------------------------------------------ meta de vários dias
+
+/** O último dia da meta: o `diaFim`, ou o próprio dia na meta de um dia só. */
+export function fimDaMeta(m: Pick<Meta, "dia" | "diaFim">): Ymd {
+  return m.diaFim && m.diaFim > m.dia ? m.diaFim : m.dia;
+}
+
+/** A meta dura mais de um dia. */
+export function ehVariosDias(m: Pick<Meta, "dia" | "diaFim">): boolean {
+  return fimDaMeta(m) !== m.dia;
+}
+
+/** A meta está no dia: de `dia` a `fimDaMeta`, inclusive. */
+export function metaNoDia(m: Pick<Meta, "dia" | "diaFim">, dia: Ymd): boolean {
+  return dia >= m.dia && dia <= fimDaMeta(m);
+}
+
+/**
+ * Na meta de vários dias, o dia ainda não é o último: ela aparece "em andamento"
+ * e o resultado não é pedido. Na de um dia só, nunca; na cancelada também não —
+ * ela aparece riscada em todos os dias dela.
+ */
+export function emAndamentoNoDia(m: Pick<Meta, "dia" | "diaFim" | "status">, dia: Ymd): boolean {
+  return m.status !== "cancelada" && metaNoDia(m, dia) && dia < fimDaMeta(m);
 }

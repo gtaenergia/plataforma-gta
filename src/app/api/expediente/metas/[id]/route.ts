@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
-import { copiaTrabalhada, RECUSA_EXCLUIR_META_COM_HORAS, RECUSA_EXCLUIR_META_DO_PLANO, metaProtegida, segundaDe } from "@/lib/expediente/regras";
+import { fmtDiaMes, somarDias } from "@/lib/capacidade/datas";
+import { copiaTrabalhada, diaEmSaoPaulo, limitesDoDia, RECUSA_EXCLUIR_META_COM_HORAS, RECUSA_EXCLUIR_META_DO_PLANO, metaProtegida, segundaDe } from "@/lib/expediente/regras";
 import { hojeEmSaoPaulo, origensDaMeta, sincronizarReferencia } from "@/lib/expediente/referencia";
 import { getExpedienteStore, type ExpedienteStore } from "@/lib/expediente/store";
-import { estaEncerrado, updateMetaSchema, type Meta } from "@/lib/expediente/types";
+import { estaEncerrado, fimDaMeta, updateMetaSchema, type Meta } from "@/lib/expediente/types";
 import { getCurrentUser } from "@/lib/session";
 import { getTrackerStore } from "@/lib/tracker/store";
 
@@ -38,7 +39,8 @@ async function carregar(
   if (!ehDono(meta, me.email)) {
     return { erro: NextResponse.json({ error: `Somente o responsável pela meta pode ${verbo}.` }, { status: 403 }) };
   }
-  if (estaEncerrado(await store.getDia(meta.usuarioEmail, meta.dia))) {
+  // Na meta de vários dias vale o último dia: é nele que o resultado fica registrado.
+  if (estaEncerrado(await store.getDia(meta.usuarioEmail, fimDaMeta(meta)))) {
     return {
       erro: NextResponse.json({ error: "Este dia já foi encerrado. Reabra o expediente para alterar as metas." }, { status: 409 }),
     };
@@ -76,7 +78,37 @@ export async function PATCH(req: Request, ctx: Ctx) {
     );
   }
 
-  const meta = await r.store.updateMeta(r.meta.id, parsed.data);
+  // O período: "" ou o próprio dia = um dia só. O novo último dia não pode
+  // estar encerrado, e o período não pode deixar de fora dia com horas na meta.
+  const patch = { ...parsed.data };
+  if (patch.diaFim !== undefined) {
+    const novoFim = patch.diaFim && patch.diaFim !== r.meta.dia ? patch.diaFim : "";
+    if (novoFim && novoFim < r.meta.dia) {
+      return NextResponse.json({ error: `O último dia da meta não pode ser antes de ${fmtDiaMes(r.meta.dia)}.` }, { status: 422 });
+    }
+    const fimNovo = novoFim || r.meta.dia;
+    if (fimNovo !== fimDaMeta(r.meta) && estaEncerrado(await r.store.getDia(r.meta.usuarioEmail, fimNovo))) {
+      return NextResponse.json({ error: `O dia ${fmtDiaMes(fimNovo)} já foi encerrado. Escolha outro último dia.` }, { status: 409 });
+    }
+    if (fimNovo < fimDaMeta(r.meta)) {
+      const desde = limitesDoDia(somarDias(fimNovo, 1)).desde;
+      const ate = limitesDoDia(fimDaMeta(r.meta)).ate;
+      const fora = (await getTrackerStore().list({ usuarioEmail: r.meta.usuarioEmail, desde, ate }))
+        .filter((e) => e.metaId === r.meta.id)
+        .map((e) => diaEmSaoPaulo(e.inicio))
+        .filter((d) => d > fimNovo)
+        .sort()[0];
+      if (fora) {
+        return NextResponse.json(
+          { error: `Esta meta tem horas apontadas em ${fmtDiaMes(fora)}. O último dia não pode ser antes disso.` },
+          { status: 409 },
+        );
+      }
+    }
+    patch.diaFim = novoFim;
+  }
+
+  const meta = await r.store.updateMeta(r.meta.id, patch);
   // A referência guarda a descrição e a tarefa planejadas; o status não entra nela.
   if (parsed.data.descricao !== undefined || parsed.data.tarefaId !== undefined) {
     await sincronizarReferencia(r.store, r.meta.usuarioEmail, r.meta.dia, hojeEmSaoPaulo());

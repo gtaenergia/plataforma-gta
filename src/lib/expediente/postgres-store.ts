@@ -30,6 +30,8 @@ export interface MetaRow {
   usuario_email: string;
   dia: string;
   ordem: number;
+  /** Ausente nas linhas lidas antes do ALTER rodar (ver `ensureSchema`). */
+  dia_fim?: string | null;
   descricao: string;
   tarefa_id: string;
   status: string;
@@ -125,6 +127,7 @@ export const metaDeRow = (r: MetaRow): Meta => ({
   id: r.id,
   usuarioEmail: r.usuario_email,
   dia: r.dia,
+  diaFim: r.dia_fim ?? "",
   ordem: Number(r.ordem ?? 0),
   descricao: r.descricao ?? "",
   tarefaId: r.tarefa_id ?? "",
@@ -186,6 +189,7 @@ export class PostgresExpedienteStore implements ExpedienteStore {
         // Colunas novas logo depois do CREATE TABLE: num banco que já existe, o
         // CREATE não faz nada, e o ALTER é o que traz a coluna.
         .then(() => this.pool.sql`ALTER TABLE expediente_metas ADD COLUMN IF NOT EXISTS motivo text NOT NULL DEFAULT ''`)
+        .then(() => this.pool.sql`ALTER TABLE expediente_metas ADD COLUMN IF NOT EXISTS dia_fim text NOT NULL DEFAULT ''`)
         .then(() => this.pool.sql`CREATE INDEX IF NOT EXISTS expediente_metas_usuario_dia_idx ON expediente_metas (usuario_email, dia)`)
         .then(() => this.pool.sql`CREATE INDEX IF NOT EXISTS expediente_metas_dia_idx ON expediente_metas (dia)`)
         .then(() => this.pool.sql`CREATE INDEX IF NOT EXISTS expediente_metas_origem_idx ON expediente_metas (origem_id) WHERE origem_id <> ''`)
@@ -253,6 +257,23 @@ export class PostgresExpedienteStore implements ExpedienteStore {
 
   async listMetas(filtro: FiltroPeriodo): Promise<Meta[]> {
     await this.ensureSchema();
+    if (filtro.emAndamento) {
+      // A meta de vários dias que começou antes do período e ainda está nele.
+      // Texto yyyy-mm-dd: a comparação de strings ordena igual à de datas.
+      const { rows } = filtro.usuarioEmail
+        ? await this.pool.sql<MetaRow>`
+            SELECT * FROM expediente_metas
+            WHERE usuario_email = ${filtro.usuarioEmail} AND dia < ${filtro.ate}
+              AND (CASE WHEN dia_fim > dia THEN dia_fim ELSE dia END) >= ${filtro.desde}
+            ORDER BY dia, ordem, criado_em
+          `
+        : await this.pool.sql<MetaRow>`
+            SELECT * FROM expediente_metas
+            WHERE dia < ${filtro.ate} AND (CASE WHEN dia_fim > dia THEN dia_fim ELSE dia END) >= ${filtro.desde}
+            ORDER BY dia, ordem, criado_em
+          `;
+      return rows.map(metaDeRow);
+    }
     const { rows } = filtro.usuarioEmail
       ? await this.pool.sql<MetaRow>`
           SELECT * FROM expediente_metas
@@ -286,14 +307,14 @@ export class PostgresExpedienteStore implements ExpedienteStore {
     const now = new Date().toISOString();
     await this.pool.sql`
       INSERT INTO expediente_metas
-        (id, usuario_email, dia, ordem, descricao, tarefa_id, status, observacao, motivo, plano_acao, encaminhamento,
+        (id, usuario_email, dia, dia_fim, ordem, descricao, tarefa_id, status, observacao, motivo, plano_acao, encaminhamento,
          reprogramada_para, origem_id, reprogramada_de, reprogramacoes, criado_em, atualizado_em)
       VALUES
-        (${id}, ${data.usuarioEmail}, ${data.dia}, ${data.ordem}, ${data.descricao}, ${data.tarefaId}, ${data.status},
+        (${id}, ${data.usuarioEmail}, ${data.dia}, ${data.diaFim ?? ""}, ${data.ordem}, ${data.descricao}, ${data.tarefaId}, ${data.status},
          ${data.observacao}, ${data.motivo}, ${data.planoAcao}, ${data.encaminhamento}, ${data.reprogramadaPara}, ${data.origemId},
          ${data.reprogramadaDe}, ${data.reprogramacoes}, ${now}, ${now})
     `;
-    return { ...data, id, criadoEm: now, atualizadoEm: now };
+    return { ...data, diaFim: data.diaFim ?? "", id, criadoEm: now, atualizadoEm: now };
   }
 
   /** Campo ausente no patch = não altera. "" é valor válido (limpa o texto ou a data). */
@@ -303,6 +324,7 @@ export class PostgresExpedienteStore implements ExpedienteStore {
     const { rows } = await this.pool.sql<MetaRow>`
       UPDATE expediente_metas SET
         dia = COALESCE(${patch.dia ?? null}::text, dia),
+        dia_fim = COALESCE(${patch.diaFim ?? null}::text, dia_fim),
         ordem = COALESCE(${patch.ordem ?? null}::integer, ordem),
         descricao = COALESCE(${patch.descricao ?? null}::text, descricao),
         tarefa_id = COALESCE(${patch.tarefaId ?? null}::text, tarefa_id),
@@ -340,6 +362,7 @@ export class PostgresExpedienteStore implements ExpedienteStore {
       WITH m AS (
         UPDATE expediente_metas SET
           dia = COALESCE(${patch.dia ?? null}::text, dia),
+          dia_fim = COALESCE(${patch.diaFim ?? null}::text, dia_fim),
           ordem = COALESCE(${patch.ordem ?? null}::integer, ordem),
           descricao = COALESCE(${patch.descricao ?? null}::text, descricao),
           tarefa_id = COALESCE(${patch.tarefaId ?? null}::text, tarefa_id),

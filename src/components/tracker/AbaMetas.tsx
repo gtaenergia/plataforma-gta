@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Ban, CalendarClock, ChevronLeft, ChevronRight, ClipboardCopy, Pause, Pencil, Play, RotateCcw, X } from "lucide-react";
+import { Ban, CalendarClock, CalendarRange, ChevronLeft, ChevronRight, ClipboardCopy, Pause, Pencil, Play, RotateCcw, X } from "lucide-react";
 import { useAvisoNaoSalvo } from "@/components/useAvisoNaoSalvo";
 import { podeTrocarDeVista, useEdicaoPendente } from "./pendencias";
 import { Alert, Badge, EmptyState, Loading, Marca, SectionCard, Segmented } from "@/components/ui";
@@ -9,7 +9,6 @@ import { fmtDiaMes, somarDias } from "@/lib/capacidade/datas";
 import {
   RECUSA_EXCLUIR_META_COM_HORAS,
   RECUSA_EXCLUIR_META_DO_PLANO,
-  exigeJustificativaHorario,
   foraDasMetasDoDia,
   intervalosDoDia,
   levadasDoDia,
@@ -18,20 +17,21 @@ import {
   situacaoNoPlano,
   textoIntervalos,
   textoResumo,
-  type Pendencia,
   type SituacaoNoPlano,
 } from "@/lib/expediente/regras";
 import {
-  ENCAMINHAMENTOS,
   STATUS_REALIZADO,
   ehStatusRealizado,
+  ehVariosDias,
+  emAndamentoNoDia,
   estaEncerrado,
   exigePlano,
+  fimDaMeta,
+  metaNoDia,
   motivoAlteracaoLabel,
   statusMetaLabel,
   type AlteracaoPlano,
   type DiaExpediente,
-  type Encaminhamento,
   type Meta,
   type PlanoSemana,
   type UpdateMetaInput,
@@ -39,7 +39,7 @@ import {
 import type { Task } from "@/lib/tasks/types";
 import { formatarDuracao, type TimeEntry } from "@/lib/tracker/types";
 import { BotaoExportarPdf } from "./BotaoExportarPdf";
-import { AlteracaoMeta, BotoesMotivo, LinhaCancelada, MarcasDoPlano, SEM_CONEXAO_REATIVAR, type AcaoAlteracao } from "./AlteracaoMeta";
+import { AlteracaoMeta, LinhaCancelada, MarcasDoPlano, SEM_CONEXAO_REATIVAR, type AcaoAlteracao } from "./AlteracaoMeta";
 import { NovaMeta } from "./NovaMeta";
 import { PainelEquipe } from "./PainelEquipe";
 import { PlanejamentoSemana } from "./PlanejamentoSemana";
@@ -50,9 +50,12 @@ import {
   acoesDaMeta,
   dataCompletaParaGravar,
   addDias,
-  proximoDiaComJornada,
+  diaDoPeriodo,
+  proximoDiaUtilAberto,
   rotuloDia,
+  rotuloDiaCurto,
   segundaDaSemana,
+  textoPeriodo,
   useEntradas,
   useExpediente,
   ymdLocal,
@@ -172,6 +175,12 @@ function ExpedientePessoa({
   const hoje = ymdLocal(new Date());
   const [planejando, setPlanejando] = useState(false);
   const plano = dados.semanas.find((s) => s.semana === desde) ?? null;
+  /**
+   * As metas que COMEÇAM na semana: é delas o planejamento. A busca traz também a
+   * meta de vários dias que começou na semana anterior e continua nesta — ela
+   * aparece nos dias dela, mas não é do plano desta semana.
+   */
+  const metasDaSemana = useMemo(() => dados.metas.filter((m) => m.dia >= desde && m.dia < ate), [dados.metas, desde, ate]);
   // O lembrete do planejamento vale para a semana corrente da própria pessoa.
   const semanaCorrente = hoje >= desde && hoje < ate;
 
@@ -250,9 +259,8 @@ function ExpedientePessoa({
             // Irmãos no mesmo pai: cada um com a sua chave (a semana sozinha repetia).
             key={`plano-${desde}`}
             semana={desde}
-            metas={dados.metas}
+            metas={metasDaSemana}
             dias={dados.dias}
-            jornadas={dados.jornadas[email] ?? {}}
             plano={plano}
             alteracoes={dados.alteracoes}
             entradas={entradas}
@@ -269,7 +277,6 @@ function ExpedientePessoa({
               desde={desde}
               metas={dados.metas}
               dias={dados.dias}
-              jornadas={dados.jornadas[email] ?? {}}
               plano={plano}
               alteracoes={dados.alteracoes}
               entradas={entradas}
@@ -287,11 +294,11 @@ function ExpedientePessoa({
           dia={dia}
           nome={nome}
           editavel={souEu}
-          metas={ordenarMetas(dados.metas.filter((m) => m.dia === dia))}
+          // A meta de vários dias aparece em cada dia do período.
+          metas={ordenarMetas(dados.metas.filter((m) => metaNoDia(m, dia)))}
           metasDaSemana={dados.metas}
           registro={dados.dias.find((d) => d.dia === dia) ?? null}
           diasEncerrados={new Set(dados.dias.filter(estaEncerrado).map((d) => d.dia))}
-          jornadas={dados.jornadas[email] ?? {}}
           plano={plano}
           alteracoes={dados.alteracoes}
           entradas={entradas}
@@ -310,7 +317,7 @@ function ExpedientePessoa({
 // ------------------------------------------------------------------ o dia
 
 function DiaMetas({
-  dia, nome, editavel, metas, metasDaSemana, registro, diasEncerrados, jornadas, plano, alteracoes, entradas, tarefas, meEmail,
+  dia, nome, editavel, metas, metasDaSemana, registro, diasEncerrados, plano, alteracoes, entradas, tarefas, meEmail,
   aoMudarMeta, recarregar, recarregarEntradas, onIrParaLancamentos,
 }: {
   dia: string;
@@ -322,8 +329,6 @@ function DiaMetas({
   registro: DiaExpediente | null;
   /** Dias da semana já encerrados — a sugestão de "Nova data" passa por cima deles. */
   diasEncerrados: ReadonlySet<string>;
-  /** Dia → jornada em minutos, da semana. */
-  jornadas: Record<string, number>;
   /** O planejamento da semana do dia, com a referência. */
   plano: PlanoSemana | null;
   alteracoes: AlteracaoPlano[];
@@ -338,14 +343,12 @@ function DiaMetas({
   const encerrado = estaEncerrado(registro);
   const podeEditar = editavel && !encerrado;
   const hoje = ymdLocal(new Date());
-  const jornada = jornadas[dia] ?? 0;
   const situacoes = useMemo(
     () => new Map(metas.map((m) => [m.id, situacaoNoPlano(m, plano, hoje, alteracoes, metasDaSemana)])),
     [metas, plano, hoje, alteracoes, metasDaSemana],
   );
 
   const [erro, setErro] = useState<string | null>(null);
-  const [pendencias, setPendencias] = useState<Pendencia[]>([]);
   const [processando, setProcessando] = useState(false);
   const [justificativa, setJustificativa] = useState(registro?.justificativaHorario ?? "");
   const [copiado, setCopiado] = useState(false);
@@ -360,15 +363,15 @@ function DiaMetas({
   /**
    * Gravações em curso. O texto de uma meta é gravado ao sair do campo, e
    * clicar em "Encerrar expediente" é justamente o que tira o foco dele: sem
-   * esperar essas gravações, o encerramento chegava ao servidor antes do plano
-   * de ação recém-digitado e era recusado por falta dele.
+   * esperar essas gravações, o relatório do encerramento saía sem a observação
+   * recém-digitada.
    */
   const gravando = useRef(new Set<Promise<boolean>>());
 
   const [rodando, setRodando] = useState<TimeEntry | null>(null);
   const [agora, setAgora] = useState(() => new Date());
-  // Também nos dias anteriores: o cronômetro esquecido na meta de ontem impede
-  // o encerramento de ontem, e o botão Parar precisa estar ali.
+  // Também nos dias anteriores: o cronômetro esquecido na meta de ontem aparece
+  // no dia dela, com o botão Parar.
   useEffect(() => {
     if (!editavel) return;
     fetch("/api/tracker/rodando").then((r) => r.json()).then((d) => setRodando(d.entrada ?? null)).catch(() => {});
@@ -395,21 +398,9 @@ function DiaMetas({
   const fora = useMemo(() => foraDasMetasDoDia(entradas, dia, metas, agora), [entradas, dia, metas, agora]);
   // Encerrado, vale a fotografia do encerramento: é o número que foi enviado.
   const minutosDia = encerrado ? registro!.minutosApontados : minutos;
-  const jornadaDia = encerrado ? registro!.minutosJornada : jornada;
-  const faltaHorario = exigeJustificativaHorario(minutosDia, jornadaDia);
-  const pendenciaDe = (id: string) => pendencias.filter((p) => p.metaId === id).map((p) => p.mensagem);
-  /**
-   * O campo de justificativa só aparece quando há o que justificar. De manhã
-   * o apontado está sempre abaixo da jornada — o dia nem começou —, e um campo
-   * "obrigatório" na tela desde as 8h ensina a ignorá-lo. Ele surge ao tentar
-   * encerrar, num dia que já passou, ou quando a própria pessoa o abre.
-   */
+  /** A observação de horário é opcional: o campo abre quando a pessoa pede, ou quando já tem texto. */
   const [abrirJustificativa, setAbrirJustificativa] = useState(false);
-  const mostrarJustificativa =
-    abrirJustificativa ||
-    Boolean(justificativa || registro?.justificativaHorario) ||
-    pendencias.some((p) => p.campo === "horario") ||
-    (faltaHorario && dia < hoje);
+  const mostrarJustificativa = abrirJustificativa || Boolean(justificativa || registro?.justificativaHorario);
 
   /**
    * Sem mudança, o mesmo conjunto: o painel de alteração avisa a cada desenho
@@ -436,9 +427,9 @@ function DiaMetas({
     return { res, data };
   }
 
-  async function adicionar(descricao: string, tarefaId: string): Promise<boolean> {
+  async function adicionar(descricao: string, tarefaId: string, diaFim: string): Promise<boolean> {
     setErro(null);
-    const { res, data } = await chamar("/api/expediente/metas", "POST", { dia, descricao, tarefaId });
+    const { res, data } = await chamar("/api/expediente/metas", "POST", { dia, descricao, tarefaId, diaFim });
     if (!res.ok) {
       setErro(data.error ?? "Não foi possível incluir a meta.");
       return false;
@@ -459,8 +450,6 @@ function DiaMetas({
         return false;
       }
       aoMudarMeta(data.meta);
-      // A pendência resolvida some da lista sem precisar clicar em Encerrar de novo.
-      setPendencias((ps) => ps.filter((x) => x.metaId !== meta.id));
       return true;
     })();
     gravando.current.add(p);
@@ -493,9 +482,8 @@ function DiaMetas({
   }
 
   /**
-   * As pendências vêm da ROTA, e não de uma validação local: ela confere com o
-   * horário do servidor e com os dias de destino já encerrados, que a tela não
-   * conhece. A mesma `validarEncerramento` roda lá.
+   * Nada impede o encerramento: a meta sem resultado fica pendente no relatório.
+   * O cronômetro que ainda corria no dia é parado pela rota.
    */
   async function encerrar() {
     // A meta digitada e não incluída ficaria de fora do encerramento, calada.
@@ -504,17 +492,18 @@ function DiaMetas({
     setAviso(null);
     setProcessando(true);
     try {
-      if (!(await Promise.all(gravando.current)).every(Boolean)) return;
+      // A gravação recusada já mostrou o erro dela; o encerramento segue mesmo assim.
+      await Promise.all(gravando.current);
       const { res, data } = await chamar(`/api/expediente/dias/${dia}/encerrar`, "POST", { justificativaHorario: justificativa });
       if (!res.ok) {
-        if (Array.isArray(data.pendencias)) setPendencias(data.pendencias);
-        else setErro(data.error ?? "Não foi possível encerrar o expediente.");
+        setErro(data.error ?? "Não foi possível encerrar o expediente.");
         return;
       }
-      setPendencias([]);
       const partes: string[] = [];
-      if (data.reprogramadas) {
-        partes.push(data.reprogramadas === 1 ? "1 meta levada para outro dia." : `${data.reprogramadas} metas levadas para outros dias.`);
+      if (data.cronometroParado) {
+        partes.push("O cronômetro em andamento foi parado.");
+        setRodando(null);
+        await recarregarEntradas();
       }
       if (data.avisados) {
         partes.push(data.avisados === 1 ? "1 pessoa da equipe foi avisada." : `${data.avisados} pessoas da equipe foram avisadas.`);
@@ -583,8 +572,6 @@ function DiaMetas({
         return;
       }
       setRodando(data.entrada);
-      // O cronômetro anterior parou junto: a pendência dele já não vale.
-      setPendencias((ps) => ps.filter((p) => p.campo !== "cronometro"));
       await recarregarEntradas();
     });
   }
@@ -599,12 +586,9 @@ function DiaMetas({
       }
       setRodando(null);
       setAgora(new Date());
-      setPendencias((ps) => ps.filter((p) => p.campo !== "cronometro"));
       await recarregarEntradas();
     });
   }
-
-  const pendenciasGerais = pendencias.filter((p) => p.metaId === null);
 
   return (
     <div className="space-y-6">
@@ -629,10 +613,7 @@ function DiaMetas({
           <p className="text-sm text-gta-navy dark:text-slate-100">
             {intervalos.length > 0 ? textoIntervalos(intervalos) : <span className="sem-valor">Nenhum lançamento de horas neste dia.</span>}
           </p>
-          <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
-            {formatarDuracao(minutosDia)}
-            {jornadaDia > 0 && <span className="font-normal text-slate-600 dark:text-slate-400"> de {formatarDuracao(jornadaDia)} de jornada</span>}
-          </p>
+          <p className="text-sm font-medium text-slate-700 dark:text-slate-300">{formatarDuracao(minutosDia)}</p>
         </div>
         {fora && (
           <p className="mt-1 flex flex-wrap items-center gap-x-2 text-sm text-slate-700 dark:text-slate-300">
@@ -666,42 +647,29 @@ function DiaMetas({
         )}
         {mostrarJustificativa && (podeEditar || registro?.justificativaHorario) && (
           <div className="mt-4">
-            <label className="field-label" htmlFor="exp-justificativa">Observações de horário</label>
+            <label className="field-label" htmlFor="exp-justificativa">Observações de horário{podeEditar ? " (opcional)" : ""}</label>
             {podeEditar ? (
               <textarea
                 id="exp-justificativa"
                 className="field-input min-h-[60px]"
                 value={justificativa}
                 onChange={(e) => setJustificativa(e.target.value)}
-                placeholder={faltaHorario ? "Explique por que a jornada não foi cumprida neste dia." : ""}
               />
             ) : (
               <p className="text-sm text-slate-700 dark:text-slate-300">{registro?.justificativaHorario || <span className="sem-valor">—</span>}</p>
-            )}
-            {podeEditar && faltaHorario && (
-              <p className="mt-1 hint">
-                O apontado está abaixo da jornada do dia. A justificativa é obrigatória para encerrar.
-              </p>
             )}
           </div>
         )}
       </SectionCard>
 
-      {pendenciasGerais.length > 0 && (
-        <Alert tone="red" titulo="Antes de encerrar:">
-          <ul className="mt-1 list-disc space-y-0.5 pl-5">
-            {pendenciasGerais.map((p) => <li key={p.mensagem}>{p.mensagem}</li>)}
-          </ul>
-        </Alert>
-      )}
-      {pendencias.some((p) => p.metaId) && (
-        <Alert tone="red">Há metas com informações faltando. Elas estão indicadas abaixo.</Alert>
-      )}
-
       {/* Metas */}
       <SectionCard
         title="Metas"
-        subtitle={podeEditar ? "Uma linha por meta. Ao fim do dia, indique o que foi realizado de cada uma." : undefined}
+        subtitle={
+          podeEditar
+            ? "Uma linha por meta. Ao fim do dia, indique o que foi realizado. A meta de vários dias recebe o resultado no último dia dela."
+            : undefined
+        }
       >
         {metas.length === 0 ? (
           <EmptyState>{editavel ? "Nenhuma meta registrada para este dia." : "Nenhuma meta registrada."}</EmptyState>
@@ -730,8 +698,7 @@ function DiaMetas({
                       hoje={hoje}
                       tarefa={tarefa}
                       situacao={situacao}
-                      sugestao={proximoDiaComJornada(dia, jornadas, diasEncerrados)}
-                      pendencias={pendenciaDe(m.id)}
+                      sugestao={proximoDiaUtilAberto(hoje > dia ? hoje : dia, diasEncerrados)}
                       minutos={minutosDaMeta}
                       temLancamento={temLancamento}
                       podeCronometrar={dia === hoje}
@@ -746,7 +713,7 @@ function DiaMetas({
                       onRascunhoAlteracao={(s) => marcarSuja(`alteracao-${m.id}`, s)}
                     />
                   ) : (
-                    <MetaLeitura meta={m} situacao={situacao} tarefa={tarefa} minutos={minutosDaMeta} />
+                    <MetaLeitura meta={m} dia={dia} situacao={situacao} tarefa={tarefa} minutos={minutosDaMeta} />
                   )}
                 </li>
               );
@@ -754,7 +721,7 @@ function DiaMetas({
           </ul>
         )}
 
-        {podeEditar && <NovaMeta idBase="nova-meta" tarefas={tarefas} meEmail={meEmail} onAdicionar={adicionar} onRascunho={setRascunho} />}
+        {podeEditar && <NovaMeta idBase="nova-meta" dia={dia} tarefas={tarefas} meEmail={meEmail} onAdicionar={adicionar} onRascunho={setRascunho} />}
       </SectionCard>
 
       {editavel && (
@@ -791,46 +758,13 @@ function Origem({ meta }: { meta: Meta }) {
   );
 }
 
-function Encaminhamento({ meta }: { meta: Meta }) {
-  if (!exigePlano(meta.status) || !meta.encaminhamento) return null;
-  return meta.encaminhamento === "reprogramar" ? (
-    <>Reprogramada para {meta.reprogramadaPara ? fmtDiaMes(meta.reprogramadaPara) : "data não informada"}</>
-  ) : (
-    <>Aguardando terceiro</>
-  );
-}
-
 /**
- * "Nova data" da reprogramação. O texto fica aqui enquanto se digita e só vai
- * ao servidor completo (ver `dataCompletaParaGravar`) ou ao sair do campo.
+ * O período da meta de vários dias: "Seg 01/12 a Qua 03/12 · dia 2 de 3". A de
+ * um dia só não mostra nada.
  */
-function CampoNovaData({
-  id, minimo, valor, onGravar,
-}: {
-  id: string;
-  minimo: string;
-  valor: string;
-  onGravar: (v: string) => void;
-}) {
-  const [texto, setTexto] = useState(valor);
-  useEffect(() => setTexto(valor), [valor]);
-  return (
-    <input
-      id={id}
-      type="date"
-      className="field-input"
-      min={minimo}
-      value={texto}
-      onChange={(e) => {
-        const v = e.target.value;
-        setTexto(v);
-        if (v !== valor && dataCompletaParaGravar(v, minimo)) onGravar(v);
-      }}
-      onBlur={() => {
-        if (texto !== valor && (texto === "" || dataCompletaParaGravar(texto, minimo))) onGravar(texto);
-      }}
-    />
-  );
+function Periodo({ meta, dia }: { meta: Meta; dia: string }) {
+  if (!ehVariosDias(meta)) return null;
+  return <span className="hint">Vários dias: {textoPeriodo(meta)} · {diaDoPeriodo(meta, dia)}</span>;
 }
 
 /**
@@ -891,21 +825,28 @@ function MetaCancelada({
   );
 }
 
-function MetaLeitura({ meta, situacao, tarefa, minutos }: { meta: Meta; situacao: SituacaoNoPlano; tarefa?: Task; minutos: number }) {
+function MetaLeitura({ meta, dia, situacao, tarefa, minutos }: { meta: Meta; dia: string; situacao: SituacaoNoPlano; tarefa?: Task; minutos: number }) {
+  // Registros antigos: o motivo escolhido nos botões, antes de 12/2026.
   const motivo = exigePlano(meta.status) ? motivoAlteracaoLabel(meta.motivo) : "";
+  const emCurso = emAndamentoNoDia(meta, dia);
   return (
     <div className="subcard">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <p className="font-medium text-gta-navy dark:text-slate-100">{meta.descricao}</p>
           <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+            <Periodo meta={meta} dia={dia} />
             {tarefa && <span className="hint">Tarefa: {tarefa.titulo}</span>}
             <HorasDaMeta minutos={minutos} />
             <Origem meta={meta} />
             <MarcasDoPlano meta={meta} situacao={situacao} />
           </div>
         </div>
-        <Marca tone={TOM_STATUS[meta.status]}>{statusMetaLabel(meta.status)}</Marca>
+        {emCurso ? (
+          <Marca tone="slate">Até {rotuloDiaCurto(fimDaMeta(meta))}</Marca>
+        ) : (
+          <Marca tone={TOM_STATUS[meta.status]}>{statusMetaLabel(meta.status)}</Marca>
+        )}
       </div>
       {(motivo || meta.observacao || (exigePlano(meta.status) && meta.planoAcao)) && (
         <dl className="mt-2 space-y-1 text-sm">
@@ -924,9 +865,7 @@ function MetaLeitura({ meta, situacao, tarefa, minutos }: { meta: Meta; situacao
           {exigePlano(meta.status) && meta.planoAcao && (
             <div>
               <dt className="inline font-medium text-slate-700 dark:text-slate-300">Plano de ação: </dt>
-              <dd className="inline text-slate-700 dark:text-slate-300">
-                {meta.planoAcao} <span className="hint">(<Encaminhamento meta={meta} />)</span>
-              </dd>
+              <dd className="inline text-slate-700 dark:text-slate-300">{meta.planoAcao}</dd>
             </div>
           )}
         </dl>
@@ -936,7 +875,7 @@ function MetaLeitura({ meta, situacao, tarefa, minutos }: { meta: Meta; situacao
 }
 
 function MetaEditavel({
-  meta, dia, hoje, tarefa, situacao, sugestao, pendencias, minutos, temLancamento, podeCronometrar, emAndamento, cronometrando,
+  meta, dia, hoje, tarefa, situacao, sugestao, minutos, temLancamento, podeCronometrar, emAndamento, cronometrando,
   onAlterar, onExcluir, onAlterado, onCronometrar, onParar, onSuja, onRascunhoAlteracao,
 }: {
   meta: Meta;
@@ -946,7 +885,6 @@ function MetaEditavel({
   situacao: SituacaoNoPlano;
   /** A "Nova data" sugerida ao mudar de dia. */
   sugestao: string;
-  pendencias: string[];
   /** Minutos já apontados nesta meta. */
   minutos: number;
   /** Há lançamento ligado à meta, ainda que de 0 min (ver `acoesDaMeta`). */
@@ -972,6 +910,9 @@ function MetaEditavel({
   const [planoAcao, setPlanoAcao] = useState(meta.planoAcao);
   const id = (campo: string) => `meta-${meta.id}-${campo}`;
   const plano = exigePlano(meta.status);
+  /** Meta de vários dias num dia que não é o último: o resultado fica para o fim. */
+  const emCurso = emAndamentoNoDia(meta, dia);
+  const [editandoPeriodo, setEditandoPeriodo] = useState(false);
   const acoes = acoesDaMeta(meta, situacao.noPlano, minutos, emAndamento, hoje, temLancamento);
   /**
    * O painel de alteração abre no próprio cartão, junto do botão tocado — no
@@ -1010,7 +951,7 @@ function MetaEditavel({
   }
 
   return (
-    <div className={`subcard ${pendencias.length > 0 ? "ring-2 ring-red-300 dark:ring-red-500/50" : ""}`}>
+    <div className="subcard">
       {/* No celular, os ícones descem para a linha de baixo quando não cabem ao
           lado da descrição: com quatro botões de 44px na mesma linha, ela
           quebrava palavra a palavra. */}
@@ -1032,6 +973,7 @@ function MetaEditavel({
           )}
           <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1">
             {emAndamento && <Marca tone="indigo">Em andamento</Marca>}
+            <Periodo meta={meta} dia={dia} />
             {tarefa && <span className="hint">Tarefa: {tarefa.titulo}</span>}
             <HorasDaMeta minutos={minutos} temLancamento={temLancamento} />
             <Origem meta={meta} />
@@ -1076,6 +1018,18 @@ function MetaEditavel({
               <CalendarClock className="h-4 w-4" aria-hidden />
             </button>
           )}
+          {meta.status !== "cancelada" && (
+            <button
+              type="button"
+              className="icon-btn icon-btn-neutro"
+              onClick={() => setEditandoPeriodo(!editandoPeriodo)}
+              aria-label="Alterar o período da meta"
+              aria-expanded={editandoPeriodo}
+              title="Alterar o período"
+            >
+              <CalendarRange className="h-4 w-4" aria-hidden />
+            </button>
+          )}
           <button type="button" className="icon-btn" onClick={() => setEditandoDescricao(true)} aria-label="Editar a descrição da meta" title="Editar a descrição">
             <Pencil className="h-4 w-4" aria-hidden />
           </button>
@@ -1100,6 +1054,17 @@ function MetaEditavel({
         </div>
       </div>
 
+      {editandoPeriodo && (
+        <PeriodoDaMeta
+          meta={meta}
+          hoje={hoje}
+          onGravar={async (diaFim) => {
+            if (await onAlterar({ diaFim })) setEditandoPeriodo(false);
+          }}
+          onFechar={() => setEditandoPeriodo(false)}
+        />
+      )}
+
       {painel && (
         <AlteracaoMeta
           // Trocar entre o calendário e o cancelar recomeça o painel na ação tocada.
@@ -1109,7 +1074,6 @@ function MetaEditavel({
           podeMudarDia={acoes.podeMudarDia}
           semMudarDia={acoes.semMudarDia}
           semCancelar={acoes.semCancelar}
-          situacao={situacao}
           sugestao={sugestao}
           hoje={hoje}
           aviso={painel.aviso}
@@ -1122,97 +1086,113 @@ function MetaEditavel({
         />
       )}
 
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        <span className="text-sm text-slate-700 dark:text-slate-300">Realizado:</span>
-        {/* "Pendente" fica fora do alternador: é o estado de quem ainda não
-            classificou, e nenhum botão aceso já diz isso. "Cancelada" também:
-            só se cancela pela alteração, com o motivo. */}
-        <Segmented
-          value={meta.status}
-          onChange={(status) => {
-            if (ehStatusRealizado(status)) void onAlterar({ status });
-          }}
-          aria="Realizado"
-          options={STATUS_REALIZADO.map((value) => ({ value, label: statusMetaLabel(value) }))}
-        />
-      </div>
+      {emCurso ? (
+        <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1">
+          <p className="text-sm text-slate-700 dark:text-slate-300">
+            Resultado no último dia da meta ({rotuloDiaCurto(fimDaMeta(meta))}).
+          </p>
+          {/* Terminou antes: o período encolhe até este dia, e o resultado aparece aqui. */}
+          <button type="button" className="btn-link toque text-sm" onClick={() => void onAlterar({ diaFim: dia === meta.dia ? "" : dia })}>
+            Concluir neste dia
+          </button>
+        </div>
+      ) : (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <span className="text-sm text-slate-700 dark:text-slate-300">Realizado:</span>
+          {/* "Pendente" fica fora do alternador: é o estado de quem ainda não
+              classificou, e nenhum botão aceso já diz isso. "Cancelada" também:
+              só se cancela pela alteração. */}
+          <Segmented
+            value={meta.status}
+            onChange={(status) => {
+              if (ehStatusRealizado(status)) void onAlterar({ status });
+            }}
+            aria="Realizado"
+            options={STATUS_REALIZADO.map((value) => ({ value, label: statusMetaLabel(value) }))}
+          />
+        </div>
+      )}
 
-      {meta.status !== "pendente" && (
+      {!emCurso && meta.status !== "pendente" && (
         <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-          {plano && (
-            // Opcional: a observação e o plano de ação continuam obrigatórios
-            // (regra de 20/10). O motivo só põe a força maior do dia na conta.
-            <div className="sm:col-span-2">
-              <span id={id("motivo")} className="field-label">Motivo (opcional)</span>
-              <BotoesMotivo
-                uso="nao_concluida"
-                value={meta.motivo}
-                onChange={(motivo) => void onAlterar({ motivo })}
-                rotuloId={id("motivo")}
-                opcional
-              />
-            </div>
-          )}
           <div className={plano ? "" : "sm:col-span-2"}>
-            <label className="field-label" htmlFor={id("obs")}>{plano ? "Observação" : "Observação (opcional)"}</label>
+            <label className="field-label" htmlFor={id("obs")}>Observação (opcional)</label>
             <textarea
               id={id("obs")}
               className="field-input min-h-[60px]"
               value={observacao}
-              placeholder={plano ? "Por que a meta não foi concluída?" : "Alguma ressalva sobre a conclusão."}
               onChange={(e) => { setObservacao(e.target.value); onSuja(true); }}
               onBlur={() => gravarTexto("observacao", observacao)}
             />
           </div>
           {plano && (
             <div>
-              <label className="field-label" htmlFor={id("plano")}>Plano de ação</label>
+              <label className="field-label" htmlFor={id("plano")}>Plano de ação (opcional)</label>
               <textarea
                 id={id("plano")}
                 className="field-input min-h-[60px]"
                 value={planoAcao}
-                placeholder="Como e quando a atividade será concluída."
                 onChange={(e) => { setPlanoAcao(e.target.value); onSuja(true); }}
                 onBlur={() => gravarTexto("planoAcao", planoAcao)}
               />
-            </div>
-          )}
-          {plano && (
-            <div className="flex flex-wrap items-end gap-3 sm:col-span-2">
-              <div>
-                <span className="field-label">Encaminhamento</span>
-                {/* Sem encaminhamento escolhido, nenhum botão fica aceso. */}
-                <Segmented
-                  value={meta.encaminhamento as Exclude<Encaminhamento, "">}
-                  onChange={(encaminhamento) =>
-                    onAlterar(encaminhamento === "aguardando" ? { encaminhamento, reprogramadaPara: "" } : { encaminhamento })
-                  }
-                  aria="Encaminhamento"
-                  options={ENCAMINHAMENTOS.map((e) => ({ value: e.value, label: e.label }))}
-                />
-              </div>
-              {meta.encaminhamento === "reprogramar" && (
-                <div>
-                  <label className="field-label" htmlFor={id("data")}>Nova data</label>
-                  <CampoNovaData
-                    id={id("data")}
-                    minimo={somarDias(dia, 1)}
-                    valor={meta.reprogramadaPara}
-                    onGravar={(v) => onAlterar({ reprogramadaPara: v })}
-                  />
-                </div>
-              )}
             </div>
           )}
         </div>
       )}
 
       {recusa && <p className="field-error mt-3" role="alert">{recusa}</p>}
-      {pendencias.length > 0 && (
-        <ul className="mt-3 space-y-0.5">
-          {pendencias.map((p) => <li key={p} className="field-error">{p}</li>)}
-        </ul>
-      )}
+    </div>
+  );
+}
+
+/**
+ * O último dia da meta. Vazio, ou o próprio dia de início, = meta de um dia só.
+ * A rota recusa o último dia já encerrado e o período que deixaria de fora dia
+ * com horas na meta; a recusa aparece no alerta do dia.
+ */
+function PeriodoDaMeta({
+  meta, hoje, onGravar, onFechar,
+}: {
+  meta: Meta;
+  hoje: string;
+  onGravar: (diaFim: string) => Promise<void>;
+  onFechar: () => void;
+}) {
+  const [ate, setAte] = useState(fimDaMeta(meta));
+  const [gravando, setGravando] = useState(false);
+  const idCampo = `meta-${meta.id}-ate`;
+  const valido = dataCompletaParaGravar(ate, meta.dia);
+  async function gravar() {
+    if (!valido) return;
+    setGravando(true);
+    try {
+      await onGravar(ate === meta.dia ? "" : ate);
+    } finally {
+      setGravando(false);
+    }
+  }
+  return (
+    <div className="subcard-destaque mt-3 space-y-3">
+      <div className="flex flex-wrap items-end gap-3">
+        <div>
+          <span className="field-label">Início</span>
+          <p className="py-2 text-sm text-gta-navy dark:text-slate-100">{rotuloDiaCurto(meta.dia)}</p>
+        </div>
+        <div>
+          <label className="field-label" htmlFor={idCampo}>Último dia</label>
+          <input id={idCampo} type="date" className="field-input" min={meta.dia} value={ate} onChange={(e) => setAte(e.target.value)} />
+        </div>
+      </div>
+      <p className="hint">
+        A meta aparece em todos os dias do período e recebe horas em qualquer um deles. O resultado é indicado no último dia.
+        {ate > meta.dia && ate < hoje ? " O último dia escolhido já passou." : ""}
+      </p>
+      <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+        <button type="button" className="btn-secondary" onClick={onFechar} disabled={gravando}>Fechar</button>
+        <button type="button" className="btn-primary" onClick={gravar} disabled={gravando || !valido || ate === fimDaMeta(meta)}>
+          {gravando ? "Gravando…" : "Gravar período"}
+        </button>
+      </div>
     </div>
   );
 }

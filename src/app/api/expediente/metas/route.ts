@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { somarDias } from "@/lib/capacidade/datas";
+import { fmtDiaMes, somarDias } from "@/lib/capacidade/datas";
 import { hojeEmSaoPaulo, sincronizarReferencia } from "@/lib/expediente/referencia";
 import { getExpedienteStore } from "@/lib/expediente/store";
 import { createMetaSchema, estaEncerrado } from "@/lib/expediente/types";
@@ -10,7 +10,8 @@ export const runtime = "nodejs";
 /**
  * Cria uma meta do usuário logado. O dia pode ser hoje, um dia futuro
  * (planejar a semana) ou um dia passado ainda aberto (encerrar um dia
- * esquecido) — só não pode estar encerrado.
+ * esquecido) — só não pode estar encerrado. Com `diaFim`, a meta dura do dia
+ * ao `diaFim`, inclusive.
  */
 export async function POST(req: Request) {
   const me = await getCurrentUser();
@@ -27,6 +28,10 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Dados inválidos.", issues: parsed.error.flatten() }, { status: 422 });
   }
   const { dia, descricao, tarefaId } = parsed.data;
+  const diaFim = parsed.data.diaFim && parsed.data.diaFim !== dia ? parsed.data.diaFim : "";
+  if (diaFim && diaFim < dia) {
+    return NextResponse.json({ error: `O último dia da meta não pode ser antes de ${fmtDiaMes(dia)}.` }, { status: 422 });
+  }
 
   const store = getExpedienteStore();
   if (estaEncerrado(await store.getDia(me.email, dia))) {
@@ -41,6 +46,7 @@ export async function POST(req: Request) {
   const meta = await store.createMeta({
     usuarioEmail: me.email,
     dia,
+    diaFim,
     ordem,
     descricao,
     tarefaId,

@@ -15,8 +15,12 @@ import {
   textoPlanejado,
 } from "@/lib/expediente/regras";
 import {
+  ehVariosDias,
+  emAndamentoNoDia,
   estaEncerrado,
   exigePlano,
+  fimDaMeta,
+  metaNoDia,
   motivoAlteracaoLabel,
   statusMetaLabel,
   type AlteracaoPlano,
@@ -28,7 +32,7 @@ import {
 import type { Task } from "@/lib/tasks/types";
 import { formatarDuracao, type TimeEntry } from "@/lib/tracker/types";
 import { LinhaCancelada, MarcasDoPlano } from "./AlteracaoMeta";
-import { TOM_STATUS, rotuloDia, rotuloDiaCurto, ymdLocal } from "./comum";
+import { TOM_STATUS, rotuloDia, rotuloDiaCurto, textoPeriodo, ymdLocal } from "./comum";
 
 /**
  * A semana de uma pessoa no formato da planilha "Controle de demanda":
@@ -40,6 +44,9 @@ import { TOM_STATUS, rotuloDia, rotuloDiaCurto, ymdLocal } from "./comum";
  * Com o planejamento como referência, a meta que saiu do dia planejado continua
  * nele, esmaecida, com o destino e o motivo: sem isso, o dia mostrava menos
  * metas do que as planejadas e nada dizia por quê.
+ *
+ * A meta de vários dias aparece em cada dia do período; o resultado dela, só no
+ * último. As horas de cada linha são as do dia (pelo início do lançamento).
  */
 
 /** A meta planejada para o dia e levada para outro — a linha esmaecida. */
@@ -58,17 +65,17 @@ interface LinhaDia {
   registro: DiaExpediente | null;
   horario: string;
   minutos: number;
-  jornada: number;
+  /** Minutos de cada meta no dia, pelo início do lançamento. */
+  porMetaNoDia: Map<string, number>;
 }
 
 export function SemanaMetas({
-  desde, metas, dias, jornadas, plano, alteracoes, entradas, tarefas, onAbrirDia,
+  desde, metas, dias, plano, alteracoes, entradas, tarefas, onAbrirDia,
 }: {
   desde: string;
+  /** As metas da semana, inclusive a de vários dias que começou antes e continua nela. */
   metas: Meta[];
   dias: DiaExpediente[];
-  /** Dia → jornada em minutos, da pessoa exibida. */
-  jornadas: Record<string, number>;
   /** O planejamento da semana, com a referência. */
   plano: PlanoSemana | null;
   alteracoes: AlteracaoPlano[];
@@ -77,8 +84,11 @@ export function SemanaMetas({
   onAbrirDia: (dia: string) => void;
 }) {
   const hoje = ymdLocal(new Date());
-  const comparacao = useMemo(() => (plano ? compararComReferencia(plano, metas, alteracoes) : null), [plano, metas, alteracoes]);
-  const cumprimento = useMemo(() => cumprimentoDoPlanejado(plano, metas, alteracoes), [plano, metas, alteracoes]);
+  const ate = somarDias(desde, 7);
+  /** As metas que começam na semana: é delas o planejado. */
+  const doPlano = useMemo(() => metas.filter((m) => m.dia >= desde && m.dia < ate), [metas, desde, ate]);
+  const comparacao = useMemo(() => (plano ? compararComReferencia(plano, doPlano, alteracoes) : null), [plano, doPlano, alteracoes]);
+  const cumprimento = useMemo(() => cumprimentoDoPlanejado(plano, doPlano, alteracoes), [plano, doPlano, alteracoes]);
   const situacoes = useMemo(
     () => new Map(metas.map((m) => [m.id, situacaoNoPlano(m, plano, hoje, alteracoes, metas)])),
     [metas, plano, hoje, alteracoes],
@@ -96,25 +106,28 @@ export function SemanaMetas({
       const { intervalos, minutos } = intervalosDoDia(entradas, dia);
       return {
         dia,
-        metas: ordenarMetas(metas.filter((m) => m.dia === dia)),
+        metas: ordenarMetas(metas.filter((m) => metaNoDia(m, dia))),
         saidas: saidas.get(dia) ?? [],
         registro,
         horario: textoIntervalos(intervalos),
         minutos: estaEncerrado(registro) ? registro!.minutosApontados : minutos,
-        jornada: jornadas[dia] ?? 0,
+        porMetaNoDia: minutosPorMeta(entradas.filter((e) => ymdLocal(new Date(e.inicio)) === dia)),
       };
     });
-    // Fim de semana e feriado só aparecem quando há algo neles.
-    return todas.filter((l) => l.jornada > 0 || l.metas.length > 0 || l.saidas.length > 0 || l.minutos > 0 || l.registro);
-  }, [desde, metas, dias, jornadas, entradas, comparacao]);
+    // Sábado e domingo só aparecem quando há algo neles.
+    const fimDeSemana = (d: string) => [0, 6].includes(new Date(`${d}T12:00:00`).getDay());
+    return todas.filter((l) => !fimDeSemana(l.dia) || l.metas.length > 0 || l.saidas.length > 0 || l.minutos > 0 || l.registro);
+  }, [desde, metas, dias, entradas, comparacao]);
 
-  // Só o que já foi classificado: a meta pendente de um dia que ainda não
-  // chegou não é descumprimento, e baixaria o número da semana à toa.
-  const resumo = resumirMetas(metas.filter((m) => m.status !== "pendente"));
-  const comJornada = linhas.filter((l) => l.jornada > 0 && l.dia <= hoje);
+  // O resultado da meta conta na semana do último dia dela. Só o que já foi
+  // classificado: a meta pendente de um dia que ainda não chegou não é
+  // descumprimento, e baixaria o número da semana à toa.
+  const terminamNaSemana = metas.filter((m) => fimDaMeta(m) >= desde && fimDaMeta(m) < ate);
+  const resumo = resumirMetas(terminamNaSemana.filter((m) => m.status !== "pendente"));
+  const pendentes = terminamNaSemana.filter((m) => m.status === "pendente" && fimDaMeta(m) < hoje).length;
+  const comAtividade = linhas.filter((l) => l.dia <= hoje && (l.metas.length > 0 || l.minutos > 0 || l.registro)).length;
   const encerrados = linhas.filter((l) => estaEncerrado(l.registro)).length;
   const totalMin = linhas.reduce((s, l) => s + l.minutos, 0);
-  const jornadaMin = linhas.reduce((s, l) => s + l.jornada, 0);
   const nomeTarefa = (id: string) => tarefas.find((t) => t.id === id)?.titulo;
   const porMeta = useMemo(() => minutosPorMeta(entradas), [entradas]);
   const horasDe = (id: string) => porMeta.get(id) ?? 0;
@@ -125,10 +138,10 @@ export function SemanaMetas({
     <div className="space-y-6">
       <div className="space-y-2">
         <KpiGrid>
-          <Kpi label="Dias encerrados" value={`${encerrados} de ${comJornada.length}`} destaque />
+          <Kpi label="Dias encerrados" value={comAtividade > encerrados ? `${encerrados} de ${comAtividade}` : String(encerrados)} destaque />
           <Kpi label="Metas concluídas" value={resumo.total ? `${resumo.completas} de ${resumo.total}` : "—"} />
-          <Kpi label="Reprogramadas" value={String(resumo.reprogramadas)} tone={resumo.reprogramadas ? "amber" : undefined} />
-          <Kpi label="Horas apontadas" value={`${formatarDuracao(totalMin)}${jornadaMin ? ` de ${formatarDuracao(jornadaMin)}` : ""}`} />
+          <Kpi label="Pendentes de dias passados" value={String(pendentes)} tone={pendentes ? "amber" : undefined} />
+          <Kpi label="Horas apontadas" value={formatarDuracao(totalMin)} />
         </KpiGrid>
         {cumprimento && (
           <p className="text-sm text-slate-700 dark:text-slate-300">
@@ -186,6 +199,8 @@ export function SemanaMetas({
                       ...l.metas.map((m, i) => {
                         const cancelada = m.status === "cancelada";
                         const situacao = situacoes.get(m.id);
+                        const emCurso = emAndamentoNoDia(m, l.dia);
+                        const minutosNoDia = l.porMetaNoDia.get(m.id) ?? 0;
                         return (
                           // Só a primeira linha do dia leva a borda: as outras
                           // continuam o mesmo dia.
@@ -195,6 +210,7 @@ export function SemanaMetas({
                               <span className={cancelada ? "text-slate-500 line-through dark:text-slate-400" : "text-gta-navy dark:text-slate-100"}>
                                 {m.descricao}
                               </span>
+                              {ehVariosDias(m) && <div className="hint">Vários dias: {textoPeriodo(m)}</div>}
                               {nomeTarefa(m.tarefaId) && <div className="hint">Tarefa: {nomeTarefa(m.tarefaId)}</div>}
                               {m.reprogramadaDe && <div className="hint">Reprogramada de {fmtDiaMes(m.reprogramadaDe)}</div>}
                               {situacao && (
@@ -204,11 +220,15 @@ export function SemanaMetas({
                               )}
                             </td>
                             <td className="whitespace-nowrap py-2 pr-3 align-top tabular-nums text-slate-700 dark:text-slate-300">
-                              {horasDe(m.id) > 0 ? formatarDuracao(horasDe(m.id)) : <span className="sem-valor">—</span>}
+                              {minutosNoDia > 0 ? formatarDuracao(minutosNoDia) : <span className="sem-valor">—</span>}
                             </td>
-                            <td className="py-2 pr-3 align-top"><Marca tone={TOM_STATUS[m.status]}>{statusMetaLabel(m.status)}</Marca></td>
-                            <td className="py-2 pr-3 align-top text-slate-700 dark:text-slate-300"><Observacao meta={m} /></td>
-                            <td className="py-2 align-top text-slate-700 dark:text-slate-300"><PlanoAcao meta={m} /></td>
+                            <td className="py-2 pr-3 align-top"><Realizado meta={m} dia={l.dia} /></td>
+                            <td className="py-2 pr-3 align-top text-slate-700 dark:text-slate-300">
+                              {emCurso ? <span className="sem-valor">—</span> : <Observacao meta={m} />}
+                            </td>
+                            <td className="py-2 align-top text-slate-700 dark:text-slate-300">
+                              {emCurso ? <span className="sem-valor">—</span> : <PlanoAcao meta={m} />}
+                            </td>
                           </tr>
                         );
                       }),
@@ -243,15 +263,18 @@ export function SemanaMetas({
                     {l.metas.map((m) => {
                       const cancelada = m.status === "cancelada";
                       const situacao = situacoes.get(m.id);
+                      const emCurso = emAndamentoNoDia(m, l.dia);
+                      const minutosNoDia = l.porMetaNoDia.get(m.id) ?? 0;
                       return (
                         <li key={m.id} className="text-sm">
                           <div className="flex items-start justify-between gap-2">
                             <span className={cancelada ? "min-w-0 text-slate-500 line-through dark:text-slate-400" : "min-w-0 text-gta-navy dark:text-slate-100"}>
                               {m.descricao}
-                              {horasDe(m.id) > 0 && <span className="hint"> · {formatarDuracao(horasDe(m.id))}</span>}
+                              {minutosNoDia > 0 && <span className="hint"> · {formatarDuracao(minutosNoDia)}</span>}
                             </span>
-                            {!cancelada && <Marca tone={TOM_STATUS[m.status]}>{statusMetaLabel(m.status)}</Marca>}
+                            {!cancelada && <Realizado meta={m} dia={l.dia} />}
                           </div>
+                          {ehVariosDias(m) && <p className="hint">Vários dias: {textoPeriodo(m)}</p>}
                           {situacao && (
                             <div className="flex flex-wrap items-center gap-x-3">
                               <MarcasDoPlano meta={m} situacao={situacao} />
@@ -260,10 +283,10 @@ export function SemanaMetas({
                           {cancelada && situacao ? (
                             <LinhaCancelada meta={m} situacao={situacao} />
                           ) : (
-                            m.observacao && <p className="hint">Observação: {m.observacao}</p>
+                            !emCurso && m.observacao && <p className="hint">Observação: {m.observacao}</p>
                           )}
-                          {exigePlano(m.status) && m.motivo && <p className="hint">Motivo: {motivoAlteracaoLabel(m.motivo)}</p>}
-                          {exigePlano(m.status) && m.planoAcao && <p className="hint">Plano de ação: <PlanoAcao meta={m} /></p>}
+                          {!emCurso && exigePlano(m.status) && m.motivo && <p className="hint">Motivo: {motivoAlteracaoLabel(m.motivo)}</p>}
+                          {!emCurso && exigePlano(m.status) && m.planoAcao && <p className="hint">Plano de ação: <PlanoAcao meta={m} /></p>}
                         </li>
                       );
                     })}
@@ -312,18 +335,13 @@ function Observacao({ meta }: { meta: Meta }) {
 
 function PlanoAcao({ meta }: { meta: Meta }) {
   if (!exigePlano(meta.status) || !meta.planoAcao) return <span className="sem-valor">—</span>;
-  const quando =
-    meta.encaminhamento === "reprogramar" && meta.reprogramadaPara
-      ? `Reprogramada para ${fmtDiaMes(meta.reprogramadaPara)}`
-      : meta.encaminhamento === "aguardando"
-        ? "Aguardando terceiro"
-        : "";
-  return (
-    <>
-      {meta.planoAcao}
-      {quando && <span className="hint"> ({quando})</span>}
-    </>
-  );
+  return <>{meta.planoAcao}</>;
+}
+
+/** O status da meta; nos dias antes do último, a meta de vários dias mostra até quando vai. */
+function Realizado({ meta, dia }: { meta: Meta; dia: string }) {
+  if (emAndamentoNoDia(meta, dia)) return <Marca tone="slate">Até {rotuloDiaCurto(fimDaMeta(meta))}</Marca>;
+  return <Marca tone={TOM_STATUS[meta.status]}>{statusMetaLabel(meta.status)}</Marca>;
 }
 
 function SituacaoDia({ linha, hoje }: { linha: LinhaDia; hoje: string }) {
@@ -331,6 +349,5 @@ function SituacaoDia({ linha, hoje }: { linha: LinhaDia; hoje: string }) {
   if (linha.dia > hoje) return linha.metas.length ? <Marca tone="slate">Planejado</Marca> : null;
   if (linha.dia === hoje) return <Marca tone="indigo">Em andamento</Marca>;
   // As mesmas situações e cores do painel da equipe.
-  if (linha.metas.length) return <Marca tone="amber">Não encerrado</Marca>;
-  return linha.jornada ? <Marca tone="red">Sem registro</Marca> : null;
+  return linha.metas.length ? <Marca tone="amber">Não encerrado</Marca> : null;
 }

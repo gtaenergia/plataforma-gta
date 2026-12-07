@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import type { AlteracaoPlano, DiaExpediente, Meta, PlanoSemana, Ymd } from "./types";
+import { fimDaMeta, type AlteracaoPlano, type DiaExpediente, type Meta, type PlanoSemana, type Ymd } from "./types";
 import type { NovaMeta } from "./regras";
 import { PostgresExpedienteStore } from "./postgres-store";
 import { getDbUrl } from "../tasks/postgres-store";
@@ -17,6 +17,12 @@ export interface FiltroPeriodo {
   /** Intervalo de dias [desde, ate), em yyyy-mm-dd. */
   desde: Ymd;
   ate: Ymd;
+  /**
+   * Só em `listMetas`: inclui também a meta de vários dias que começou antes de
+   * `desde` e ainda está no período. Sem isso, vale o dia de início — é o que o
+   * planejado da semana (a referência) precisa.
+   */
+  emAndamento?: boolean;
 }
 
 /**
@@ -27,7 +33,7 @@ export interface FiltroPeriodo {
 export type PatchMeta = Partial<
   Pick<
     Meta,
-    "dia" | "ordem" | "descricao" | "tarefaId" | "status" | "motivo" | "observacao" | "planoAcao" | "encaminhamento" | "reprogramadaPara"
+    "dia" | "diaFim" | "ordem" | "descricao" | "tarefaId" | "status" | "motivo" | "observacao" | "planoAcao" | "encaminhamento" | "reprogramadaPara"
   >
 >;
 
@@ -92,7 +98,7 @@ class JsonExpedienteStore implements ExpedienteStore {
       const parsed = JSON.parse(fs.readFileSync(this.file, "utf8"));
       const lista = <T>(x: unknown): T[] => (Array.isArray(x) ? (x as T[]) : []);
       return {
-        metas: lista<Meta>(parsed?.metas).map((m) => ({ ...m, motivo: m.motivo ?? "" })),
+        metas: lista<Meta>(parsed?.metas).map((m) => ({ ...m, motivo: m.motivo ?? "", diaFim: m.diaFim ?? "" })),
         dias: lista<DiaExpediente>(parsed?.dias),
         semanas: lista<PlanoSemana>(parsed?.semanas).map((s) => ({
           ...s,
@@ -126,6 +132,11 @@ class JsonExpedienteStore implements ExpedienteStore {
   }
 
   async listMetas(filtro: FiltroPeriodo): Promise<Meta[]> {
+    if (filtro.emAndamento) {
+      return this.readAll().metas.filter(
+        (m) => (!filtro.usuarioEmail || m.usuarioEmail === filtro.usuarioEmail) && m.dia < filtro.ate && fimDaMeta(m) >= filtro.desde,
+      );
+    }
     return this.readAll().metas.filter((m) => JsonExpedienteStore.noPeriodo(m, filtro));
   }
   async getMeta(id: string): Promise<Meta | null> {
@@ -137,7 +148,7 @@ class JsonExpedienteStore implements ExpedienteStore {
   }
   async createMeta(data: NovaMeta): Promise<Meta> {
     const now = new Date().toISOString();
-    const meta: Meta = { ...data, id: crypto.randomUUID(), criadoEm: now, atualizadoEm: now };
+    const meta: Meta = { ...data, diaFim: data.diaFim ?? "", id: crypto.randomUUID(), criadoEm: now, atualizadoEm: now };
     return this.mutate((d) => ({ dados: { ...d, metas: [...d.metas, meta] }, result: meta }));
   }
   async updateMeta(id: string, patch: PatchMeta): Promise<Meta | null> {

@@ -20,6 +20,13 @@ export interface Novidade {
 
 export const NOVIDADES: Novidade[] = [
   {
+    slug: "expediente-mais-livre-2026-12",
+    titulo: "Expediente: encerramento livre e metas de vários dias",
+    mensagem:
+      "O Expediente ficou mais simples. O expediente pode ser encerrado a qualquer momento: nada mais é exigido antes, e a meta sem resultado aparece como pendente. O motivo ao mudar uma meta de dia ou cancelá-la passou a ser um texto livre e opcional, assim como a observação e o plano de ação das metas parciais ou não realizadas. A plataforma deixou de considerar a jornada de trabalho no Expediente, e o encaminhamento (reprogramar ou aguardar terceiro) foi retirado: nenhuma meta é criada sozinha ao encerrar o dia. E agora uma meta pode durar mais de um dia: ao incluí-la, preencha o campo Até; ela aparece em todos os dias do período, recebe horas em qualquer um deles e o resultado é indicado no último dia. O período também pode ser alterado depois, pelo ícone de calendário da meta.",
+    link: "/expediente",
+  },
+  {
     slug: "expediente-exportar-pdf-2026-11",
     titulo: "Novidade: a semana do Expediente em PDF",
     mensagem:

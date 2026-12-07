@@ -8,7 +8,7 @@ import { useEdicaoPendente } from "@/components/useAvisoNaoSalvo";
 import { Alert, Badge, EmptyState, Kpi, KpiGrid, Loading, SectionCard } from "@/components/ui";
 import { fmtDiaMes, somarDias } from "@/lib/capacidade/datas";
 import { metaParaRetomar } from "@/lib/expediente/regras";
-import { estaEncerrado, ehYmdReal, type Meta } from "@/lib/expediente/types";
+import { estaEncerrado, ehYmdReal, fimDaMeta, type Meta } from "@/lib/expediente/types";
 import { CATEGORIAS_PADRAO_TAREFA, type Task } from "@/lib/tasks/types";
 import { rotuloParaLancamento, tarefasParaLancamento } from "@/lib/tasks/selecao";
 import { fatiarPorDia, type Fatia } from "@/lib/tracker/dias";
@@ -136,14 +136,16 @@ export function AbaTracker({
   /** Descrição da meta do lançamento; null = vinculado a uma meta que já não existe. */
   /**
    * O dia (yyyy-mm-dd) da meta do lançamento, quando esse dia está encerrado:
-   * o servidor recusa excluir o lançamento, e o X não deve ser oferecido.
+   * o servidor recusa excluir o lançamento, e o X não deve ser oferecido. Na
+   * meta de vários dias vale o último dia, como no servidor.
    */
   function diaEncerradoDoLancamento(e: TimeEntry): string | null {
     if (!e.metaId) return null;
     const m = metaPorId.get(e.metaId);
     if (!m) return null;
-    const d = expedienteSemana.dias.find((x) => x.dia === m.dia && x.usuarioEmail === m.usuarioEmail);
-    return estaEncerrado(d) ? m.dia : null;
+    const fim = fimDaMeta(m);
+    const d = expedienteSemana.dias.find((x) => x.dia === fim && x.usuarioEmail === m.usuarioEmail);
+    return estaEncerrado(d) ? fim : null;
   }
 
   function metaDoLancamento(e: TimeEntry): string | null | undefined {

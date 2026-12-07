@@ -3,7 +3,7 @@
 import { useMemo } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Alert, Badge, EmptyState, Kpi, KpiGrid, Loading, Marca, SectionCard, type Tone } from "@/components/ui";
-import { fmtDiaMes, somarDias } from "@/lib/capacidade/datas";
+import { diaDaSemana, fmtDiaMes, somarDias } from "@/lib/capacidade/datas";
 import {
   alteracoesEmOutrosDias,
   antecedencia,
@@ -15,8 +15,10 @@ import {
 } from "@/lib/expediente/regras";
 import {
   MOTIVO_ENGANO,
+  emAndamentoNoDia,
   estaEncerrado,
-  exigePlano,
+  fimDaMeta,
+  metaNoDia,
   motivoAlteracaoLabel,
   type AlteracaoPlano,
   type Meta,
@@ -32,9 +34,9 @@ import { DIA_SEMANA_CURTO, addDias, rotuloDiaCurto, useEntradas, useExpediente, 
  * o planejamento da semana e uma por dia, com o encerramento e quanto das
  * metas foi cumprido. É o que antes se reconstruía rolando o grupo do WhatsApp.
  *
- * A célula distingue quatro situações que a planilha misturava: encerrado,
- * não encerrado (havia metas), sem registro (havia jornada e nada foi lançado)
- * e dia sem expediente.
+ * A célula distingue as situações que a planilha misturava: encerrado, não
+ * encerrado (havia metas) e dia sem metas. A plataforma não deduz jornada: dia
+ * sem nada lançado fica em branco, sem cobrança.
  *
  * As alterações no planejamento não têm aviso nem aprovação (decisão de 26/10):
  * é aqui que quem acompanha as vê, na hora — na coluna Planejamento, no
@@ -77,13 +79,24 @@ export function PainelEquipe({
 
   const pessoas = dados.participantes;
   const todosDias = Array.from({ length: 7 }, (_, i) => somarDias(desde, i));
-  // Sábado e domingo só viram coluna quando alguém tem jornada ou registro neles.
+  // Sábado e domingo só viram coluna quando alguém tem meta ou registro neles.
   const diasVisiveis = todosDias.filter(
     (d) =>
-      pessoas.some((p) => (dados.jornadas[p]?.[d] ?? 0) > 0) ||
-      dados.metas.some((m) => m.dia === d) ||
+      (diaDaSemana(d) >= 1 && diaDaSemana(d) <= 5) ||
+      dados.metas.some((m) => metaNoDia(m, d)) ||
       dados.dias.some((x) => x.dia === d),
   );
+  /** Minutos apontados de cada pessoa em cada dia da semana: e-mail|dia → minutos. */
+  const minutosDoDia = useMemo(() => {
+    const mapa = new Map<string, number>();
+    for (const [email, lista] of entradasDe) {
+      for (const d of todosDias) mapa.set(`${email}|${d}`, intervalosDoDia(lista, d).minutos);
+    }
+    return mapa;
+    // `todosDias` muda só com `desde`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entradasDe, desde]);
+  const minutosDe = (email: string, dia: string) => minutosDoDia.get(`${email}|${dia}`) ?? 0;
 
   const planoDe = (email: string) => dados.semanas.find((s) => s.usuarioEmail === email && s.semana === desde);
   /** Só os registros feitos com a meta no planejamento fixo: o ajuste da montagem é livre. */
@@ -91,15 +104,15 @@ export function PainelEquipe({
 
   function celula(email: string, dia: string): Celula {
     const registro = dados.dias.find((x) => x.usuarioEmail === email && x.dia === dia);
-    const metas = dados.metas.filter((m) => m.usuarioEmail === email && m.dia === dia);
-    const jornada = dados.jornadas[email]?.[dia] ?? 0;
+    // A meta de vários dias está em cada dia dela; o resultado, só no último.
+    const metas = dados.metas.filter((m) => m.usuarioEmail === email && metaNoDia(m, dia));
     // Verde é "encerrou", com qualquer cumprimento: o número ao lado já diz
     // quanto. Âmbar fica reservado para o dia que não foi encerrado.
     if (estaEncerrado(registro)) {
-      const r = resumirMetas(metas);
-      return { tone: "green", rotulo: `${r.completas} de ${r.total}`, detalhe: formatarDuracao(registro!.minutosApontados) };
+      const r = resumirMetas(metas.filter((m) => !emAndamentoNoDia(m, dia)));
+      return { tone: "green", rotulo: r.total ? `${r.completas} de ${r.total}` : "Encerrado", detalhe: formatarDuracao(registro!.minutosApontados) };
     }
-    const minutos = intervalosDoDia(entradasDe.get(email) ?? [], dia).minutos;
+    const minutos = minutosDe(email, dia);
     const horas = minutos > 0 ? formatarDuracao(minutos) : "";
     if (dia > hoje) {
       // A cancelada saiu do plano: contá-la como planejada diria o contrário.
@@ -109,12 +122,9 @@ export function PainelEquipe({
         : { tone: null, rotulo: "", detalhe: "" };
     }
     if (dia === hoje) {
-      return metas.length || minutos
-        ? { tone: "indigo", rotulo: "Em andamento", detalhe: horas }
-        : { tone: null, rotulo: jornada ? "Sem registro" : "", detalhe: "" };
+      return metas.length || minutos ? { tone: "indigo", rotulo: "Em andamento", detalhe: horas } : { tone: null, rotulo: "", detalhe: "" };
     }
     if (metas.length) return { tone: "amber", rotulo: "Não encerrado", detalhe: horas };
-    if (jornada) return { tone: "red", rotulo: "Sem registro", detalhe: horas };
     return { tone: null, rotulo: "", detalhe: horas };
   }
 
@@ -137,30 +147,38 @@ export function PainelEquipe({
     return desde <= hoje ? { tone: "amber", rotulo: "Não enviado", detalhe: "" } : { tone: null, rotulo: "", detalhe: "" };
   }
 
-  // Dias passados com expediente esperado: é o denominador da disciplina.
-  const esperados = pessoas.reduce(
-    (s, p) => s + todosDias.filter((d) => d < hoje && ((dados.jornadas[p]?.[d] ?? 0) > 0 || dados.metas.some((m) => m.usuarioEmail === p && m.dia === d))).length,
+  // Dias passados em que houve algo — meta, horas ou encerramento: é o
+  // denominador. Sem jornada deduzida, dia sem nada não conta como faltante.
+  const comAtividade = pessoas.reduce(
+    (s, p) =>
+      s +
+      todosDias.filter(
+        (d) =>
+          d < hoje &&
+          (dados.metas.some((m) => m.usuarioEmail === p && metaNoDia(m, d)) ||
+            minutosDe(p, d) > 0 ||
+            dados.dias.some((x) => x.usuarioEmail === p && x.dia === d && estaEncerrado(x))),
+      ).length,
     0,
   );
   const encerradosAntesDeHoje = dados.dias.filter((x) => estaEncerrado(x) && x.dia < hoje).length;
   // A soma dos numeradores e dos denominadores de cada pessoa: a média dos
-  // percentuais daria à semana de uma meta o peso da de vinte.
-  const cumprimento = pessoas.reduce<{ concluidas: number; base: number; desconsideradas: number } | null>((soma, p) => {
+  // percentuais daria à semana de uma meta o peso da de vinte. O planejado é das
+  // metas que começam na semana.
+  const cumprimento = pessoas.reduce<{ concluidas: number; base: number } | null>((soma, p) => {
     const c = cumprimentoDoPlanejado(
       planoDe(p),
-      dados.metas.filter((m) => m.usuarioEmail === p),
+      dados.metas.filter((m) => m.usuarioEmail === p && m.dia >= desde && m.dia < ate),
       dados.alteracoes.filter((a) => a.usuarioEmail === p),
     );
     if (!c) return soma;
-    return {
-      concluidas: (soma?.concluidas ?? 0) + c.concluidas,
-      base: (soma?.base ?? 0) + c.base,
-      desconsideradas: (soma?.desconsideradas ?? 0) + c.desconsideradas,
-    };
+    return { concluidas: (soma?.concluidas ?? 0) + c.concluidas, base: (soma?.base ?? 0) + c.base };
   }, null);
-  const aguardando = dados.metas.filter((m) => exigePlano(m.status) && m.encaminhamento === "aguardando");
-  // Mais de um adiamento e ainda em aberto: é onde a demanda está travando.
-  const adiadas = dados.metas.filter((m) => m.reprogramacoes > 1 && m.status === "pendente");
+  // As metas cujo último dia já passou e que ficaram sem resultado.
+  const pendentes = dados.metas
+    .filter((m) => m.status === "pendente" && fimDaMeta(m) < hoje && fimDaMeta(m) >= desde && fimDaMeta(m) < ate)
+    .sort((a, b) => (fimDaMeta(a) < fimDaMeta(b) ? -1 : fimDaMeta(a) > fimDaMeta(b) ? 1 : 0));
+  const totalMinutos = [...minutosDoDia.values()].reduce((s, n) => s + n, 0);
 
   return (
     <div className="space-y-6">
@@ -193,28 +211,14 @@ export function PainelEquipe({
       </div>
 
       <KpiGrid>
-        <Kpi label="Encerramentos até ontem" value={`${encerradosAntesDeHoje} de ${esperados}`} destaque />
         <Kpi
-          label="Cumprimento do planejado"
-          value={
-            cumprimento ? (
-              <>
-                {cumprimento.concluidas} de {cumprimento.base}
-                {/* Sempre ao lado: o número sem as desconsideradas esconderia
-                    quantas metas a força maior tirou da conta. */}
-                <span className="block text-xs font-normal text-slate-600 dark:text-slate-400">
-                  {cumprimento.desconsideradas
-                    ? contagem(cumprimento.desconsideradas, "desconsiderada", "desconsideradas")
-                    : "Nenhuma desconsiderada"}
-                </span>
-              </>
-            ) : (
-              "—"
-            )
-          }
+          label="Encerramentos até ontem"
+          value={comAtividade > encerradosAntesDeHoje ? `${encerradosAntesDeHoje} de ${comAtividade}` : String(encerradosAntesDeHoje)}
+          destaque
         />
-        <Kpi label="Aguardando terceiro" value={String(aguardando.length)} tone={aguardando.length ? "amber" : undefined} />
-        <Kpi label="Adiadas mais de uma vez" value={String(adiadas.length)} tone={adiadas.length ? "red" : undefined} />
+        <Kpi label="Cumprimento do planejado" value={cumprimento ? `${cumprimento.concluidas} de ${cumprimento.base}` : "—"} />
+        <Kpi label="Pendentes de dias passados" value={String(pendentes.length)} tone={pendentes.length ? "amber" : undefined} />
+        <Kpi label="Horas apontadas" value={formatarDuracao(totalMinutos)} />
       </KpiGrid>
 
       {carregando && pessoas.length === 0 ? (
@@ -295,17 +299,12 @@ export function PainelEquipe({
         />
       )}
 
-      {(aguardando.length > 0 || adiadas.length > 0) && (
-        <SectionCard title="Pontos de atenção">
+      {pendentes.length > 0 && (
+        <SectionCard title="Pendentes de dias passados" subtitle="Metas cujo último dia já passou sem resultado indicado.">
           <ul className="space-y-2">
-            {adiadas.map((m) => (
-              <ItemAtencao key={m.id} meta={m} nome={nomeDe(m.usuarioEmail)} onClick={() => onVerPessoa(m.usuarioEmail, m.dia)}>
-                <Badge tone="red">Adiada {m.reprogramacoes} vezes</Badge>
-              </ItemAtencao>
-            ))}
-            {aguardando.map((m) => (
-              <ItemAtencao key={m.id} meta={m} nome={nomeDe(m.usuarioEmail)} onClick={() => onVerPessoa(m.usuarioEmail, m.dia)}>
-                <Badge tone="amber">Aguardando terceiro</Badge>
+            {pendentes.map((m) => (
+              <ItemAtencao key={m.id} meta={m} nome={nomeDe(m.usuarioEmail)} onClick={() => onVerPessoa(m.usuarioEmail, fimDaMeta(m))}>
+                <Badge tone="amber">Pendente</Badge>
               </ItemAtencao>
             ))}
           </ul>
@@ -337,8 +336,10 @@ function ItemAtencao({ meta, nome, onClick, children }: { meta: Meta; nome: stri
         {/* Um filho só: no toque, o botão vira flex, e cada linha viraria uma coluna. */}
         <span className="block min-w-0">
           <span className="font-medium text-gta-navy dark:text-slate-100">{nome}</span>
-          <span className="text-slate-700 dark:text-slate-300"> · {fmtDiaMes(meta.dia)} · {meta.descricao}</span>
-          {meta.planoAcao && <span className="block hint">{meta.planoAcao}</span>}
+          <span className="text-slate-700 dark:text-slate-300">
+            {" · "}
+            {fimDaMeta(meta) === meta.dia ? fmtDiaMes(meta.dia) : `${fmtDiaMes(meta.dia)} a ${fmtDiaMes(fimDaMeta(meta))}`} · {meta.descricao}
+          </span>
         </span>
       </button>
       <span className="shrink-0">{children}</span>
@@ -355,8 +356,10 @@ const ANTECEDENCIA: Record<ReturnType<typeof antecedencia>, { tone: Tone; rotulo
 
 /**
  * O registro das alterações no planejamento fixo da semana, mais recente
- * primeiro, com o total por motivo no fim. Entram também as reativações: sem
- * elas, a meta cancelada e reativada apareceria aqui como cancelada.
+ * primeiro. O motivo é o texto livre de quem alterou; o total por motivo só
+ * aparece com registros anteriores a 12/2026, da antiga lista de motivos. Entram
+ * também as reativações: sem elas, a meta cancelada e reativada apareceria aqui
+ * como cancelada.
  *
  * "Lançada por engano" aparece na lista — é a forma de quem acompanha conferir
  * que o motivo não serviu para tirar do plano uma meta de verdade —, mas fica
@@ -389,8 +392,8 @@ function AlteracoesNoPlanejamento({
               : a.tipo === "cancelamento"
                 ? "Cancelada"
                 : "Reativada";
-          // A volta ao dia planejado não pede motivo; dizer isso evita que a
-          // linha sem motivo pareça uma pendência.
+          // Registros antigos trazem o motivo da lista; a volta ao dia
+          // planejado é dita, para a linha não parecer sem explicação.
           const motivo =
             motivoAlteracaoLabel(a.motivo) || (a.tipo === "mudanca_dia" && a.diaPara === planejado ? "Retorno ao dia planejado" : "");
           const instante = new Date(a.criadoEm);
@@ -407,7 +410,7 @@ function AlteracoesNoPlanejamento({
                     {mudanca}
                     {motivo && ` · ${motivo}`}
                   </span>
-                  {a.detalhe && <span className="block hint">Detalhe: {a.detalhe}</span>}
+                  {a.detalhe && <span className="block hint">Motivo: {a.detalhe}</span>}
                   <span className="block hint">Registrada em {quando}</span>
                 </span>
               </button>

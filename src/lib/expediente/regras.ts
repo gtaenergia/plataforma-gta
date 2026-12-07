@@ -1,11 +1,10 @@
-import { capacidadeDe } from "@/lib/capacidade/motor";
 import { diaDaSemana, fmtDiaMes, somarDias } from "@/lib/capacidade/datas";
-import type { ConfigCapacidade } from "@/lib/capacidade/types";
 import { fatiarPorDia, minutosNoIntervalo } from "@/lib/tracker/dias";
 import { duracaoMin, formatarDuracao, type TimeEntry } from "@/lib/tracker/types";
 import {
   MOTIVO_ENGANO,
   exigePlano,
+  fimDaMeta,
   motivoAlteracaoLabel,
   motivoExterno,
   statusMetaLabel,
@@ -19,34 +18,12 @@ import {
 
 /**
  * Regras do Expediente — módulo PURO, como o motor de capacidade: nada aqui lê
- * relógio, banco ou sessão. É o que deixa a mesma validação rodar na tela (para
- * apontar o que falta antes do clique) e na rota (para não confiar na tela).
- */
-
-// ------------------------------------------------------------------ jornada
-
-/**
- * Folga aceita entre o apontado e a jornada antes de exigir justificativa.
+ * relógio, banco ou sessão. É o que deixa a mesma conta rodar na tela e na rota.
  *
- * Sem ela, quem encerra com 7h52 de 8h teria de justificar oito minutos — e a
- * justificativa que se escreve todo dia por obrigação deixa de ser lida.
+ * Desde 12/2026 o Expediente é livre: nada impede o encerramento, o motivo das
+ * alterações é texto opcional, não há jornada deduzida nem reprogramação
+ * automática, e a meta pode durar vários dias (`diaFim`).
  */
-export const TOLERANCIA_HORARIO_MIN = 15;
-
-/**
- * Jornada esperada da pessoa no dia, em minutos, segundo o Planejamento.
- * Fim de semana, feriado e dia fora da jornada valem 0: trabalhar neles não
- * exige justificativa de nada.
- */
-export function jornadaDoDia(config: ConfigCapacidade, email: string, dia: Ymd): number {
-  if (config.feriados.includes(dia)) return 0;
-  const cap = capacidadeDe(config, email);
-  return cap.diasUteis.includes(diaDaSemana(dia)) ? cap.minutosPorDia : 0;
-}
-
-export function exigeJustificativaHorario(minutosApontados: number, minutosJornada: number): boolean {
-  return minutosApontados + TOLERANCIA_HORARIO_MIN < minutosJornada;
-}
 
 // ------------------------------------------------------------------ horário
 
@@ -171,9 +148,9 @@ export interface RecusaVinculo {
  *
  * - Mesmo dono: a meta é a declaração de uma pessoa sobre o dia dela, e horas
  *   de outra pessoa ali inflariam o realizado de quem não as trabalhou.
- * - Mesmo dia, pelo INÍCIO do lançamento em São Paulo: são as metas daquele dia
- *   que as horas cumprem. Para lançar na meta de quinta, primeiro se traz a
- *   meta para hoje.
+ * - Dentro do período da meta, pelo INÍCIO do lançamento em São Paulo: são as
+ *   metas daquele dia que as horas cumprem. A meta de vários dias recebe horas
+ *   em qualquer dia dela; a de um dia só, só no próprio dia.
  * - Meta não cancelada: horas numa meta cancelada contariam como trabalho
  *   naquilo que a própria pessoa declarou que não ia acontecer. Menos quando o
  *   lançamento já é dela (`jaVinculada`) e só o início muda: as horas apontadas
@@ -181,10 +158,11 @@ export interface RecusaVinculo {
  *   ligar horas novas. Sem isso, a correção exigiria desvincular as horas, ou
  *   reativar e cancelar de novo, com registros a mais nas alterações.
  * - Dia aberto: o relatório enviado no encerramento não pode mudar depois sem
- *   que o dia seja reaberto — e a reabertura avisa quem acompanha de novo.
+ *   que o dia seja reaberto. Na meta de vários dias, o dia que vale é o último
+ *   (`fimDaMeta`), onde o resultado dela é registrado.
  */
 export function conferirVinculoMeta(e: {
-  meta: Pick<Meta, "usuarioEmail" | "dia" | "status">;
+  meta: Pick<Meta, "usuarioEmail" | "dia" | "diaFim" | "status">;
   donoEmail: string;
   inicio: string;
   diaEncerrado: boolean;
@@ -195,19 +173,19 @@ export function conferirVinculoMeta(e: {
   }
   const dia = diaEmSaoPaulo(e.inicio);
   if (!dia) return { status: 422, error: "Informe um início válido para o lançamento." };
-  if (dia !== e.meta.dia) {
+  const fim = fimDaMeta(e.meta);
+  if (dia < e.meta.dia || dia > fim) {
+    const periodo = fim === e.meta.dia ? `de ${fmtDiaMes(e.meta.dia)}` : `de ${fmtDiaMes(e.meta.dia)} a ${fmtDiaMes(fim)}`;
     return {
       status: 422,
-      error:
-        `A meta escolhida é de ${fmtDiaMes(e.meta.dia)}; o lançamento começa em ${fmtDiaMes(dia)}. ` +
-        "Escolha uma meta do dia ou deixe sem meta.",
+      error: `A meta escolhida é ${periodo}; o lançamento começa em ${fmtDiaMes(dia)}. Escolha uma meta do dia ou deixe sem meta.`,
     };
   }
   if (e.meta.status === "cancelada" && !e.jaVinculada) return { status: 409, error: "Esta meta foi cancelada." };
   if (e.diaEncerrado) {
     return {
       status: 409,
-      error: `O expediente de ${fmtDiaMes(e.meta.dia)} está encerrado. Reabra-o para vincular horas às metas dele.`,
+      error: `O expediente de ${fmtDiaMes(fim)} está encerrado. Reabra-o para vincular horas às metas dele.`,
     };
   }
   return null;
@@ -290,14 +268,14 @@ export function foraDasMetasDoDia(
  * O caminho é cancelar: a meta fica, riscada e com o motivo, e as horas com ela.
  */
 export const RECUSA_EXCLUIR_META_COM_HORAS =
-  "Esta meta tem horas apontadas. Para retirá-la, use Cancelar meta e informe o motivo.";
+  "Esta meta tem horas apontadas. Para retirá-la, use Cancelar meta.";
 
 /**
  * Por que a meta do planejamento já fixo não pode ser excluída: sumir sem rastro
  * é justamente a lacuna que o registro de alterações fecha.
  */
 export const RECUSA_EXCLUIR_META_DO_PLANO =
-  "Esta meta faz parte do planejamento enviado. Use Cancelar meta e informe o motivo.";
+  "Esta meta faz parte do planejamento enviado. Use Cancelar meta.";
 
 /**
  * Por que a meta com o cronômetro correndo nela não é cancelada: o lançamento
@@ -323,195 +301,24 @@ export function metaParaRetomar<M extends Pick<Meta, "id" | "origemId">>(metaId:
 }
 
 // ------------------------------------------------------------------ encerramento
-
-export interface Pendencia {
-  /** Meta a que a pendência se refere; null = o dia como um todo. */
-  metaId: string | null;
-  /**
-   * "horario" = falta a justificativa de horário — a tela abre o campo.
-   * "cronometro" = o cronômetro da meta ainda corre — some quando a tela o para.
-   */
-  campo?: "horario" | "cronometro";
-  mensagem: string;
-}
-
-export interface EntradaValidacao {
-  dia: Ymd;
-  metas: Meta[];
-  minutosApontados: number;
-  minutosJornada: number;
-  justificativaHorario: string;
-  /** Dias da pessoa já encerrados — não podem receber meta reprogramada. */
-  diasEncerrados: ReadonlySet<Ymd>;
-  /** Metas deste dia com o cronômetro em andamento. */
-  metasEmAndamento?: ReadonlySet<string>;
-  /**
-   * Dia da cópia já trabalhada (ver `copiaTrabalhada`) de cada meta, pelo id da
-   * meta de ORIGEM. Essa cópia não sai do lugar no reencerramento.
-   */
-  copiasTrabalhadas?: ReadonlyMap<string, Ymd>;
-}
-
-/** Nome curto da meta para as mensagens: a descrição inteira estouraria o alerta. */
-function nomeDaMeta(m: Meta): string {
-  const d = m.descricao.trim();
-  return `“${d.length > 60 ? `${d.slice(0, 57)}…` : d}”`;
-}
-
-/**
- * O que ainda impede o encerramento. Lista vazia = pode encerrar.
- *
- * Devolve TODAS as pendências de uma vez, e não a primeira: corrigir uma, clicar
- * e descobrir a próxima, cinco vezes seguidas, é o que faz alguém desistir de
- * encerrar pela plataforma e voltar para o WhatsApp.
- */
-export function validarEncerramento(e: EntradaValidacao): Pendencia[] {
-  const p: Pendencia[] = [];
-  if (e.metas.length === 0) {
-    p.push({ metaId: null, mensagem: "Registre ao menos uma meta antes de encerrar o expediente." });
-  }
-
-  for (const m of e.metas) {
-    const nome = nomeDaMeta(m);
-    // O encerramento fotografa as horas do dia. Com o cronômetro correndo, a
-    // meta continuaria a somar horas depois do relatório enviado — e parar o
-    // cronômetro mais tarde gravaria o fim num dia que já não aceita mudança.
-    if (e.metasEmAndamento?.has(m.id)) {
-      p.push({ metaId: m.id, campo: "cronometro", mensagem: `Pare o cronômetro da meta ${nome} antes de encerrar o expediente.` });
-    }
-    if (m.status === "pendente") {
-      p.push({ metaId: m.id, mensagem: `Indique se a meta ${nome} foi concluída, parcial ou não realizada.` });
-      continue;
-    }
-    // A cancelada já tem desfecho e motivo, registrados no cancelamento.
-    if (m.status === "cancelada") continue;
-    if (!exigePlano(m.status)) continue;
-
-    if (!m.observacao.trim()) {
-      p.push({ metaId: m.id, mensagem: `Informe na observação o motivo de a meta ${nome} não ter sido concluída.` });
-    }
-    if (!m.planoAcao.trim()) {
-      p.push({ metaId: m.id, mensagem: `Descreva o plano de ação da meta ${nome}.` });
-    }
-    if (!m.encaminhamento) {
-      p.push({ metaId: m.id, mensagem: `Indique se a meta ${nome} será reprogramada ou se aguarda terceiro.` });
-    } else if (m.encaminhamento === "reprogramar") {
-      const diaDaCopia = e.copiasTrabalhadas?.get(m.id);
-      if (!m.reprogramadaPara) {
-        p.push({ metaId: m.id, mensagem: `Informe a nova data da meta ${nome}.` });
-      } else if (m.reprogramadaPara <= e.dia) {
-        p.push({ metaId: m.id, mensagem: `A nova data da meta ${nome} precisa ser posterior a ${fmtDiaMes(e.dia)}.` });
-      } else if (diaDaCopia) {
-        // A cópia trabalhada fica onde está (ver `planejarReprogramacoes`).
-        // Aceitar outra data deixaria a meta de origem — e o relatório enviado
-        // — apontando um dia, com a cópia em outro. Na data da própria cópia,
-        // o dia encerrado não pesa: nada vai ser criado nele.
-        if (diaDaCopia !== m.reprogramadaPara) {
-          p.push({
-            metaId: m.id,
-            mensagem: `A meta ${nome} já foi trabalhada em ${fmtDiaMes(diaDaCopia)}. Mantenha a reprogramação para essa data.`,
-          });
-        }
-      } else if (e.diasEncerrados.has(m.reprogramadaPara)) {
-        p.push({
-          metaId: m.id,
-          mensagem: `O dia ${fmtDiaMes(m.reprogramadaPara)} já foi encerrado. Escolha outra data para a meta ${nome}.`,
-        });
-      }
-    }
-  }
-
-  if (exigeJustificativaHorario(e.minutosApontados, e.minutosJornada) && !e.justificativaHorario.trim()) {
-    p.push({
-      metaId: null,
-      campo: "horario",
-      mensagem:
-        `O horário apontado (${formatarDuracao(e.minutosApontados)}) ficou abaixo da jornada ` +
-        `(${formatarDuracao(e.minutosJornada)}). Justifique em Observações de horário.`,
-    });
-  }
-  return p;
-}
+//
+// Nada impede encerrar o expediente (decisão de 12/2026): sem lista de
+// pendências, sem justificativa de horário, sem exigir resultado de cada meta.
+// O que ficou pendente aparece como pendente no relatório e no painel.
 
 // ------------------------------------------------------------------ reprogramação
 
-export type NovaMeta = Omit<Meta, "id" | "criadoEm" | "atualizadoEm">;
-
-export interface PlanoReprogramacao {
-  criar: NovaMeta[];
-  mover: { id: string; dia: Ymd }[];
-  remover: string[];
-}
+/** `diaFim` ausente = meta de um dia só. */
+export type NovaMeta = Omit<Meta, "id" | "criadoEm" | "atualizadoEm" | "diaFim"> & { diaFim?: Meta["diaFim"] };
 
 /**
  * A cópia reprogramada em que a pessoa já trabalhou: classificada (ou
  * cancelada), ou com horas apontadas ou registro de alteração (`trabalhadas`,
- * ids das cópias). O encerramento valida e reprograma com a MESMA régua — senão
- * aceitaria uma data que o plano não aplica.
+ * ids das cópias). Desde 12/2026 o encerramento não cria mais cópias; a régua
+ * fica para as cópias antigas, na exclusão da meta de origem.
  */
 export function copiaTrabalhada(copia: Pick<Meta, "id" | "status">, trabalhadas: ReadonlySet<string>): boolean {
   return copia.status !== "pendente" || trabalhadas.has(copia.id);
-}
-
-/**
- * O que fazer nos dias seguintes quando um dia é encerrado.
- *
- * Cada meta reprogramada ganha UMA cópia pendente no dia escolhido. O dia pode
- * ser reaberto e encerrado de novo — com a data trocada, ou com a meta
- * reclassificada como concluída —, então a função compara o que deveria existir
- * com as cópias que já existem, em vez de criar outra a cada encerramento.
- *
- * Uma cópia em que a pessoa já trabalhou nunca é movida nem apagada: ali já há
- * registro de outro dia, e ele vale mais que a correção de um encerramento
- * antigo. "Trabalhou" é ter classificado a cópia OU ter horas apontadas nela
- * OU tê-la remanejado pela rota de alteração (`trabalhadas`, ids das cópias):
- * a cópia ainda pendente em que o cronômetro já correu era apagada no
- * reencerramento, e as horas ficavam ligadas a uma meta que não existia mais; a
- * que a pessoa levou para outro dia voltaria sozinha para o dia antigo.
- *
- * A meta cancelada não gera cópia (não exige plano) e apaga a cópia intacta.
- */
-export function planejarReprogramacoes(
-  metasDoDia: Meta[],
-  copiasExistentes: Meta[],
-  trabalhadas: ReadonlySet<string> = new Set(),
-): PlanoReprogramacao {
-  const plano: PlanoReprogramacao = { criar: [], mover: [], remover: [] };
-  const copiaDe = new Map(copiasExistentes.map((c) => [c.origemId, c]));
-
-  for (const m of metasDoDia) {
-    const copia = copiaDe.get(m.id);
-    const intacta = copia !== undefined && !copiaTrabalhada(copia, trabalhadas);
-    const reprograma = exigePlano(m.status) && m.encaminhamento === "reprogramar" && Boolean(m.reprogramadaPara);
-
-    if (!reprograma) {
-      if (copia && intacta) plano.remover.push(copia.id);
-      continue;
-    }
-    if (!copia) {
-      plano.criar.push({
-        usuarioEmail: m.usuarioEmail,
-        dia: m.reprogramadaPara,
-        // Vai para o topo do dia: é a pendência herdada, e na planilha era a
-        // primeira coisa que se escrevia na manhã seguinte.
-        ordem: 0,
-        descricao: m.descricao,
-        tarefaId: m.tarefaId,
-        status: "pendente",
-        observacao: "",
-        motivo: "",
-        planoAcao: "",
-        encaminhamento: "",
-        reprogramadaPara: "",
-        origemId: m.id,
-        reprogramadaDe: m.dia,
-        reprogramacoes: m.reprogramacoes + 1,
-      });
-    } else if (intacta && copia.dia !== m.reprogramadaPara) {
-      plano.mover.push({ id: copia.id, dia: m.reprogramadaPara });
-    }
-  }
-  return plano;
 }
 
 // ------------------------------------------------------------------ resumo
@@ -579,22 +386,23 @@ export function textoNotificacao(
   dia: Ymd,
   metas: Meta[],
   minutosApontadosDia: number,
-  minutosJornada: number,
   reencerramento: boolean,
   extras: { alteracoes?: number; naoPlanejadas?: number } = {},
 ): { titulo: string; mensagem: string } {
-  const r = resumirMetas(metas);
-  const partes = [`${fmtDiaMes(dia)} · ${textoCumprimento(r)}`];
+  // A meta de vários dias que continua depois deste dia não tem resultado ainda:
+  // conta à parte, e não como pendente.
+  const emCurso = metas.filter((m) => m.status !== "cancelada" && fimDaMeta(m) > dia);
+  const r = resumirMetas(metas.filter((m) => !emCurso.includes(m)));
+  // Só metas de vários dias em curso: "Nenhuma meta registrada" diria o contrário.
+  const partes = [r.total === 0 && emCurso.length ? fmtDiaMes(dia) : `${fmtDiaMes(dia)} · ${textoCumprimento(r)}`];
+  if (r.pendentes) partes.push(contagem(r.pendentes, "pendente", "pendentes"));
+  if (emCurso.length) partes.push(contagem(emCurso.length, "em andamento (vários dias)", "em andamento (vários dias)"));
   if (r.parciais) partes.push(r.parciais === 1 ? "1 parcial" : `${r.parciais} parciais`);
   if (r.naoRealizadas) partes.push(r.naoRealizadas === 1 ? "1 não realizada" : `${r.naoRealizadas} não realizadas`);
   if (r.canceladas) partes.push(contagem(r.canceladas, "cancelada", "canceladas"));
   if (extras.alteracoes) partes.push(contagem(extras.alteracoes, "alteração no planejamento", "alterações no planejamento"));
   if (extras.naoPlanejadas) partes.push(contagem(extras.naoPlanejadas, "não planejada", "não planejadas"));
-  partes.push(
-    minutosJornada > 0
-      ? `${formatarDuracao(minutosApontadosDia)} apontadas de ${formatarDuracao(minutosJornada)} de jornada`
-      : `${formatarDuracao(minutosApontadosDia)} apontadas`,
-  );
+  partes.push(`${formatarDuracao(minutosApontadosDia)} apontadas`);
   return {
     titulo: `${reencerramento ? "Expediente atualizado" : "Expediente encerrado"}: ${nome}`,
     mensagem: partes.join(" · ") + ".",
@@ -635,25 +443,19 @@ export function textoResumo(opts: {
   for (const m of opts.metas) {
     const min = opts.minutosPorMeta?.get(m.id) ?? 0;
     const cancelada = m.status === "cancelada";
+    // A meta de vários dias que continua depois deste dia ainda não tem resultado.
+    const situacao = !cancelada && fimDaMeta(m) > opts.dia ? `Em andamento até ${fmtDiaMes(fimDaMeta(m))}` : statusMetaLabel(m.status);
     linhas.push(
-      `• ${m.descricao} — ${statusMetaLabel(m.status)}${min > 0 ? ` (${formatarDuracao(min)})` : ""}` +
+      `• ${m.descricao} — ${situacao}${min > 0 ? ` (${formatarDuracao(min)})` : ""}` +
         (cancelada && m.motivo ? ` · ${motivoAlteracaoLabel(m.motivo)}` : "") +
         (!cancelada && opts.naoPlanejadas?.has(m.id) ? " · Não planejada" : ""),
     );
-    if (m.observacao.trim()) linhas.push(`  Observação: ${m.observacao.trim()}`);
-    if (exigePlano(m.status) && m.planoAcao.trim()) {
-      const quando =
-        m.encaminhamento === "reprogramar" && m.reprogramadaPara
-          ? ` (reprogramada para ${fmtDiaMes(m.reprogramadaPara)})`
-          : m.encaminhamento === "aguardando"
-            ? " (aguardando terceiro)"
-            : "";
-      linhas.push(`  Plano de ação: ${m.planoAcao.trim()}${quando}`);
-    }
+    if (m.observacao.trim()) linhas.push(`  ${cancelada ? "Motivo" : "Observação"}: ${m.observacao.trim()}`);
+    if (exigePlano(m.status) && m.planoAcao.trim()) linhas.push(`  Plano de ação: ${m.planoAcao.trim()}`);
   }
   for (const l of opts.levadas ?? []) {
     linhas.push(`• ${l.descricao} — Levada para ${fmtDiaMes(l.para)}${l.motivo ? ` · ${motivoAlteracaoLabel(l.motivo)}` : ""}`);
-    if (l.detalhe.trim()) linhas.push(`  Detalhe: ${l.detalhe.trim()}`);
+    if (l.detalhe.trim()) linhas.push(`  Motivo: ${l.detalhe.trim()}`);
   }
   return linhas.join("\n");
 }
@@ -754,13 +556,13 @@ function porDiaEOrdem<M extends Pick<Meta, "dia" | "ordem" | "criadoEm">>(metas:
 // ------------------------------------------------------------------ referência do planejamento
 
 /**
- * Decisão de 26/10: a meta planejada que não foi concluída por força maior
- * (motivo `externo`: cancelada, levada para fora da semana ou classificada com
- * esse motivo) sai do denominador do cumprimento do planejado — e a quantidade
- * que saiu aparece sempre ao lado. Numa constante, para que voltar atrás seja
- * trocar um valor, e não reescrever a conta.
+ * Força maior: a meta planejada não concluída por um motivo `externo` saía do
+ * denominador do cumprimento do planejado (decisão de 26/10). Desligada em
+ * 12/2026, junto com a lista de motivos: o motivo passou a ser texto livre, e
+ * toda meta planejada conta. Numa constante, para que voltar atrás seja trocar
+ * um valor, e não reescrever a conta.
  */
-export const FORCA_MAIOR_SAI_DA_CONTA = true;
+export const FORCA_MAIOR_SAI_DA_CONTA = false;
 
 type ReferenciaDaSemana = Pick<PlanoSemana, "semana" | "referenciaEm" | "itens">;
 type RegistroDaMeta = Pick<AlteracaoPlano, "metaId" | "noPlano">;
@@ -1101,7 +903,7 @@ export function desfechosDoPlanejado(
       if (!mudanca?.diaPara) continue; // retirada: sai da conta
       desfechos.push({
         item, desfecho: null, cadeia: [], concluida: false, concluidaEm: "", levadaPara: mudanca.diaPara,
-        motivo: mudanca.motivo, desconsiderada: !!mudanca.motivo && motivoExterno(mudanca.motivo),
+        motivo: mudanca.motivo, desconsiderada: FORCA_MAIOR_SAI_DA_CONTA && !!mudanca.motivo && motivoExterno(mudanca.motivo),
       });
       continue;
     }
@@ -1116,7 +918,7 @@ export function desfechosDoPlanejado(
     const motivo = desfecho.status === "cancelada" || exigePlano(desfecho.status) ? desfecho.motivo : "";
     desfechos.push({
       item, desfecho, cadeia, concluida: !!completa, concluidaEm: completa?.dia ?? "", levadaPara: "",
-      motivo, desconsiderada: !completa && !!motivo && motivoExterno(motivo),
+      motivo, desconsiderada: FORCA_MAIOR_SAI_DA_CONTA && !completa && !!motivo && motivoExterno(motivo),
     });
   }
   return desfechos;
