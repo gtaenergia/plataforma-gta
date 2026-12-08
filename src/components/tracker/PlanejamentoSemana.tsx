@@ -20,7 +20,9 @@ import {
 } from "@/lib/expediente/regras";
 import {
   ehVariosDias,
+  emAndamentoNoDia,
   estaEncerrado,
+  metaNoDia,
   motivoAlteracaoLabel,
   statusMetaLabel,
   type AlteracaoPlano,
@@ -35,7 +37,7 @@ import type { TimeEntry } from "@/lib/tracker/types";
 import { AlteracaoMeta, LinhaCancelada, MarcasDoPlano, SEM_CONEXAO_REATIVAR, type AcaoAlteracao } from "./AlteracaoMeta";
 import { EdicaoMeta } from "./EdicaoMeta";
 import { NovaMeta } from "./NovaMeta";
-import { TOM_STATUS, acoesDaMeta, proximoDiaUtilAberto, rotuloDia, rotuloDiaCurto, textoPeriodo, ymdLocal } from "./comum";
+import { TOM_STATUS, acoesDaMeta, diaDoPeriodo, proximoDiaUtilAberto, rotuloDia, rotuloDiaCurto, textoPeriodo, ymdLocal } from "./comum";
 import { useEdicaoPendente } from "./pendencias";
 
 /**
@@ -51,15 +53,20 @@ import { useEdicaoPendente } from "./pendencias";
  * Até o fim do dia do envio ele continua livre; depois, o que mudou aparece em
  * "Alterações desde o envio". O motivo da mudança é opcional.
  *
- * A meta de vários dias aparece no dia em que começa, com o período.
+ * A meta de vários dias aparece em todos os dias do período, como na grade e
+ * na tela do dia — inclusive a que começou na semana anterior e continua nesta.
+ * O plano (envio, contagem, demandas) a conta uma vez só: na semana em que ela
+ * começa.
  */
 export function PlanejamentoSemana({
-  semana, metas, dias, plano, alteracoes, entradas, tarefas, meEmail, editavel, planejando, setPlanejando, recarregar,
+  semana, metas, metasNosDias, dias, plano, alteracoes, entradas, tarefas, meEmail, editavel, planejando, setPlanejando, recarregar,
 }: {
   /** Segunda-feira da semana. */
   semana: string;
-  /** As metas que começam na semana. */
+  /** As metas que começam na semana: é delas o plano. */
   metas: Meta[];
+  /** Tudo o que aparece nos dias: também a meta de vários dias que começou antes e continua na semana. */
+  metasNosDias: Meta[];
   dias: DiaExpediente[];
   plano: PlanoSemana | null;
   alteracoes: AlteracaoPlano[];
@@ -82,7 +89,9 @@ export function PlanejamentoSemana({
   const [fimDeSemana, setFimDeSemana] = useState(false);
   /**
    * Rascunhos não gravados: "nova-<dia>" (meta digitada e ainda não incluída),
-   * "edicao-<id>" (edição aberta) e "alteracao-<id>" (mudar de dia ou cancelar).
+   * "edicao-<dia>-<id>" (edição aberta) e "alteracao-<dia>-<id>" (mudar de dia
+   * ou cancelar). O dia entra na chave porque a meta de vários dias aparece em
+   * mais de um cartão, cada um com o seu painel.
    */
   const [rascunhos, setRascunhos] = useState<ReadonlySet<string>>(new Set());
   useAvisoNaoSalvo(rascunhos.size > 0);
@@ -112,7 +121,9 @@ export function PlanejamentoSemana({
   const todosDias = Array.from({ length: 7 }, (_, i) => somarDias(semana, i));
   // Sábado e domingo só entram se tiverem metas — ou se a pessoa pedir: há
   // semana em que se trabalha no sábado.
-  const diasVisiveis = todosDias.filter((d) => fimDeSemana || (diaDaSemana(d) >= 1 && diaDaSemana(d) <= 5) || metas.some((m) => m.dia === d));
+  const diasVisiveis = todosDias.filter(
+    (d) => fimDeSemana || (diaDaSemana(d) >= 1 && diaDaSemana(d) <= 5) || metasNosDias.some((m) => metaNoDia(m, d)),
+  );
   const haDiasOcultos = diasVisiveis.length < todosDias.length;
 
   async function adicionar(dia: string, descricao: string, tarefaId: string, diaFim: string): Promise<boolean> {
@@ -260,7 +271,7 @@ export function PlanejamentoSemana({
           {diasVisiveis.map((dia) => {
             const registro = dias.find((d) => d.dia === dia) ?? null;
             const encerrado = estaEncerrado(registro);
-            const doDia = ordenarMetas(metas.filter((m) => m.dia === dia));
+            const doDia = ordenarMetas(metasNosDias.filter((m) => metaNoDia(m, dia)));
             // Dia que passou ou já foi encerrado não recebe meta nova pelo planejamento.
             const aberto = !encerrado && dia >= hoje;
             return (
@@ -277,7 +288,8 @@ export function PlanejamentoSemana({
                       <MetaDoPlano
                         key={m.id}
                         meta={m}
-                        situacao={situacaoNoPlano(m, plano, hoje, alteracoes, metas)}
+                        dia={dia}
+                        situacao={situacaoNoPlano(m, plano, hoje, alteracoes, metasNosDias)}
                         tarefa={tarefas.find((t) => t.id === m.tarefaId)}
                         tarefas={tarefas}
                         meEmail={meEmail}
@@ -290,8 +302,8 @@ export function PlanejamentoSemana({
                         onEditar={(patch) => editar(m, patch)}
                         onReativar={() => reativar(m)}
                         onAlterado={recarregar}
-                        onRascunho={(tem) => marcarRascunho(`alteracao-${m.id}`, tem)}
-                        onRascunhoEdicao={(tem) => marcarRascunho(`edicao-${m.id}`, tem)}
+                        onRascunho={(tem) => marcarRascunho(`alteracao-${dia}-${m.id}`, tem)}
+                        onRascunhoEdicao={(tem) => marcarRascunho(`edicao-${dia}-${m.id}`, tem)}
                       />
                     ))}
                   </ul>
@@ -337,13 +349,16 @@ function janelaDoPlano(plano: PlanoSemana, fixa: boolean, hoje: string): string 
 /**
  * Uma meta do planejamento, com os mesmos botões do dia — mudar de dia, editar
  * (descrição, tarefa e período), excluir ou, na meta protegida, cancelar — e o
- * painel aberto sob ela.
+ * painel aberto sob ela. Na meta de vários dias, os botões valem para a meta
+ * inteira, em qualquer dia do período, como na tela do dia.
  */
 function MetaDoPlano({
-  meta, situacao, tarefa, tarefas, meEmail, aberto, minutos, temLancamento, hoje, sugestao,
+  meta, dia, situacao, tarefa, tarefas, meEmail, aberto, minutos, temLancamento, hoje, sugestao,
   onExcluir, onEditar, onReativar, onAlterado, onRascunho, onRascunhoEdicao,
 }: {
   meta: Meta;
+  /** O dia do cartão: na meta de vários dias, um dos dias do período. */
+  dia: string;
   situacao: SituacaoNoPlano;
   tarefa?: Task;
   tarefas: Task[];
@@ -413,14 +428,17 @@ function MetaDoPlano({
             {meta.descricao}
           </p>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
-            {ehVariosDias(meta) && <span className="hint">Vários dias: {textoPeriodo(meta)}</span>}
+            {ehVariosDias(meta) && <span className="hint">Vários dias: {textoPeriodo(meta)} · {diaDoPeriodo(meta, dia)}</span>}
             {tarefa && <span className="hint">Tarefa: {tarefa.titulo}</span>}
             <MarcasDoPlano meta={meta} situacao={situacao} />
           </div>
           {cancelada && <LinhaCancelada meta={meta} situacao={situacao} />}
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-1">
-          {!cancelada && meta.status !== "pendente" && <Marca tone={TOM_STATUS[meta.status]}>{statusMetaLabel(meta.status)}</Marca>}
+          {/* O resultado é do último dia; antes dele, a meta de vários dias está em andamento. */}
+          {!cancelada && meta.status !== "pendente" && !emAndamentoNoDia(meta, dia) && (
+            <Marca tone={TOM_STATUS[meta.status]}>{statusMetaLabel(meta.status)}</Marca>
+          )}
           {aberto && cancelada && (
             <button type="button" className="btn-link toque text-sm" onClick={reativar} disabled={reativando}>
               <RotateCcw className="h-4 w-4" aria-hidden /> {reativando ? "Reativando…" : "Reativar"}
@@ -471,6 +489,7 @@ function MetaDoPlano({
       </div>
       {editando && !cancelada && (
         <EdicaoMeta
+          idBase={`editar-${dia}-${meta.id}`}
           meta={meta}
           tarefas={tarefas}
           meEmail={meEmail}
@@ -483,6 +502,7 @@ function MetaDoPlano({
       {painel && (
         <AlteracaoMeta
           key={`${painel.acao}-${painel.aviso ?? ""}`}
+          idBase={`alteracao-${dia}-${meta.id}`}
           meta={meta}
           acaoInicial={painel.acao}
           podeMudarDia={acoes.podeMudarDia}

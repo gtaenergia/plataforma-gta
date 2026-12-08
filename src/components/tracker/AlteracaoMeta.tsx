@@ -84,9 +84,12 @@ export function LinhaCancelada({ meta, situacao }: { meta: Meta; situacao: Situa
  */
 export function AlteracaoMeta({
   meta, acaoInicial, podeMudarDia, semMudarDia, semCancelar = "", sugestao, hoje, aviso, onConcluido, onFechar, onRascunho,
+  idBase = `alteracao-${meta.id}`,
 }: {
   meta: Meta;
   acaoInicial: AcaoAlteracao;
+  /** Prefixo dos ids dos campos: a meta de vários dias pode ter um painel em cada dia do planejamento. */
+  idBase?: string;
   podeMudarDia: boolean;
   /** Por que "Mudar de dia" não está disponível, quando só resta cancelar. */
   semMudarDia?: string;
@@ -107,7 +110,6 @@ export function AlteracaoMeta({
   const [detalhe, setDetalhe] = useState("");
   const [erro, setErro] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
-  const idBase = `alteracao-${meta.id}`;
 
   // Pela referência, e não pela dependência: a tela costuma passar uma função
   // nova a cada desenho, e o efeito avisaria de novo a cada vez.

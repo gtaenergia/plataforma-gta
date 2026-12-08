@@ -18,9 +18,11 @@ import { dataCompletaParaGravar } from "./comum";
  * do período.
  */
 export function EdicaoMeta({
-  meta, tarefas, meEmail, temLancamento, onGravar, onFechar, onRascunho,
+  meta, tarefas, meEmail, temLancamento, onGravar, onFechar, onRascunho, idBase = `editar-${meta.id}`,
 }: {
   meta: Meta;
+  /** Prefixo dos ids dos campos: a meta de vários dias pode ter um painel em cada dia do planejamento. */
+  idBase?: string;
   tarefas: Task[];
   meEmail: string;
   /** Há lançamento ligado à meta: a tarefa fica travada. */
@@ -36,7 +38,6 @@ export function EdicaoMeta({
   const [ate, setAte] = useState(fimAtual);
   const [gravando, setGravando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
-  const idBase = `editar-${meta.id}`;
 
   const { minhas, outras } = useMemo(() => tarefasParaLancamento(tarefas, meEmail), [tarefas, meEmail]);
   // A tarefa atual pode não estar nas listas (já verificada, por exemplo): sem

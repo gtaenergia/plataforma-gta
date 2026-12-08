@@ -260,6 +260,7 @@ function ExpedientePessoa({
             key={`plano-${desde}`}
             semana={desde}
             metas={metasDaSemana}
+            metasNosDias={dados.metas}
             dias={dados.dias}
             plano={plano}
             alteracoes={dados.alteracoes}
