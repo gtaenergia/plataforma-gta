@@ -1,11 +1,11 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, Pause, Play, X } from "lucide-react";
+import { Pause, Play, X } from "lucide-react";
 import { ClienteInput } from "@/components/clientes/ClienteInput";
 import { Combobox } from "@/components/Combobox";
 import { useEdicaoPendente } from "@/components/useAvisoNaoSalvo";
-import { Alert, Badge, EmptyState, Kpi, KpiGrid, Loading, SectionCard } from "@/components/ui";
+import { Alert, Badge, SectionCard } from "@/components/ui";
 import { fmtDiaMes, somarDias } from "@/lib/capacidade/datas";
 import { metaParaRetomar } from "@/lib/expediente/regras";
 import { estaEncerrado, ehYmdReal, fimDaMeta, type Meta } from "@/lib/expediente/types";
@@ -13,10 +13,7 @@ import { CATEGORIAS_PADRAO_TAREFA, type Task } from "@/lib/tasks/types";
 import { rotuloParaLancamento, tarefasParaLancamento } from "@/lib/tasks/selecao";
 import { fatiarPorDia, type Fatia } from "@/lib/tracker/dias";
 import { duracaoMin, formatarDuracao, type TimeEntry } from "@/lib/tracker/types";
-import {
-  addDias, DIA_SEMANA, fmtCurta, formatarHMS, montarPeriodo, segundaDaSemana, useEntradas, useExpediente, useMetasDoDia, ymdLocal,
-  type Usuario,
-} from "./comum";
+import { addDias, fmtCurta, formatarHMS, montarPeriodo, rotuloDia, segundaDaSemana, useExpediente, useMetasDoDia, ymdLocal } from "./comum";
 
 /**
  * Valor do campo "Meta" para a atividade avulsa. O vazio ("") é "ainda não
@@ -54,27 +51,51 @@ interface NovoForm {
 }
 const FORM_VAZIO: NovoForm = { meta: "", descricao: "", tarefaId: "", cliente: "", categoria: "", tagsTexto: "" };
 
-export function AbaTracker({
-  diaInicial, meEmail, usuarioSelecionado, tarefas, usuarios, nomeDe,
+/**
+ * Os lançamentos de horas de UM dia, dentro de Metas do dia: registrar tempo
+ * (cronômetro, hoje; lançamento manual, no dia da tela) e a lista do dia, com
+ * edição, exclusão e retomada.
+ *
+ * Era a aba Lançamentos, com a semana inteira. Veio para o dia porque é nele
+ * que as horas se explicam: ao lado das metas que elas cumprem e do horário
+ * que elas formam. Os lançamentos, o cronômetro e as metas chegam do próprio
+ * dia (as mesmas listas que ele usa), para as duas partes da tela nunca
+ * dizerem coisas diferentes.
+ *
+ * O formulário é sempre de quem está logado: no dia de outra pessoa só a lista
+ * aparece, sem edição.
+ */
+export function LancamentosDoDia({
+  dia, meEmail, usuario, tarefas, nomeDe, entradas, recarregarEntradas, rodando, setRodando, metas, encerrado,
 }: {
-  /** Abre na semana deste dia (o atalho das Metas); ausente = semana corrente. */
-  diaInicial?: string;
+  /** O dia da tela: a lista é a dele, e o lançamento manual também. */
+  dia: string;
   meEmail: string;
-  usuarioSelecionado: string;
+  /** De quem é o dia. */
+  usuario: string;
   tarefas: Task[];
-  usuarios: Usuario[];
   nomeDe: (email: string) => string;
+  /** Os lançamentos da semana do dia — os mesmos do horário e das horas das metas. */
+  entradas: TimeEntry[];
+  recarregarEntradas: () => Promise<void>;
+  /** O cronômetro em andamento de quem está logado, o mesmo dos botões das metas. */
+  rodando: TimeEntry | null;
+  setRodando: (e: TimeEntry | null) => void;
+  /** As metas do dia e se ele está encerrado — as da lista de metas. */
+  metas: Meta[];
+  encerrado: boolean;
 }) {
-  const [semanaBase, setSemanaBase] = useState(() =>
-    segundaDaSemana(diaInicial && ehYmdReal(diaInicial) ? new Date(`${diaInicial}T12:00:00`) : new Date()),
-  );
+  const souEuMesmo = usuario === meEmail;
+  const hoje = ymdLocal(new Date());
+  const ehHoje = dia === hoje;
+  const semanaBase = useMemo(() => segundaDaSemana(new Date(`${dia}T12:00:00`)), [dia]);
   const semanaFim = useMemo(() => addDias(semanaBase, 7), [semanaBase]);
-  const { entradas, carregando, erro: erroLista, recarregar, setEntradas } = useEntradas(semanaBase, semanaFim, usuarioSelecionado);
 
-  const [rodando, setRodando] = useState<TimeEntry | null>(null);
   const [form, setForm] = useState<NovoForm>(FORM_VAZIO);
-  const [modoManual, setModoManual] = useState(false);
-  const [manual, setManual] = useState({ data: ymdLocal(new Date()), inicio: "", fim: "" });
+  // Fora de hoje não há cronômetro: o lançamento é sempre manual, no dia da tela.
+  const [modoManual, setModoManual] = useState(!ehHoje);
+  const [horario, setHorario] = useState({ inicio: "", fim: "" });
+  const manual = useMemo(() => ({ data: dia, ...horario }), [dia, horario]);
   const [agora, setAgora] = useState(new Date());
   const [processando, setProcessando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
@@ -90,18 +111,17 @@ export function AbaTracker({
   /* O lançamento em preparo (descrição, cliente, categoria) some ao sair. */
   const edicao = useEdicaoPendente();
 
-  const souEuMesmo = usuarioSelecionado === meEmail;
-  const hoje = ymdLocal(new Date());
-
   /**
-   * As metas do dia do lançamento: hoje no cronômetro, a data escolhida no
-   * lançamento manual. Sempre as de quem está logado — o formulário lança para
-   * ele, e quem acompanha outra pessoa não lança horas na meta dela.
+   * As metas do formulário são as do dia da tela, que já estão carregadas ali
+   * em cima. As de HOJE só são buscadas quando a tela mostra outro dia: é nelas
+   * que "Retomar" põe as horas, porque o cronômetro corre hoje.
    */
-  const metasHoje = useMetasDoDia(meEmail, hoje);
-  const outroDia = modoManual && manual.data !== hoje;
-  const metasOutroDia = useMetasDoDia(outroDia ? meEmail : "", manual.data);
-  const metasDoForm = outroDia ? metasOutroDia : metasHoje;
+  const metasDoForm: MetasDoDia = useMemo(
+    () => ({ metas, encerrado, carregando: false, erro: null, recarregar: () => {} }),
+    [metas, encerrado],
+  );
+  const metasDeHoje = useMetasDoDia(ehHoje ? "" : meEmail, hoje);
+  const metasHoje = ehHoje ? metasDoForm : metasDeHoje;
   const escolha = escolhaEfetiva(form.meta, metasDoForm);
   const tarefaDaMeta = metasDoForm.metas.find((m) => m.id === escolha)?.tarefaId ?? "";
   /**
@@ -128,11 +148,19 @@ export function AbaTracker({
     const limite = somarDias(ateMetas, -62); // o teto do período em GET /api/expediente
     return d < limite ? limite : d;
   }, [entradas, semanaBase, ateMetas]);
-  const { dados: expedienteSemana, carregando: carregandoMetas, erro: erroMetas } = useExpediente(desdeMetas, ateMetas, usuarioSelecionado);
+  const { dados: expedienteSemana, carregando: carregandoMetas, erro: erroMetas, recarregar: recarregarSemana } = useExpediente(desdeMetas, ateMetas, usuario);
+  // As metas do dia por último: são as mais novas, e a descrição editada ali em cima vale na hora.
   const metaPorId = useMemo(
-    () => new Map<string, Meta>([...expedienteSemana.metas, ...metasHoje.metas, ...metasOutroDia.metas].map((m) => [m.id, m])),
-    [expedienteSemana.metas, metasHoje.metas, metasOutroDia.metas],
+    () => new Map<string, Meta>([...expedienteSemana.metas, ...metasHoje.metas, ...metas].map((m) => [m.id, m])),
+    [expedienteSemana.metas, metasHoje.metas, metas],
   );
+  // Encerrar ou reabrir o dia muda o que pode ser excluído: a situação dos dias é buscada de novo.
+  const encerradoAntes = useRef(encerrado);
+  useEffect(() => {
+    if (encerradoAntes.current === encerrado) return;
+    encerradoAntes.current = encerrado;
+    recarregarSemana();
+  }, [encerrado, recarregarSemana]);
   /** Descrição da meta do lançamento; null = vinculado a uma meta que já não existe. */
   /**
    * O dia (yyyy-mm-dd) da meta do lançamento, quando esse dia está encerrado:
@@ -154,10 +182,6 @@ export function AbaTracker({
     if (m) return m.descricao;
     return carregandoMetas || erroMetas ? undefined : null;
   }
-
-  useEffect(() => {
-    fetch("/api/tracker/rodando").then((r) => r.json()).then((d) => setRodando(d.entrada ?? null)).catch(() => {});
-  }, []);
 
   // relógio do cronômetro ao vivo
   useEffect(() => {
@@ -224,17 +248,6 @@ export function AbaTracker({
     setForm((f) => trocarMetaDoForm(f, valor));
   }
 
-  /**
-   * A meta é do dia do lançamento: levar o lançamento para outro dia desfaz a
-   * escolha, porque a meta de um dia não recebe horas de outro. "Sem meta"
-   * continua valendo.
-   */
-  function mudarDiaDoLancamento(novoModoManual: boolean, novaData: string) {
-    const antes = modoManual ? manual.data : hoje;
-    const depois = novoModoManual ? novaData : hoje;
-    if (antes !== depois && form.meta && form.meta !== SEM_META) setForm((f) => trocarMetaDoForm(f, ""));
-  }
-
   /** Com meta, a tarefa vem dela no servidor — a da tela nem é enviada. */
   function payloadBase() {
     const base = {
@@ -259,7 +272,7 @@ export function AbaTracker({
       setRodando(data.entrada);
       edicao.marcarSalvo();
       setForm(FORM_VAZIO);
-      if (souEuMesmo) recarregar();
+      await recarregarEntradas();
     } catch (e) {
       setErro(e instanceof Error ? e.message : "Erro ao iniciar o cronômetro.");
     } finally {
@@ -276,7 +289,7 @@ export function AbaTracker({
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "Falha ao parar.");
       setRodando(null);
-      if (souEuMesmo) recarregar();
+      await recarregarEntradas();
     } catch (e) {
       setErro(e instanceof Error ? e.message : "Erro ao parar o cronômetro.");
     } finally {
@@ -302,9 +315,9 @@ export function AbaTracker({
       if (!res.ok) throw new Error(data.error ?? "Falha ao lançar.");
       edicao.marcarSalvo();
       setForm(FORM_VAZIO);
-      setManual({ data: ymdLocal(new Date()), inicio: "", fim: "" });
-      setModoManual(false);
-      if (souEuMesmo) recarregar();
+      setHorario({ inicio: "", fim: "" });
+      setModoManual(!ehHoje);
+      await recarregarEntradas();
     } catch (e) {
       setErro(e instanceof Error ? e.message : "Erro ao lançar manualmente.");
     }
@@ -315,7 +328,7 @@ export function AbaTracker({
     try {
       const res = await fetch(`/api/tracker/${id}`, { method: "DELETE" });
       if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(d.error ?? "Falha ao excluir."); }
-      setEntradas((es) => es.filter((x) => x.id !== id));
+      await recarregarEntradas();
     } catch (e) {
       setErro(e instanceof Error ? e.message : "Erro ao excluir.");
     }
@@ -333,7 +346,7 @@ export function AbaTracker({
       });
       const data = await res.json();
       if (!res.ok) return data.error ?? "Falha ao salvar.";
-      setEntradas((es) => es.map((x) => (x.id === id ? data.entrada : x)));
+      await recarregarEntradas();
       setEditando(null);
       return null;
     } catch (e) {
@@ -367,7 +380,7 @@ export function AbaTracker({
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "Falha ao retomar.");
       setRodando(data.entrada);
-      if (souEuMesmo) recarregar();
+      await recarregarEntradas();
     } catch (err) {
       setErro(err instanceof Error ? err.message : "Erro ao retomar a atividade.");
     } finally {
@@ -383,44 +396,35 @@ export function AbaTracker({
    * aparece nos dois cartões. Antes o lançamento inteiro caía na véspera — o
    * dia da madrugada ficava zerado, e às vezes nem existia na lista.
    *
-   * A consulta agora devolve também quem começou na semana anterior e invadiu
-   * esta, então as fatias de fora da semana visível são descartadas aqui.
+   * Os lançamentos são os da semana do dia (inclusive quem começou na véspera
+   * e invadiu o dia): só as fatias do dia da tela entram na lista.
    */
-  const grupos = useMemo(() => {
-    const primeiroDia = ymdLocal(semanaBase);
-    const ultimoDia = ymdLocal(addDias(semanaBase, 6));
-    const porDia = new Map<string, { entrada: TimeEntry; fatia: Fatia }[]>();
+  const itens = useMemo(() => {
+    const doDia: { entrada: TimeEntry; fatia: Fatia }[] = [];
     for (const e of entradas) {
       for (const fatia of fatiarPorDia(e, agora)) {
-        if (fatia.dia < primeiroDia || fatia.dia > ultimoDia) continue;
-        if (!porDia.has(fatia.dia)) porDia.set(fatia.dia, []);
-        porDia.get(fatia.dia)!.push({ entrada: e, fatia });
+        if (fatia.dia === dia) doDia.push({ entrada: e, fatia });
       }
     }
-    return [...porDia.entries()]
-      .sort((a, b) => (a[0] < b[0] ? 1 : -1))
-      .map(([dia, itens]) => ({
-        dia,
-        itens: itens.sort((a, b) => b.fatia.inicio.getTime() - a.fatia.inicio.getTime()),
-        totalMin: itens.reduce((s, it) => s + it.fatia.min, 0),
-      }));
-  }, [entradas, agora, semanaBase]);
+    return doDia.sort((a, b) => b.fatia.inicio.getTime() - a.fatia.inicio.getTime());
+  }, [entradas, agora, dia]);
+  const totalMin = itens.reduce((soma, it) => soma + it.fatia.min, 0);
 
-  const totalSemanaMin = grupos.reduce((s, g) => s + g.totalMin, 0);
-  /** Lançamentos distintos com ao menos uma fatia nesta semana. */
-  const lancamentosNaSemana = useMemo(
-    () => new Set(grupos.flatMap((g) => g.itens.map((it) => it.entrada.id))).size,
-    [grupos],
-  );
+  // Dia que ainda não chegou: não há horas a lançar nem a listar.
+  if (dia > hoje) return null;
 
   return (
-    <div className="space-y-6">
-      {(erro || erroLista) && <Alert tone="red">{erro ?? erroLista}</Alert>}
+    <div className="space-y-6" id="lancamentos-do-dia">
+      {erro && <Alert tone="red">{erro}</Alert>}
 
       {/* Cronômetro / lançamento manual — sempre do usuário logado */}
-      <SectionCard title="Registrar tempo">
-        {rodando ? (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-gta-indigo/30 bg-indigo-50/60 p-3 dark:border-indigo-500/30 dark:bg-indigo-900/20">
+      {souEuMesmo && (
+      <SectionCard
+        title="Registrar tempo"
+        subtitle={ehHoje ? undefined : `Lançamento manual em ${rotuloDia(dia).toLowerCase()}. O cronômetro só corre no dia de hoje.`}
+      >
+        {rodando && (
+          <div className={`flex flex-wrap items-center justify-between gap-3 rounded-lg border border-gta-indigo/30 bg-indigo-50/60 p-3 dark:border-indigo-500/30 dark:bg-indigo-900/20 ${ehHoje ? "" : "mb-4"}`}>
             <div className="min-w-0">
               <div className="truncate font-medium text-gta-navy dark:text-slate-100">{rodando.descricao || "(sem descrição)"}</div>
               <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400">
@@ -437,12 +441,16 @@ export function AbaTracker({
               </button>
             </div>
           </div>
-        ) : (
+        )}
+        {/* Hoje, com o cronômetro correndo, o cartão dele toma o lugar do
+            formulário. Em outro dia o lançamento manual continua à mão: é para
+            isso que a pessoa abriu aquele dia. */}
+        {(!rodando || !ehHoje) && (
           <>
             {/* Todo campo tem rótulo visível — sem depender só de placeholder. */}
             <div className="grid grid-cols-1 gap-x-3 gap-y-4 sm:grid-cols-6">
               <div className="sm:col-span-3">
-                <CampoMeta id="tracker-meta" dia={outroDia ? manual.data : hoje} hoje={hoje} valor={escolha} metasDia={metasDoForm} onEscolher={escolherMeta} />
+                <CampoMeta id="tracker-meta" dia={dia} hoje={hoje} valor={escolha} metasDia={metasDoForm} onEscolher={escolherMeta} />
               </div>
               <div className="sm:col-span-3">
                 <label className="field-label" htmlFor="tracker-descricao">Descrição</label>
@@ -524,13 +532,9 @@ export function AbaTracker({
                 <input id="tracker-tags" className="field-input" placeholder="Separadas por vírgula" value={form.tagsTexto} onChange={(e) => setForm((f) => ({ ...f, tagsTexto: e.target.value }))} />
               </div>
             </div>
-            <div className="mt-4 flex flex-wrap items-center justify-end gap-3">
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={() => { mudarDiaDoLancamento(!modoManual, manual.data); setModoManual((v) => !v); }}
-                >
+            {ehHoje && (
+              <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
+                <button type="button" className="btn-secondary" onClick={() => setModoManual((v) => !v)}>
                   {modoManual ? "Cancelar lançamento manual" : "Lançar manualmente"}
                 </button>
                 {!modoManual && (
@@ -539,36 +543,25 @@ export function AbaTracker({
                   </button>
                 )}
               </div>
-            </div>
+            )}
             {modoManual && (
-              <form onSubmit={adicionarManual} className="mt-4 grid grid-cols-2 gap-3 rounded-lg bg-slate-50 p-3 sm:grid-cols-4 dark:bg-slate-900/50">
-                <div>
-                  <label className="field-label" htmlFor="tracker-data">Data</label>
-                  <input
-                    id="tracker-data"
-                    type="date"
-                    className="field-input"
-                    value={manual.data}
-                    onChange={(e) => { const data = e.target.value; mudarDiaDoLancamento(true, data); setManual((m) => ({ ...m, data })); }}
-                    required
-                  />
-                </div>
+              <form onSubmit={adicionarManual} className="mt-4 grid grid-cols-2 gap-3 rounded-lg bg-slate-50 p-3 sm:grid-cols-3 dark:bg-slate-900/50">
                 <div>
                   <label className="field-label" htmlFor="tracker-inicio">Início</label>
-                  <input id="tracker-inicio" type="time" className="field-input" value={manual.inicio} onChange={(e) => setManual((m) => ({ ...m, inicio: e.target.value }))} required />
+                  <input id="tracker-inicio" type="time" className="field-input" value={manual.inicio} onChange={(e) => setHorario((m) => ({ ...m, inicio: e.target.value }))} required />
                 </div>
                 <div>
                   <label className="field-label" htmlFor="tracker-fim">Fim</label>
-                  <input id="tracker-fim" type="time" className="field-input" value={manual.fim} onChange={(e) => setManual((m) => ({ ...m, fim: e.target.value }))} required />
+                  <input id="tracker-fim" type="time" className="field-input" value={manual.fim} onChange={(e) => setHorario((m) => ({ ...m, fim: e.target.value }))} required />
                 </div>
-                <div className="flex items-end">
+                <div className="col-span-2 flex items-end sm:col-span-1">
                   <button type="submit" className="btn-primary w-full" disabled={!escolha && metasDoForm.carregando}>Adicionar</button>
                 </div>
                 {/* Mostra o que foi entendido ANTES de salvar — principalmente
                     quando o turno vira a meia-noite, para um erro de digitação
                     não virar um lançamento de 20h sem ninguém perceber. */}
                 {previaManual && (
-                  <p className={`col-span-2 text-xs sm:col-span-4 ${previaManual.viraDia ? "text-amber-700 dark:text-amber-300" : "text-slate-600 dark:text-slate-400"}`}>
+                  <p className={`col-span-2 text-xs sm:col-span-3 ${previaManual.viraDia ? "text-amber-700 dark:text-amber-300" : "text-slate-600 dark:text-slate-400"}`}>
                     {previaManual.viraDia
                       ? `Encerra no dia seguinte (${fmtCurta(previaManual.fim)}) — duração de ${formatarDuracao(previaManual.min)}.`
                       : `Duração: ${formatarDuracao(previaManual.min)}.`}
@@ -579,54 +572,25 @@ export function AbaTracker({
           </>
         )}
       </SectionCard>
+      )}
 
-      {/* Navegação de semana */}
-      <div className="flex items-center gap-2">
-        <button type="button" className="icon-btn" onClick={() => setSemanaBase((d) => addDias(d, -7))} aria-label="Semana anterior">
-          <ChevronLeft className="h-4 w-4" aria-hidden />
-        </button>
-        <span className="text-sm font-medium text-gta-navy dark:text-slate-100">
-          {fmtCurta(semanaBase)} – {fmtCurta(addDias(semanaBase, 6))}
-        </span>
-        <button type="button" className="icon-btn" onClick={() => setSemanaBase((d) => addDias(d, 7))} aria-label="Próxima semana">
-          <ChevronRight className="h-4 w-4" aria-hidden />
-        </button>
-        <button type="button" className="btn-link text-xs" onClick={() => setSemanaBase(segundaDaSemana(new Date()))}>
-          Esta semana
-        </button>
-      </div>
-
-      <KpiGrid>
-        <Kpi label="Total da semana" value={formatarDuracao(totalSemanaMin)} destaque />
-        <Kpi label="Média por dia" value={formatarDuracao(grupos.length ? Math.round(totalSemanaMin / grupos.length) : 0)} />
-        <Kpi label="Lançamentos" value={String(lancamentosNaSemana)} />
-        <Kpi label="Dias com registro" value={String(grupos.length)} />
-      </KpiGrid>
-
-      {carregando ? (
-        <Loading />
-      ) : grupos.length === 0 ? (
-        <EmptyState>Nenhum lançamento nesta semana.</EmptyState>
-      ) : (
-        <div className="space-y-4">
-          {grupos.map((g) => {
-            const d = new Date(`${g.dia}T12:00:00`);
-            return (
-              <SectionCard
-                key={g.dia}
-                title={`${DIA_SEMANA[d.getDay()]} · ${fmtCurta(d)}`}
-                actions={<span className="text-sm font-medium text-slate-600 dark:text-slate-400">{formatarDuracao(g.totalMin)}</span>}
-              >
+      <SectionCard
+        title="Lançamentos do dia"
+        actions={itens.length > 0 ? <span className="text-sm font-medium text-slate-600 dark:text-slate-400">{formatarDuracao(totalMin)}</span> : undefined}
+      >
+        {itens.length === 0 ? (
+          <p className="hint">Nenhum lançamento neste dia.</p>
+        ) : (
                 <div className="space-y-2">
-                  {g.itens.map(({ entrada: it, fatia }) => (
+                  {itens.map(({ entrada: it, fatia }) => (
                     <LinhaLancamento
                       key={it.id}
                       entrada={it}
                       fatia={fatia}
                       agora={agora}
                       podeEditar={souEuMesmo}
-                      editando={editando?.id === it.id && editando.dia === g.dia}
-                      onEditar={() => setEditando({ id: it.id, dia: g.dia })}
+                      editando={editando?.id === it.id && editando.dia === dia}
+                      onEditar={() => setEditando({ id: it.id, dia })}
                       onCancelar={() => setEditando(null)}
                       onSalvar={(patch) => salvarEdicao(it.id, patch)}
                       onExcluir={() => excluir(it.id)}
@@ -636,7 +600,8 @@ export function AbaTracker({
                       // retomado — sairia avulso em silêncio, fora das metas.
                       podeRetomar={souEuMesmo && !rodando && !metasHoje.carregando && (!it.metaId || !metasHoje.erro)}
                       nomeDe={nomeDe}
-                      mostrarUsuario={!souEuMesmo}
+                      // A lista é sempre de uma pessoa só — a do dia —, e o nome dela já está no topo da tela.
+                      mostrarUsuario={false}
                       meta={metaDoLancamento(it)}
                       diaEncerrado={diaEncerradoDoLancamento(it)}
                       hoje={hoje}
@@ -647,11 +612,8 @@ export function AbaTracker({
                     />
                   ))}
                 </div>
-              </SectionCard>
-            );
-          })}
-        </div>
-      )}
+        )}
+      </SectionCard>
     </div>
   );
 }
@@ -754,9 +716,10 @@ function LinhaLancamento({
           {entrada.descricao || "(sem descrição)"}
         </button>
         <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400">
-          {mostrarUsuario && <span className="font-medium">{nomeDe(entrada.usuarioEmail)}</span>}
-          {entrada.cliente && <span>· {entrada.cliente}</span>}
-          {entrada.categoria && <span>· {entrada.categoria}</span>}
+          {/* O ponto separa, não abre: sem o nome da pessoa, a linha começava com "· Cliente". */}
+          {[mostrarUsuario ? nomeDe(entrada.usuarioEmail) : "", entrada.cliente, entrada.categoria].filter(Boolean).map((texto, i) => (
+            <span key={i} className={i === 0 && mostrarUsuario ? "font-medium" : undefined}>{i > 0 ? "· " : ""}{texto}</span>
+          ))}
           {entrada.tags.map((t) => <Badge key={t} tone="slate">{t}</Badge>)}
         </div>
         {meta !== undefined && <p className="mt-0.5 hint">{meta === null ? "Meta excluída" : `Meta: ${meta}`}</p>}

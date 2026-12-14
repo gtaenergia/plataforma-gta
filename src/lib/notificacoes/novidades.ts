@@ -20,6 +20,13 @@ export interface Novidade {
 
 export const NOVIDADES: Novidade[] = [
   {
+    slug: "expediente-lancamentos-no-dia-e-relatorios-2026-12",
+    titulo: "Expediente: lançamentos dentro de Metas do dia e relatórios guardados",
+    mensagem:
+      "O Expediente foi reorganizado. A aba Lançamentos saiu: as horas agora são lançadas em Metas do dia, no próprio dia a que pertencem. Depois da lista de metas ficam Registrar tempo (cronômetro, no dia de hoje, ou lançamento manual, no dia aberto na tela) e Lançamentos do dia, com edição, exclusão e a opção de retomar uma atividade. Para lançar horas em outra data, abra esse dia. E a aba Relatórios passou a gerar o relatório da semana em PDF: o botão Gerar relatório atual cria o arquivo com a situação do momento, e a lista Relatórios gerados guarda os anteriores para baixar de novo. Quem acompanha a equipe gera o relatório da equipe ali mesmo, sem precisar trocar o filtro de pessoa. As horas detalhadas, com filtros e exportação em CSV, continuam na mesma aba, logo abaixo.",
+    link: "/expediente",
+  },
+  {
     slug: "tarefas-historico-de-metas-2026-12",
     titulo: "Tarefas: histórico das metas do Expediente",
     mensagem:

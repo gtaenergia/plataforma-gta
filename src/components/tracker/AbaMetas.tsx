@@ -42,6 +42,7 @@ import { formatarDuracao, type TimeEntry } from "@/lib/tracker/types";
 import { BotaoExportarPdf } from "./BotaoExportarPdf";
 import { AlteracaoMeta, LinhaCancelada, MarcasDoPlano, SEM_CONEXAO_REATIVAR, type AcaoAlteracao } from "./AlteracaoMeta";
 import { EdicaoMeta } from "./EdicaoMeta";
+import { LancamentosDoDia } from "./LancamentosDoDia";
 import { NovaMeta } from "./NovaMeta";
 import { PainelEquipe } from "./PainelEquipe";
 import { PlanejamentoSemana } from "./PlanejamentoSemana";
@@ -80,7 +81,7 @@ import {
 export type Modo = "dia" | "semana";
 
 export function AbaMetas({
-  meEmail, meNome, usuarioSelecionado, tarefas, nomeDe, diaInicial, visaoInicial, onVerPessoa, onIrParaLancamentos, onTarefaAlterada,
+  meEmail, meNome, usuarioSelecionado, tarefas, nomeDe, diaInicial, visaoInicial, onVerPessoa, onTarefaAlterada,
 }: {
   meEmail: string;
   meNome: string;
@@ -92,8 +93,6 @@ export function AbaMetas({
   diaInicial?: string;
   visaoInicial?: Modo;
   onVerPessoa: (email: string, dia: string) => void;
-  /** Abre Lançamentos na semana deste dia. */
-  onIrParaLancamentos: (dia: string) => void;
 }) {
   const [dia, setDia] = useState(() => diaInicial ?? ymdLocal(new Date()));
   const [modo, setModo] = useState<Modo>(visaoInicial ?? "dia");
@@ -152,14 +151,14 @@ export function AbaMetas({
       desde={desde}
       ate={ate}
       tarefas={tarefas}
-      onIrParaLancamentos={onIrParaLancamentos}
+      nomeDe={nomeDe}
       onTarefaAlterada={onTarefaAlterada}
     />
   );
 }
 
 function ExpedientePessoa({
-  meEmail, email, nome, dia, setDia, modo, setModo, segunda, desde, ate, tarefas, onIrParaLancamentos, onTarefaAlterada,
+  meEmail, email, nome, dia, setDia, modo, setModo, segunda, desde, ate, tarefas, nomeDe, onTarefaAlterada,
 }: {
   meEmail: string;
   email: string;
@@ -172,7 +171,7 @@ function ExpedientePessoa({
   desde: string;
   ate: string;
   tarefas: Task[];
-  onIrParaLancamentos: (dia: string) => void;
+  nomeDe: (email: string) => string;
   onTarefaAlterada: (tarefa: Task) => void;
 }) {
   const { dados, carregando, erro, recarregar, setDados, atual } = useExpediente(desde, ate, email);
@@ -300,6 +299,8 @@ function ExpedientePessoa({
           key={dia}
           dia={dia}
           nome={nome}
+          email={email}
+          nomeDe={nomeDe}
           editavel={souEu}
           // A meta de vários dias aparece em cada dia do período.
           metas={ordenarMetas(dados.metas.filter((m) => metaNoDia(m, dia)))}
@@ -314,7 +315,6 @@ function ExpedientePessoa({
           aoMudarMeta={(meta) => setDados((d) => ({ ...d, metas: d.metas.map((m) => (m.id === meta.id ? meta : m)) }))}
           recarregar={recarregar}
           recarregarEntradas={recarregarEntradas}
-          onIrParaLancamentos={onIrParaLancamentos}
           onTarefaAlterada={onTarefaAlterada}
         />
       )}
@@ -325,11 +325,14 @@ function ExpedientePessoa({
 // ------------------------------------------------------------------ o dia
 
 function DiaMetas({
-  dia, nome, editavel, metas, metasDaSemana, registro, diasEncerrados, plano, alteracoes, entradas, tarefas, meEmail,
-  aoMudarMeta, recarregar, recarregarEntradas, onIrParaLancamentos, onTarefaAlterada,
+  dia, nome, email, nomeDe, editavel, metas, metasDaSemana, registro, diasEncerrados, plano, alteracoes, entradas, tarefas, meEmail,
+  aoMudarMeta, recarregar, recarregarEntradas, onTarefaAlterada,
 }: {
   dia: string;
   nome: string;
+  /** De quem é o dia: os lançamentos listados são os dessa pessoa. */
+  email: string;
+  nomeDe: (email: string) => string;
   editavel: boolean;
   metas: Meta[];
   /** As metas da semana inteira: a cópia de hoje continua a meta planejada de ontem (ver `origensNaSemana`). */
@@ -346,7 +349,6 @@ function DiaMetas({
   aoMudarMeta: (m: Meta) => void;
   recarregar: () => Promise<void>;
   recarregarEntradas: () => Promise<void>;
-  onIrParaLancamentos: (dia: string) => void;
   onTarefaAlterada: (tarefa: Task) => void;
 }) {
   const encerrado = estaEncerrado(registro);
@@ -379,6 +381,10 @@ function DiaMetas({
 
   const [rodando, setRodando] = useState<TimeEntry | null>(null);
   const [agora, setAgora] = useState(() => new Date());
+  /** Os lançamentos ficam no fim do dia, depois das metas: os atalhos do horário rolam até eles. */
+  function irParaLancamentos() {
+    document.getElementById("lancamentos-do-dia")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
   // Também nos dias anteriores: o cronômetro esquecido na meta de ontem aparece
   // no dia dela, com o botão Parar.
   useEffect(() => {
@@ -650,7 +656,7 @@ function DiaMetas({
       {/* Horário — a antiga coluna da planilha, agora vinda dos lançamentos */}
       <SectionCard
         title="Horário"
-        actions={editavel && <button type="button" className="btn-link text-sm" onClick={() => onIrParaLancamentos(dia)}>Lançamentos</button>}
+        actions={dia <= hoje && <button type="button" className="btn-link text-sm" onClick={irParaLancamentos}>Lançamentos</button>}
       >
         <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
           <p className="text-sm text-gta-navy dark:text-slate-100">
@@ -662,8 +668,8 @@ function DiaMetas({
           <p className="mt-1 flex flex-wrap items-center gap-x-2 text-sm text-slate-700 dark:text-slate-300">
             <span>Fora das metas: {formatarDuracao(fora.minutos)}</span>
             {podeEditar && fora.semMeta && (
-              <button type="button" className="btn-link toque text-xs" onClick={() => onIrParaLancamentos(dia)}>
-                Vincular em Lançamentos
+              <button type="button" className="btn-link toque text-xs" onClick={irParaLancamentos}>
+                Vincular nos lançamentos do dia
               </button>
             )}
           </p>
@@ -680,7 +686,7 @@ function DiaMetas({
         )}
         {podeEditar && dia <= hoje && intervalos.length === 0 && !rodandoAqui && (
           <p className="mt-2 hint">
-            O horário é preenchido pelos lançamentos do dia. Use o botão de iniciar ao lado de cada meta, ou registre o tempo em Lançamentos.
+            O horário é preenchido pelos lançamentos do dia. Use o botão de iniciar ao lado de cada meta, ou registre o tempo em Registrar tempo, mais abaixo.
           </p>
         )}
         {!mostrarJustificativa && podeEditar && dia <= hoje && (
@@ -771,6 +777,21 @@ function DiaMetas({
 
         {podeEditar && <NovaMeta idBase="nova-meta" dia={dia} tarefas={tarefas} meEmail={meEmail} onAdicionar={adicionar} onRascunho={setRascunho} />}
       </SectionCard>
+
+      {/* Os lançamentos de horas do dia: era a aba Lançamentos. */}
+      <LancamentosDoDia
+        dia={dia}
+        meEmail={meEmail}
+        usuario={email}
+        tarefas={tarefas}
+        nomeDe={nomeDe}
+        entradas={entradas}
+        recarregarEntradas={recarregarEntradas}
+        rodando={rodando}
+        setRodando={setRodando}
+        metas={metas}
+        encerrado={encerrado}
+      />
 
       {editavel && (
         <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end">

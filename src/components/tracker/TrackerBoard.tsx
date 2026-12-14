@@ -1,10 +1,9 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { BarChart3, CalendarDays, FileText, ListChecks, Timer } from "lucide-react";
+import { BarChart3, CalendarDays, FileText, ListChecks } from "lucide-react";
 import type { Task } from "@/lib/tasks/types";
 import { AbaMetas, type Modo } from "./AbaMetas";
-import { AbaTracker } from "./AbaTracker";
 import { AbaDashboard } from "./AbaDashboard";
 import { AbaRelatorios } from "./AbaRelatorios";
 import { AbaCalendario } from "./AbaCalendario";
@@ -12,16 +11,18 @@ import type { Usuario } from "./comum";
 import { podeTrocarDeVista } from "./pendencias";
 
 /**
- * Casca do Expediente: abas (Metas do dia / Lançamentos / Dashboard /
- * Relatórios / Calendário) e o filtro de usuário, que vale para todas elas.
- * Cada aba busca os próprios dados no período que ela controla.
+ * Casca do Expediente: abas (Metas do dia / Dashboard / Relatórios /
+ * Calendário) e o filtro de usuário, que vale para todas elas. Cada aba busca
+ * os próprios dados no período que ela controla.
+ *
+ * Os lançamentos de horas não têm mais aba própria: ficam em Metas do dia, no
+ * dia a que pertencem (ver `LancamentosDoDia`).
  */
 
-type Aba = "metas" | "tracker" | "dashboard" | "relatorios" | "calendario";
+type Aba = "metas" | "dashboard" | "relatorios" | "calendario";
 
-const ABAS: { id: Aba; label: string; Icone: typeof Timer }[] = [
+const ABAS: { id: Aba; label: string; Icone: typeof ListChecks }[] = [
   { id: "metas", label: "Metas do dia", Icone: ListChecks },
-  { id: "tracker", label: "Lançamentos", Icone: Timer },
   { id: "dashboard", label: "Dashboard", Icone: BarChart3 },
   { id: "relatorios", label: "Relatórios", Icone: FileText },
   { id: "calendario", label: "Calendário", Icone: CalendarDays },
@@ -41,13 +42,6 @@ export function TrackerBoard({
   visaoInicial?: Modo;
 }) {
   const [aba, setAba] = useState<Aba>("metas");
-  /**
-   * O dia de onde veio o atalho das Metas: Lançamentos abre na semana dele, e
-   * não na corrente — o "Vincular em Lançamentos" de sexta, visto na segunda,
-   * levava a uma semana sem nenhum dos lançamentos que prometia. A aba tocada
-   * diretamente volta à semana corrente.
-   */
-  const [diaLancamentos, setDiaLancamentos] = useState<string | undefined>(undefined);
   const [usuarioSelecionado, setUsuarioSelecionado] = useState(usuarioInicial ?? meEmail);
   const [tarefas, setTarefas] = useState<Task[]>([]);
   const [usuarios, setUsuarios] = useState<Usuario[]>([]);
@@ -88,7 +82,6 @@ export function TrackerBoard({
               onClick={() => {
                 // Trocar de aba desmonta a anterior: texto não gravado nela pede confirmação.
                 if (aba !== id && !podeTrocarDeVista()) return;
-                setDiaLancamentos(undefined);
                 setAba(id);
               }}
               aria-current={aba === id ? "page" : undefined}
@@ -144,21 +137,6 @@ export function TrackerBoard({
           diaInicial={diaInicial}
           visaoInicial={visaoInicial}
           onVerPessoa={(email) => setUsuarioSelecionado(email)}
-          onIrParaLancamentos={(dia) => {
-            if (!podeTrocarDeVista()) return;
-            setDiaLancamentos(dia);
-            setAba("tracker");
-          }}
-        />
-      )}
-      {aba === "tracker" && (
-        <AbaTracker
-          diaInicial={diaLancamentos}
-          meEmail={meEmail}
-          usuarioSelecionado={usuarioSelecionado}
-          tarefas={tarefas}
-          usuarios={usuarios}
-          nomeDe={nomeDe}
         />
       )}
       {aba === "dashboard" && <AbaDashboard usuarioSelecionado={usuarioSelecionado} />}
