@@ -7,12 +7,17 @@
  * equipe carrega uma vez e não recarrega, e o arquivo tem de trazer o que foi
  * gravado até o instante da geração. As rotas já recusam (403) o que a pessoa
  * não pode ver.
+ *
+ * Todo relatório gerado fica guardado (`/api/expediente/relatorios`): a aba
+ * Relatórios lista os já gerados e baixa de novo o PDF, redesenhado do modelo
+ * guardado — a fotografia daquele instante, e não os dados de agora.
  */
 
 import { buscarJson } from "@/components/crm/buscar";
 import { somarDias } from "@/lib/capacidade/datas";
-import { montarRelatorioSemana } from "@/lib/expediente/relatorio";
+import { montarRelatorioSemana, type RelatorioSemana } from "@/lib/expediente/relatorio";
 import { gerarRelatorioPdf } from "@/lib/expediente/relatorio-pdf";
+import type { RelatorioGerado, RelatorioGeradoCompleto } from "@/lib/expediente/relatorios-gerados";
 import type { AlteracaoPlano, DiaExpediente, Meta, PlanoSemana } from "@/lib/expediente/types";
 import { ymdLocal } from "@/lib/tracker/dias";
 import type { TimeEntry } from "@/lib/tracker/types";
@@ -88,17 +93,20 @@ function baixar(blob: Blob, nome: string) {
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 
-/**
- * Gera e baixa o PDF da semana. `usuario` = o e-mail de uma pessoa ou "todos"
- * (toda a equipe, uma seção por pessoa, depois do resumo).
- */
-export async function exportarSemanaPdf(opts: {
+/** Um relatório da lista, com o que a rota diz que a pessoa pode fazer com ele. */
+export type RelatorioDaLista = RelatorioGerado & { podeExcluir: boolean };
+
+export interface PedidoDeRelatorio {
   /** A segunda-feira da semana, yyyy-mm-dd. */
   segunda: string;
+  /** O e-mail de uma pessoa, ou "todos" (toda a equipe, uma seção por pessoa, depois do resumo). */
   usuario: string;
   nomeDe: (email: string) => string;
   tarefas: { id: string; titulo: string }[];
-}): Promise<void> {
+}
+
+/** Busca os dados da semana e monta o modelo do relatório, medido até agora. */
+async function montarRelatorio(opts: PedidoDeRelatorio): Promise<RelatorioSemana> {
   const agora = new Date();
   const { segunda, usuario } = opts;
   const ate = somarDias(segunda, 7);
@@ -128,7 +136,7 @@ export async function exportarSemanaPdf(opts: {
     .map((email) => ({ email, nome: nomeDe(email) }))
     .sort((a, b) => (equipe ? a.nome.localeCompare(b.nome, "pt-BR") : 0));
 
-  const relatorio = montarRelatorioSemana({
+  return montarRelatorioSemana({
     segunda,
     agora,
     hoje: ymdLocal(agora),
@@ -138,6 +146,49 @@ export async function exportarSemanaPdf(opts: {
     entradas,
     tarefas: tarefas ?? opts.tarefas,
   });
+}
+
+/**
+ * Guarda o relatório gerado. Não segura o PDF: se a gravação falhar, o arquivo
+ * sai do mesmo jeito, e quem chamou fica sabendo (null) para avisar que ele não
+ * entrou na lista.
+ */
+async function registrar(opts: PedidoDeRelatorio, relatorio: RelatorioSemana): Promise<RelatorioDaLista | null> {
+  try {
+    const equipe = opts.usuario === "todos";
+    const res = await fetch("/api/expediente/relatorios", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        semana: opts.segunda,
+        escopo: equipe ? "equipe" : "pessoa",
+        ...(equipe ? {} : { pessoaEmail: opts.usuario }),
+        relatorio,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    return res.ok && data.relatorio ? (data.relatorio as RelatorioDaLista) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Gera, guarda e baixa o PDF da semana. Devolve o registro guardado, ou null se
+ * o PDF saiu mas não pôde ser guardado.
+ */
+export async function exportarSemanaPdf(opts: PedidoDeRelatorio): Promise<RelatorioDaLista | null> {
+  const relatorio = await montarRelatorio(opts);
+  // O PDF primeiro: o que não pôde ser desenhado não entra na lista.
   const blob = await comPrazo(gerarRelatorioPdf(relatorio, await logo()), 60_000);
+  const guardado = await registrar(opts, relatorio);
+  baixar(blob, nomeArquivo(relatorio.arquivo));
+  return guardado;
+}
+
+/** Baixa de novo um relatório já gerado: o PDF é redesenhado do modelo guardado. */
+export async function baixarRelatorioGerado(id: string): Promise<void> {
+  const { relatorio } = await buscarJson<{ relatorio: RelatorioGeradoCompleto }>(`/api/expediente/relatorios/${id}`);
+  const blob = await comPrazo(gerarRelatorioPdf(relatorio.relatorio, await logo()), 60_000);
   baixar(blob, nomeArquivo(relatorio.arquivo));
 }

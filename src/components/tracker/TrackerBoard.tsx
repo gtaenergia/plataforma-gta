@@ -163,7 +163,14 @@ export function TrackerBoard({
       )}
       {aba === "dashboard" && <AbaDashboard usuarioSelecionado={usuarioSelecionado} />}
       {aba === "relatorios" && (
-        <AbaRelatorios usuarioSelecionado={usuarioSelecionado} nomeDe={nomeDe} mostrarUsuario={mostrarUsuario} />
+        <AbaRelatorios
+          meEmail={meEmail}
+          podeVerEquipe={podeVerEquipe}
+          usuarioSelecionado={usuarioSelecionado}
+          nomeDe={nomeDe}
+          mostrarUsuario={mostrarUsuario}
+          tarefas={tarefas}
+        />
       )}
       {aba === "calendario" && (
         <AbaCalendario

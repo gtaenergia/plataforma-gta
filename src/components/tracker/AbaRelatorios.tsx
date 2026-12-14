@@ -4,15 +4,23 @@ import { useMemo, useState } from "react";
 import { Alert, EmptyState, Kpi, KpiGrid, Loading, SectionCard } from "@/components/ui";
 import { fatiarPorDia } from "@/lib/tracker/dias";
 import { duracaoMin, formatarDuracao, type TimeEntry } from "@/lib/tracker/types";
-import { addDias, segundaDaSemana, useEntradas, ymdLocal, type Usuario } from "./comum";
+import { addDias, segundaDaSemana, useEntradas, ymdLocal } from "./comum";
+import { RelatoriosGerados } from "./RelatoriosGerados";
 
-/** Relatório detalhado: período livre + filtros + exportação CSV. */
+/**
+ * Relatórios do Expediente: em cima, o relatório da semana em PDF (gerar o
+ * atual e baixar os já gerados); embaixo, as horas detalhadas — período livre,
+ * filtros e exportação CSV.
+ */
 export function AbaRelatorios({
-  usuarioSelecionado, nomeDe, mostrarUsuario,
+  meEmail, podeVerEquipe, usuarioSelecionado, nomeDe, mostrarUsuario, tarefas,
 }: {
+  meEmail: string;
+  podeVerEquipe: boolean;
   usuarioSelecionado: string;
   nomeDe: (email: string) => string;
   mostrarUsuario: boolean;
+  tarefas: { id: string; titulo: string }[];
 }) {
   const hoje = new Date();
   const [de, setDe] = useState(() => ymdLocal(segundaDaSemana(hoje)));
@@ -109,6 +117,9 @@ export function AbaRelatorios({
 
   return (
     <div className="space-y-6">
+      <RelatoriosGerados meEmail={meEmail} podeVerEquipe={podeVerEquipe} usuarioSelecionado={usuarioSelecionado} nomeDe={nomeDe} tarefas={tarefas} />
+
+      <h2 className="section-title !mt-8">Horas detalhadas</h2>
       {erro && <Alert tone="red">{erro}</Alert>}
 
       <SectionCard title="Filtros">
