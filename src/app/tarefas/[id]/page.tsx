@@ -5,6 +5,7 @@ import { BackLink } from "@/components/ui";
 import { requirePageUser } from "@/lib/session";
 import { temPermissao } from "@/lib/rbac/resolve";
 import { getTaskStore } from "@/lib/tasks/store";
+import { historicoDeMetasDaTarefa } from "@/lib/expediente/historico-tarefa";
 import { urlDaLista } from "@/components/tasks/filtros";
 
 /**
@@ -23,6 +24,13 @@ export default async function TarefaPage({
   const { id } = await params;
   const tarefa = await getTaskStore().get(id);
   if (!tarefa) notFound();
+  // As metas do Expediente ligadas à tarefa, com a mesma regra de quem vê o
+  // expediente de quem: as próprias sempre, as dos outros só para quem acompanha a equipe.
+  const [podeVerificar, podeVerEquipe] = await Promise.all([
+    temPermissao(user, "tarefas.verificar"),
+    temPermissao(user, "tracker.ver_equipe"),
+  ]);
+  const metas = await historicoDeMetasDaTarefa(tarefa.id, { email: user.email, podeVerEquipe });
 
   // A lista manda os filtros na query; devolvemos a pessoa exatamente à
   // listagem de onde ela veio, em vez de a um /tarefas sem filtro nenhum.
@@ -40,7 +48,8 @@ export default async function TarefaPage({
         <TarefaDetalhe
           inicial={tarefa}
           podeEditarCatalogo={user.role === "admin"}
-          usuario={{ email: user.email, podeVerificar: await temPermissao(user, "tarefas.verificar") }}
+          usuario={{ email: user.email, podeVerificar }}
+          metas={metas}
         />
       </main>
     </div>

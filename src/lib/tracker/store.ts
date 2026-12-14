@@ -50,6 +50,8 @@ export interface TrackerStore {
    * apagar a cópia reprogramada em que a pessoa já trabalhou.
    */
   metasComHoras(metaIds: string[]): Promise<Set<string>>;
+  /** Os lançamentos ligados a estas metas, de qualquer dia — inclusive o cronômetro em andamento. */
+  listDasMetas(metaIds: string[]): Promise<TimeEntry[]>;
 }
 
 class JsonTrackerStore implements TrackerStore {
@@ -131,6 +133,10 @@ class JsonTrackerStore implements TrackerStore {
     const com = new Set<string>();
     for (const e of this.readAll()) if (e.metaId && ids.has(e.metaId)) com.add(e.metaId);
     return com;
+  }
+  async listDasMetas(metaIds: string[]): Promise<TimeEntry[]> {
+    const ids = new Set(metaIds);
+    return this.readAll().filter((e) => e.metaId && ids.has(e.metaId));
   }
 }
 

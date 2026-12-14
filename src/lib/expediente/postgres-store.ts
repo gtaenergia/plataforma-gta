@@ -301,6 +301,14 @@ export class PostgresExpedienteStore implements ExpedienteStore {
     return rows.map(metaDeRow);
   }
 
+  async listMetasDaTarefa(tarefaId: string): Promise<Meta[]> {
+    // "" é o "sem tarefa" de quase todas as metas: não é uma tarefa a consultar.
+    if (!tarefaId) return [];
+    await this.ensureSchema();
+    const { rows } = await this.pool.sql<MetaRow>`SELECT * FROM expediente_metas WHERE tarefa_id = ${tarefaId}`;
+    return rows.map(metaDeRow);
+  }
+
   async createMeta(data: NovaMeta): Promise<Meta> {
     await this.ensureSchema();
     const id = crypto.randomUUID();

@@ -193,4 +193,11 @@ export class PostgresTrackerStore implements TrackerStore {
     );
     return new Set(rows.map((r) => r.meta_id));
   }
+
+  async listDasMetas(metaIds: string[]): Promise<TimeEntry[]> {
+    if (metaIds.length === 0) return [];
+    await this.ensureSchema();
+    const { rows } = await this.pool.query<Row>(`SELECT * FROM tracker_entries WHERE meta_id = ANY($1)`, [metaIds]);
+    return rows.map(rowTo);
+  }
 }

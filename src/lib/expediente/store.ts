@@ -45,6 +45,8 @@ export interface ExpedienteStore {
   getMeta(id: string): Promise<Meta | null>;
   /** As cópias reprogramadas das metas informadas (ver `planejarReprogramacoes`). */
   listCopias(origemIds: string[]): Promise<Meta[]>;
+  /** Todas as metas ligadas à tarefa, de qualquer pessoa e de qualquer dia — o histórico na página da tarefa. */
+  listMetasDaTarefa(tarefaId: string): Promise<Meta[]>;
   createMeta(data: NovaMeta): Promise<Meta>;
   updateMeta(id: string, patch: PatchMeta): Promise<Meta | null>;
   removeMeta(id: string): Promise<boolean>;
@@ -145,6 +147,10 @@ class JsonExpedienteStore implements ExpedienteStore {
   async listCopias(origemIds: string[]): Promise<Meta[]> {
     const ids = new Set(origemIds);
     return this.readAll().metas.filter((m) => m.origemId && ids.has(m.origemId));
+  }
+  async listMetasDaTarefa(tarefaId: string): Promise<Meta[]> {
+    if (!tarefaId) return [];
+    return this.readAll().metas.filter((m) => m.tarefaId === tarefaId);
   }
   async createMeta(data: NovaMeta): Promise<Meta> {
     const now = new Date().toISOString();

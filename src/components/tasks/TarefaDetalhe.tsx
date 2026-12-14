@@ -11,6 +11,8 @@ import { SeletorTipoDemanda } from "@/components/capacidade/SeletorTipoDemanda";
 import { SugestaoResponsavel } from "./SugestaoResponsavel";
 import { MarcaPrioridade, MarcaStatus } from "./marcadores";
 import { PedidoDoComercial } from "./PedidoDoComercial";
+import { MetasDaTarefa } from "./MetasDaTarefa";
+import type { HistoricoDaTarefa } from "@/lib/expediente/historico-tarefa";
 import { comCategoria, comTipoDemanda, paraPayload, type FormState } from "./formulario";
 import type { UsuarioDaLista } from "./TaskList";
 import { bloqueioDaTransicao } from "@/lib/tasks/verificacao";
@@ -77,8 +79,11 @@ export function TarefaDetalhe({
   inicial,
   podeEditarCatalogo,
   usuario,
+  metas,
 }: {
   inicial: Task;
+  /** As metas do Expediente vinculadas à tarefa, já filtradas para quem está vendo. */
+  metas: HistoricoDaTarefa;
   podeEditarCatalogo: boolean;
   /** Quem está vendo: decide o que o seletor oferece e se o painel de verificação tem botões. */
   usuario: UsuarioDaLista;
@@ -520,6 +525,8 @@ export function TarefaDetalhe({
 
         </form>
       )}
+
+      <MetasDaTarefa historico={metas} meEmail={usuario.email} />
 
       <SectionCard title={`Comentários (${tarefa.comentarios.length})`}>
         {tarefa.comentarios.length === 0 ? (

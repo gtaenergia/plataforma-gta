@@ -20,6 +20,13 @@ export interface Novidade {
 
 export const NOVIDADES: Novidade[] = [
   {
+    slug: "tarefas-historico-de-metas-2026-12",
+    titulo: "Tarefas: histórico das metas do Expediente",
+    mensagem:
+      "A página de cada tarefa passou a mostrar as metas do Expediente vinculadas a ela, da mais recente para a mais antiga: quem lançou, em que dia, o resultado (Completo, Parcial, Não realizado ou Pendente), as horas apontadas e a observação. O total de horas apontadas nas metas aparece no topo da lista, e cada meta leva ao dia dela no Expediente. Cada pessoa vê as próprias metas; quem acompanha a equipe vê as de todos.",
+    link: "/tarefas",
+  },
+  {
     slug: "expediente-tarefa-da-meta-2026-12",
     titulo: "Expediente: troca da tarefa da meta e pergunta ao concluir",
     mensagem:
