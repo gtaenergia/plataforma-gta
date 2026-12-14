@@ -20,6 +20,13 @@ export interface Novidade {
 
 export const NOVIDADES: Novidade[] = [
   {
+    slug: "ajuda-manuais-2026-12",
+    titulo: "Ajuda: manuais da plataforma para baixar",
+    mensagem:
+      "O menu do usuário, no canto superior direito, ganhou o item Ajuda. Nele ficam os manuais da plataforma em PDF, para baixar, e os guias Como precificar de cada serviço. Os administradores enviam e atualizam os manuais pela própria tela.",
+    link: "/ajuda",
+  },
+  {
     slug: "expediente-lancamentos-no-dia-e-relatorios-2026-12",
     titulo: "Expediente: lançamentos dentro de Metas do dia e relatórios guardados",
     mensagem:

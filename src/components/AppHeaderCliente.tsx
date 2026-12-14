@@ -192,6 +192,10 @@ export function AppHeaderCliente({
                 <MenuLink href="/calendario" onNavigate={() => setMenuAberto(false)}>
                   Calendário
                 </MenuLink>
+                {/* Para todos, e antes dos itens de administração: é daqui que se baixam os manuais. */}
+                <MenuLink href="/ajuda" onNavigate={() => setMenuAberto(false)}>
+                  Ajuda
+                </MenuLink>
                 {isAdmin && (
                   <MenuLink href="/admin/usuarios" onNavigate={() => setMenuAberto(false)}>
                     Gerenciar usuários
