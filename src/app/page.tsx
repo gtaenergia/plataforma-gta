@@ -2,7 +2,7 @@ import Link from "next/link";
 import { SERVICES } from "@/services/registry";
 import { AppHeader } from "@/components/AppHeader";
 import { ServiceIcon } from "@/components/ServiceIcon";
-import { Calculator, CloudLightning, Wrench } from "lucide-react";
+import { Calculator, CloudLightning, Truck, Wrench } from "lucide-react";
 import { PageHeader, Badge } from "@/components/ui";
 import { requirePageUser } from "@/lib/session";
 import { temPermissao } from "@/lib/rbac/resolve";
@@ -130,6 +130,25 @@ export default async function DashboardPage() {
                 {precos.revisaoPendente
                   ? `Os preços não são revisados há ${diasPrecos} dias. Enquanto isso, a margem das propostas é calculada sobre um custo que pode não existir mais.`
                   : `Custo unitário usado na lista de materiais. Revisado há ${diasPrecos} ${diasPrecos === 1 ? "dia" : "dias"}.`}
+              </p>
+            </div>
+          </Link>
+        </div>
+
+        <div className="mt-4">
+          <Link
+            href="/fornecedores"
+            className="group flex items-start gap-4 card p-4 transition hover:-translate-y-0.5 hover:border-gta-indigo hover:shadow-md sm:p-5 dark:hover:border-gta-indigo"
+          >
+            <span className="inline-flex shrink-0 rounded-lg bg-gta-indigo/10 p-2.5 text-gta-indigo dark:bg-gta-indigo/20 dark:text-indigo-300">
+              <Truck className="h-6 w-6" aria-hidden />
+            </span>
+            <div className="min-w-0">
+              <span className="font-semibold text-gta-navy group-hover:text-gta-indigo dark:text-slate-100">
+                Fornecedores
+              </span>
+              <p className="mt-1 subtitle">
+                Contatos de quem fornece materiais e equipamentos elétricos, com as condições de cada um e como pedir cotação.
               </p>
             </div>
           </Link>

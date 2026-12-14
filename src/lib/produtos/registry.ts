@@ -66,6 +66,9 @@ export const PRODUTOS: Produto[] = [
       { href: "/expediente", label: "Expediente" },
       // Análise de risco (NBR 5419-2) e quadro de cargas (NBR 5410), por projeto.
       { href: "/engenharia", label: "Engenharia" },
+      // Contatos de quem vende material e equipamento: é de quem orça e compra,
+      // por isso fica aqui, e não no CRM (vendas) nem no Financeiro (restrito).
+      { href: "/fornecedores", label: "Fornecedores" },
     ],
   },
   {

@@ -20,6 +20,13 @@ export interface Novidade {
 
 export const NOVIDADES: Novidade[] = [
   {
+    slug: "fornecedores-cadastro-2026-12",
+    titulo: "Novidade: cadastro de fornecedores",
+    mensagem:
+      "A plataforma ganhou a tela Fornecedores, no menu de Operações, para guardar os contatos de quem fornece materiais e equipamentos elétricos. Cada fornecedor tem o que ele fornece (por categoria), a cidade, o site, os contatos — com botões para ligar, abrir o WhatsApp e enviar e-mail direto da lista, também no celular —, as condições comerciais e o passo a passo para pedir cotação. A busca acha por nome, material, cidade ou contato. Todos podem consultar, cadastrar e corrigir; a exclusão fica com o administrador.",
+    link: "/fornecedores",
+  },
+  {
     slug: "ajuda-manuais-2026-12",
     titulo: "Ajuda: manuais da plataforma para baixar",
     mensagem:

@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { AppHeader } from "@/components/AppHeader";
 import { PrecosEditor } from "@/components/precos/PrecosEditor";
 import { BackLink, PageHeader } from "@/components/ui";
@@ -23,6 +24,9 @@ export default async function PrecosPage() {
             />
           </div>
         </div>
+        <p className="mb-4 text-sm text-slate-700 dark:text-slate-300">
+          Os contatos para cotação ficam em <Link href="/fornecedores" className="btn-link">Fornecedores</Link>.
+        </p>
         <PrecosEditor podeEditar={user.role === "admin"} />
       </main>
     </div>
