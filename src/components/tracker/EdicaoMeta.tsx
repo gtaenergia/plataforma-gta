@@ -9,23 +9,25 @@ import { dataCompletaParaGravar } from "./comum";
 
 /**
  * Editar uma meta já incluída: descrição, tarefa e o último dia (o período da
- * meta de vários dias). Usado no planejamento da semana, onde a meta aparece
- * numa linha só, sem os campos abertos da tela do dia.
+ * meta de vários dias). É o lápis da meta, no planejamento da semana e na tela
+ * do dia — lá sem o último dia, que tem o painel próprio do período.
  *
- * Só o que mudou vai ao servidor. A tarefa da meta com horas apontadas não
- * troca (as horas ficariam com a antiga — a rota também recusa), e o último dia
- * passa pelas mesmas conferências da rota: dia encerrado e dia com horas fora
- * do período.
+ * Só o que mudou vai ao servidor. Trocada a tarefa da meta que já tem horas
+ * apontadas, as horas vão junto para a nova (a rota cuida disso), e o painel
+ * avisa antes de gravar. O último dia passa pelas mesmas conferências da rota:
+ * dia encerrado e dia com horas fora do período.
  */
 export function EdicaoMeta({
-  meta, tarefas, meEmail, temLancamento, onGravar, onFechar, onRascunho, idBase = `editar-${meta.id}`,
+  meta, tarefas, meEmail, temLancamento, onGravar, onFechar, onRascunho, idBase = `editar-${meta.id}`, comPeriodo = true,
 }: {
   meta: Meta;
   /** Prefixo dos ids dos campos: a meta de vários dias pode ter um painel em cada dia do planejamento. */
   idBase?: string;
+  /** Mostra o campo Até. A tela do dia o dispensa: lá o período tem o painel dele. */
+  comPeriodo?: boolean;
   tarefas: Task[];
   meEmail: string;
-  /** Há lançamento ligado à meta: a tarefa fica travada. */
+  /** Há lançamento ligado à meta: as horas acompanham a troca de tarefa. */
   temLancamento: boolean;
   /** Devolve a recusa do servidor, ou null quando gravou. */
   onGravar: (patch: UpdateMetaInput) => Promise<string | null>;
@@ -88,14 +90,13 @@ export function EdicaoMeta({
           <input id={idBase} className="field-input" value={descricao} onChange={(e) => setDescricao(e.target.value)} autoFocus />
           {!limpa && <p className="field-error">Descreva a meta.</p>}
         </div>
-        <div className="sm:col-span-4">
+        <div className={comPeriodo ? "sm:col-span-4" : "sm:col-span-6"}>
           <label className="field-label" htmlFor={`${idBase}-tarefa`}>Tarefa</label>
           <select
             id={`${idBase}-tarefa`}
             className="field-input"
             value={tarefaId}
             onChange={(e) => setTarefaId(e.target.value)}
-            disabled={temLancamento}
           >
             <option value="">Sem tarefa vinculada</option>
             {atualForaDaLista && <option value={atualForaDaLista.id}>{rotuloParaLancamento(atualForaDaLista)}</option>}
@@ -110,24 +111,34 @@ export function EdicaoMeta({
               </optgroup>
             )}
           </select>
-          {temLancamento && <p className="hint">A meta tem horas apontadas: a tarefa dela não pode ser trocada.</p>}
+          {temLancamento && tarefaId !== meta.tarefaId && (
+            <p className="hint">
+              {tarefaId
+                ? "As horas já apontadas nesta meta passam para a tarefa escolhida."
+                : "As horas já apontadas nesta meta ficam sem tarefa vinculada."}
+            </p>
+          )}
         </div>
-        <div className="sm:col-span-2">
-          <label className="field-label" htmlFor={`${idBase}-ate`}>Até (opcional)</label>
-          <input
-            id={`${idBase}-ate`}
-            type="date"
-            className="field-input"
-            min={somarDias(meta.dia, 1)}
-            value={ate}
-            onChange={(e) => setAte(e.target.value)}
-            title="Último dia, para a meta que dura mais de um dia"
-          />
-        </div>
+        {comPeriodo && (
+          <div className="sm:col-span-2">
+            <label className="field-label" htmlFor={`${idBase}-ate`}>Até (opcional)</label>
+            <input
+              id={`${idBase}-ate`}
+              type="date"
+              className="field-input"
+              min={somarDias(meta.dia, 1)}
+              value={ate}
+              onChange={(e) => setAte(e.target.value)}
+              title="Último dia, para a meta que dura mais de um dia"
+            />
+          </div>
+        )}
       </div>
-      <p className="hint">
-        Com o campo Até vazio, a meta é de um dia só. A meta de vários dias aparece em todos os dias do período, e o resultado é indicado no último dia.
-      </p>
+      {comPeriodo && (
+        <p className="hint">
+          Com o campo Até vazio, a meta é de um dia só. A meta de vários dias aparece em todos os dias do período, e o resultado é indicado no último dia.
+        </p>
+      )}
       {erro && <p className="field-error" role="alert">{erro}</p>}
       <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
         <button type="button" className="btn-secondary" onClick={onFechar} disabled={gravando}>Fechar</button>

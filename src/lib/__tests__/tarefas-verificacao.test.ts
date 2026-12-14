@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { STATUS_ABERTOS, bloqueioDaTransicao, carimbosDaTransicao, ehDevolucao } from "@/lib/tasks/verificacao";
+import { STATUS_ABERTOS, bloqueioDaTransicao, carimbosDaTransicao, ehDevolucao, ofereceConcluirPelaMeta } from "@/lib/tasks/verificacao";
 import { STATUS_TAREFA } from "@/lib/tasks/types";
 import { podemVerificar } from "@/lib/tasks/verificadores";
 import type { User } from "@/lib/users/types";
@@ -144,5 +144,27 @@ describe("podemVerificar", () => {
     ];
     const cargos = [cargo("gestao", ["tarefas.verificar", "financeiro.ver"]), cargo("campo", ["servicos.editar"])];
     expect(podemVerificar(lista, cargos).map((u) => u.email)).toEqual(["admin@gta.com", "gestor@gta.com"]);
+  });
+});
+
+describe("ofereceConcluirPelaMeta", () => {
+  it("pergunta pela tarefa com fim que ainda está em aberto", () => {
+    for (const status of ["afazer", "andamento", "atraso"] as const) {
+      expect(ofereceConcluirPelaMeta({ status })).toBe(true);
+    }
+  });
+
+  it("não pergunta pela contínua, pela já concluída nem pela meta sem tarefa", () => {
+    // A contínua não se conclui; a entregue e a verificada não têm o que marcar.
+    for (const status of ["continuo", "entregue", "concluida"] as const) {
+      expect(ofereceConcluirPelaMeta({ status })).toBe(false);
+    }
+    expect(ofereceConcluirPelaMeta(undefined)).toBe(false);
+    expect(ofereceConcluirPelaMeta(null)).toBe(false);
+  });
+
+  it("cobre todos os status: um status novo precisa decidir de que lado fica", () => {
+    const perguntam = STATUS_TAREFA.filter((s) => ofereceConcluirPelaMeta({ status: s.value })).map((s) => s.value);
+    expect(perguntam).toEqual(["afazer", "andamento", "atraso"]);
   });
 });

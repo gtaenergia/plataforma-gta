@@ -139,6 +139,7 @@ export function TrackerBoard({
           meNome={meNome}
           usuarioSelecionado={usuarioSelecionado}
           tarefas={tarefas}
+          onTarefaAlterada={(tarefa) => setTarefas((ts) => ts.map((x) => (x.id === tarefa.id ? tarefa : x)))}
           nomeDe={nomeDe}
           diaInicial={diaInicial}
           visaoInicial={visaoInicial}

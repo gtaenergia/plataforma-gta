@@ -18,6 +18,15 @@ export function statusAberto(s: string): boolean {
   return (STATUS_ABERTOS as readonly string[]).includes(s);
 }
 
+/**
+ * A meta ligada à tarefa ficou "Completo": vale perguntar se a tarefa também
+ * foi concluída? Só para a tarefa com fim e ainda em aberto — a contínua não se
+ * conclui, e a já entregue ou verificada não tem o que marcar.
+ */
+export function ofereceConcluirPelaMeta(tarefa: Pick<Task, "status"> | null | undefined): boolean {
+  return Boolean(tarefa) && statusAberto(tarefa!.status) && tarefa!.status !== "continuo";
+}
+
 type Carimbos = Partial<Pick<Task, CamposDoServidor>>;
 
 /**

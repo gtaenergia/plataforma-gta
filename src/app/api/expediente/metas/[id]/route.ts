@@ -6,6 +6,7 @@ import { getExpedienteStore, type ExpedienteStore } from "@/lib/expediente/store
 import { estaEncerrado, fimDaMeta, updateMetaSchema, type Meta } from "@/lib/expediente/types";
 import { getCurrentUser } from "@/lib/session";
 import { getTrackerStore } from "@/lib/tracker/store";
+import { levarHorasParaTarefa } from "@/lib/tracker/vinculo";
 
 export const runtime = "nodejs";
 
@@ -68,15 +69,7 @@ export async function PATCH(req: Request, ctx: Ctx) {
     return NextResponse.json({ error: "Dados inválidos.", issues: parsed.error.flatten() }, { status: 422 });
   }
 
-  // Os lançamentos ligados à meta levam a tarefa dela (ver `resolverVinculoMeta`).
-  // Trocada a tarefa, as horas já apontadas ficariam com a antiga.
   const trocaTarefa = parsed.data.tarefaId !== undefined && parsed.data.tarefaId !== r.meta.tarefaId;
-  if (trocaTarefa && (await getTrackerStore().metasComHoras([r.meta.id])).size > 0) {
-    return NextResponse.json(
-      { error: "Esta meta tem horas apontadas. A tarefa dela não pode ser trocada." },
-      { status: 409 },
-    );
-  }
 
   // O período: "" ou o próprio dia = um dia só. O novo último dia não pode
   // estar encerrado, e o período não pode deixar de fora dia com horas na meta.
@@ -108,12 +101,18 @@ export async function PATCH(req: Request, ctx: Ctx) {
     patch.diaFim = novoFim;
   }
 
+  // Os lançamentos ligados à meta levam a tarefa dela (ver `resolverVinculoMeta`):
+  // trocada a tarefa, as horas já apontadas vão junto. Antes da meta, para que
+  // uma falha no meio deixe a troca por refazer — e não a meta com a tarefa nova
+  // e parte das horas ainda na antiga, sem nada que mande corrigir.
+  const lancamentosAtualizados = trocaTarefa ? await levarHorasParaTarefa(r.meta, parsed.data.tarefaId ?? "") : 0;
+
   const meta = await r.store.updateMeta(r.meta.id, patch);
   // A referência guarda a descrição e a tarefa planejadas; o status não entra nela.
   if (parsed.data.descricao !== undefined || parsed.data.tarefaId !== undefined) {
     await sincronizarReferencia(r.store, r.meta.usuarioEmail, r.meta.dia, hojeEmSaoPaulo());
   }
-  return NextResponse.json({ meta });
+  return NextResponse.json({ meta, lancamentosAtualizados });
 }
 
 /**

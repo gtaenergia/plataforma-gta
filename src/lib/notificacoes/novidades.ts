@@ -20,6 +20,13 @@ export interface Novidade {
 
 export const NOVIDADES: Novidade[] = [
   {
+    slug: "expediente-tarefa-da-meta-2026-12",
+    titulo: "Expediente: troca da tarefa da meta e pergunta ao concluir",
+    mensagem:
+      "Em Expediente → Metas do dia, o lápis de cada meta passou a abrir a edição com a descrição e a tarefa vinculada: agora é possível trocar a tarefa também pela tela do dia. A troca vale inclusive para a meta que já tem horas apontadas, no dia e no planejamento da semana; nesse caso, as horas passam para a nova tarefa. E, ao marcar uma meta como Completo, a plataforma pergunta se a tarefa vinculada também deve ser marcada como Concluída. Se ainda houver trabalho na tarefa, basta escolher Agora não.",
+    link: "/expediente",
+  },
+  {
     slug: "expediente-editar-meta-planejamento-2026-12",
     titulo: "Expediente: edição das metas no planejamento da semana",
     mensagem:

@@ -1,8 +1,9 @@
-import { fmtDiaMes } from "@/lib/capacidade/datas";
-import { conferirVinculoMeta, type RecusaVinculo } from "@/lib/expediente/regras";
+import { fmtDiaMes, somarDias } from "@/lib/capacidade/datas";
+import { conferirVinculoMeta, limitesDoDia, type RecusaVinculo } from "@/lib/expediente/regras";
 import { getExpedienteStore } from "@/lib/expediente/store";
-import { estaEncerrado, fimDaMeta } from "@/lib/expediente/types";
+import { estaEncerrado, fimDaMeta, type Meta } from "@/lib/expediente/types";
 import { getTaskStore } from "@/lib/tasks/store";
+import { getTrackerStore, LIMPAR } from "./store";
 
 /**
  * O vínculo entre um lançamento de horas e uma meta do Expediente, conferido
@@ -74,4 +75,40 @@ export async function conferirDiaDaMeta(metaId: string, acao: "desvincular" | "a
   if (!meta || !estaEncerrado(await store.getDia(meta.usuarioEmail, fimDaMeta(meta)))) return null;
   const para = acao === "desvincular" ? "desvincular horas das metas dele" : "alterar as horas das metas dele";
   return { status: 409, error: `O expediente de ${fmtDiaMes(fimDaMeta(meta))} está encerrado. Reabra-o para ${para}.` };
+}
+
+/**
+ * A tarefa da meta mudou: os lançamentos ligados a ela vão junto.
+ *
+ * Com meta, a tarefa do lançamento é a da meta (ver `resolverVinculoMeta`). Se
+ * só a meta mudasse, as horas já apontadas continuariam contando na tarefa
+ * antiga, e a meta mostraria uma tarefa cujas horas estão em outra. Cliente e
+ * categoria seguem a régua da troca de meta num lançamento: o gravado era o da
+ * tarefa anterior, então passam a ser os da nova — vazios, sem tarefa.
+ *
+ * A busca cobre o período da meta com um dia de folga de cada lado: o
+ * lançamento só se liga à meta do dia em que começa, e a meta com horas não
+ * muda de dia nem encolhe deixando horas de fora.
+ *
+ * Devolve quantos lançamentos foram atualizados.
+ */
+export async function levarHorasParaTarefa(
+  meta: Pick<Meta, "id" | "usuarioEmail" | "dia" | "diaFim">,
+  tarefaId: string,
+): Promise<number> {
+  const tracker = getTrackerStore();
+  const lancamentos = (
+    await tracker.list({
+      usuarioEmail: meta.usuarioEmail,
+      desde: limitesDoDia(somarDias(meta.dia, -1)).desde,
+      ate: limitesDoDia(somarDias(fimDaMeta(meta), 1)).ate,
+    })
+  ).filter((e) => e.metaId === meta.id);
+  if (lancamentos.length === 0) return 0;
+
+  const tarefa = tarefaId && pareceId(tarefaId) ? await getTaskStore().get(tarefaId) : null;
+  for (const e of lancamentos) {
+    await tracker.update(e.id, { tarefaId: tarefaId || LIMPAR, cliente: tarefa?.cliente ?? "", categoria: tarefa?.categoria ?? "" });
+  }
+  return lancamentos.length;
 }

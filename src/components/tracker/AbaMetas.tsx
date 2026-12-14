@@ -37,9 +37,11 @@ import {
   type UpdateMetaInput,
 } from "@/lib/expediente/types";
 import type { Task } from "@/lib/tasks/types";
+import { ofereceConcluirPelaMeta } from "@/lib/tasks/verificacao";
 import { formatarDuracao, type TimeEntry } from "@/lib/tracker/types";
 import { BotaoExportarPdf } from "./BotaoExportarPdf";
 import { AlteracaoMeta, LinhaCancelada, MarcasDoPlano, SEM_CONEXAO_REATIVAR, type AcaoAlteracao } from "./AlteracaoMeta";
+import { EdicaoMeta } from "./EdicaoMeta";
 import { NovaMeta } from "./NovaMeta";
 import { PainelEquipe } from "./PainelEquipe";
 import { PlanejamentoSemana } from "./PlanejamentoSemana";
@@ -78,12 +80,14 @@ import {
 export type Modo = "dia" | "semana";
 
 export function AbaMetas({
-  meEmail, meNome, usuarioSelecionado, tarefas, nomeDe, diaInicial, visaoInicial, onVerPessoa, onIrParaLancamentos,
+  meEmail, meNome, usuarioSelecionado, tarefas, nomeDe, diaInicial, visaoInicial, onVerPessoa, onIrParaLancamentos, onTarefaAlterada,
 }: {
   meEmail: string;
   meNome: string;
   usuarioSelecionado: string;
   tarefas: Task[];
+  /** A tarefa mudou de status por aqui (a meta concluída levou a tarefa junto): a lista da tela acompanha. */
+  onTarefaAlterada: (tarefa: Task) => void;
   nomeDe: (email: string) => string;
   diaInicial?: string;
   visaoInicial?: Modo;
@@ -149,12 +153,13 @@ export function AbaMetas({
       ate={ate}
       tarefas={tarefas}
       onIrParaLancamentos={onIrParaLancamentos}
+      onTarefaAlterada={onTarefaAlterada}
     />
   );
 }
 
 function ExpedientePessoa({
-  meEmail, email, nome, dia, setDia, modo, setModo, segunda, desde, ate, tarefas, onIrParaLancamentos,
+  meEmail, email, nome, dia, setDia, modo, setModo, segunda, desde, ate, tarefas, onIrParaLancamentos, onTarefaAlterada,
 }: {
   meEmail: string;
   email: string;
@@ -168,6 +173,7 @@ function ExpedientePessoa({
   ate: string;
   tarefas: Task[];
   onIrParaLancamentos: (dia: string) => void;
+  onTarefaAlterada: (tarefa: Task) => void;
 }) {
   const { dados, carregando, erro, recarregar, setDados, atual } = useExpediente(desde, ate, email);
   const { entradas, recarregar: recarregarEntradas } = useEntradas(segunda, addDias(segunda, 7), email);
@@ -309,6 +315,7 @@ function ExpedientePessoa({
           recarregar={recarregar}
           recarregarEntradas={recarregarEntradas}
           onIrParaLancamentos={onIrParaLancamentos}
+          onTarefaAlterada={onTarefaAlterada}
         />
       )}
     </div>
@@ -319,7 +326,7 @@ function ExpedientePessoa({
 
 function DiaMetas({
   dia, nome, editavel, metas, metasDaSemana, registro, diasEncerrados, plano, alteracoes, entradas, tarefas, meEmail,
-  aoMudarMeta, recarregar, recarregarEntradas, onIrParaLancamentos,
+  aoMudarMeta, recarregar, recarregarEntradas, onIrParaLancamentos, onTarefaAlterada,
 }: {
   dia: string;
   nome: string;
@@ -340,6 +347,7 @@ function DiaMetas({
   recarregar: () => Promise<void>;
   recarregarEntradas: () => Promise<void>;
   onIrParaLancamentos: (dia: string) => void;
+  onTarefaAlterada: (tarefa: Task) => void;
 }) {
   const encerrado = estaEncerrado(registro);
   const podeEditar = editavel && !encerrado;
@@ -456,6 +464,40 @@ function DiaMetas({
     gravando.current.add(p);
     p.finally(() => gravando.current.delete(p));
     return p;
+  }
+
+  /**
+   * A edição pelo lápis (descrição e tarefa). Devolve a recusa, que o painel
+   * mostra junto dos campos. A semana é buscada de novo, como no planejamento:
+   * a referência do plano guarda a descrição e a tarefa. Trocada a tarefa, os
+   * lançamentos da meta foram junto, e as horas também são buscadas de novo.
+   */
+  async function editar(meta: Meta, patch: UpdateMetaInput): Promise<string | null> {
+    setErro(null);
+    try {
+      const { res, data } = await chamar(`/api/expediente/metas/${meta.id}`, "PATCH", patch);
+      if (!res.ok) return data.error ?? "Não foi possível gravar a alteração.";
+    } catch {
+      return "Sem conexão com o servidor. A alteração não foi gravada.";
+    }
+    await Promise.all([recarregar(), patch.tarefaId !== undefined ? recarregarEntradas() : null]);
+    return null;
+  }
+
+  /**
+   * Marca a tarefa da meta como "Concluída" (entregue: ela segue para a
+   * verificação). Vai o status que a tela mostrava — se a tarefa mudou nesse
+   * meio-tempo, a rota recusa e devolve a atual, e a pergunta deixa de valer.
+   */
+  async function concluirTarefa(tarefa: Task): Promise<string | null> {
+    try {
+      const { res, data } = await chamar(`/api/tarefas/${tarefa.id}`, "PATCH", { status: "entregue", statusEsperado: tarefa.status });
+      if (data.task) onTarefaAlterada(data.task);
+      if (!res.ok) return data.error ?? "Não foi possível marcar a tarefa como Concluída.";
+    } catch {
+      return "Sem conexão com o servidor. A tarefa não foi alterada.";
+    }
+    return null;
   }
 
   /**
@@ -698,6 +740,8 @@ function DiaMetas({
                       dia={dia}
                       hoje={hoje}
                       tarefa={tarefa}
+                      tarefas={tarefas}
+                      meEmail={meEmail}
                       situacao={situacao}
                       sugestao={proximoDiaUtilAberto(hoje > dia ? hoje : dia, diasEncerrados)}
                       minutos={minutosDaMeta}
@@ -706,12 +750,15 @@ function DiaMetas({
                       emAndamento={rodando?.metaId === m.id}
                       cronometrando={cronometrando}
                       onAlterar={(patch) => alterar(m, patch)}
+                      onEditar={(patch) => editar(m, patch)}
+                      onConcluirTarefa={concluirTarefa}
                       onExcluir={() => excluir(m)}
                       onAlterado={recarregar}
                       onCronometrar={() => iniciarCronometro(m)}
                       onParar={pararCronometro}
                       onSuja={(s) => marcarSuja(m.id, s)}
                       onRascunhoAlteracao={(s) => marcarSuja(`alteracao-${m.id}`, s)}
+                      onRascunhoEdicao={(s) => marcarSuja(`edicao-${m.id}`, s)}
                     />
                   ) : (
                     <MetaLeitura meta={m} dia={dia} situacao={situacao} tarefa={tarefa} minutos={minutosDaMeta} />
@@ -876,13 +923,16 @@ function MetaLeitura({ meta, dia, situacao, tarefa, minutos }: { meta: Meta; dia
 }
 
 function MetaEditavel({
-  meta, dia, hoje, tarefa, situacao, sugestao, minutos, temLancamento, podeCronometrar, emAndamento, cronometrando,
-  onAlterar, onExcluir, onAlterado, onCronometrar, onParar, onSuja, onRascunhoAlteracao,
+  meta, dia, hoje, tarefa, tarefas, meEmail, situacao, sugestao, minutos, temLancamento, podeCronometrar, emAndamento, cronometrando,
+  onAlterar, onEditar, onConcluirTarefa, onExcluir, onAlterado, onCronometrar, onParar, onSuja, onRascunhoAlteracao, onRascunhoEdicao,
 }: {
   meta: Meta;
   dia: string;
   hoje: string;
   tarefa?: Task;
+  /** Para o seletor de tarefa da edição. */
+  tarefas: Task[];
+  meEmail: string;
   situacao: SituacaoNoPlano;
   /** A "Nova data" sugerida ao mudar de dia. */
   sugestao: string;
@@ -896,6 +946,10 @@ function MetaEditavel({
   /** Um início ou uma parada do cronômetro ainda espera a resposta. */
   cronometrando: boolean;
   onAlterar: (patch: UpdateMetaInput) => Promise<boolean>;
+  /** A edição pelo lápis: devolve a recusa do servidor, ou null quando gravou. */
+  onEditar: (patch: UpdateMetaInput) => Promise<string | null>;
+  /** Marca a tarefa como "Concluída": devolve a recusa, ou null quando gravou. */
+  onConcluirTarefa: (tarefa: Task) => Promise<string | null>;
   /** Devolve a recusa da meta protegida, quando o servidor a protegeu. */
   onExcluir: () => Promise<string | null>;
   /** A mudança de dia ou o cancelamento foi gravado. */
@@ -904,9 +958,9 @@ function MetaEditavel({
   onParar: () => void;
   onSuja: (suja: boolean) => void;
   onRascunhoAlteracao: (temRascunho: boolean) => void;
+  onRascunhoEdicao: (temRascunho: boolean) => void;
 }) {
-  const [editandoDescricao, setEditandoDescricao] = useState(false);
-  const [descricao, setDescricao] = useState(meta.descricao);
+  const [editando, setEditando] = useState(false);
   const [observacao, setObservacao] = useState(meta.observacao);
   const [planoAcao, setPlanoAcao] = useState(meta.planoAcao);
   const id = (campo: string) => `meta-${meta.id}-${campo}`;
@@ -937,18 +991,38 @@ function MetaEditavel({
   }
 
   /** Grava o texto ao sair do campo — só se mudou. */
-  async function gravarTexto(campo: "descricao" | "observacao" | "planoAcao", valor: string) {
+  async function gravarTexto(campo: "observacao" | "planoAcao", valor: string) {
     const limpo = valor.trim();
     if (limpo === meta[campo]) {
       onSuja(false);
       return;
     }
-    if (campo === "descricao" && !limpo) {
-      setDescricao(meta.descricao);
-      onSuja(false);
-      return;
-    }
     if (await onAlterar({ [campo]: limpo })) onSuja(false);
+  }
+
+  /**
+   * A meta acabou de ficar "Completo" e a tarefa dela ainda está em aberto: a
+   * pergunta aparece uma vez, no momento da marcação. Derivada do status, ela
+   * voltaria toda vez que o dia fosse aberto — e a meta concluída raramente é a
+   * tarefa inteira.
+   */
+  const [conclusao, setConclusao] = useState<"pergunta" | "gravando" | "feita" | null>(null);
+  const [recusaTarefa, setRecusaTarefa] = useState<string | null>(null);
+
+  async function marcarRealizado(status: NonNullable<UpdateMetaInput["status"]>) {
+    const virouCompleto = status === "completo" && meta.status !== "completo";
+    setRecusaTarefa(null);
+    setConclusao(null);
+    if ((await onAlterar({ status })) && virouCompleto && ofereceConcluirPelaMeta(tarefa)) setConclusao("pergunta");
+  }
+
+  async function concluirTarefa() {
+    if (!tarefa) return;
+    setRecusaTarefa(null);
+    setConclusao("gravando");
+    const recusada = await onConcluirTarefa(tarefa);
+    setRecusaTarefa(recusada);
+    setConclusao(recusada ? null : "feita");
   }
 
   return (
@@ -958,20 +1032,7 @@ function MetaEditavel({
           quebrava palavra a palavra. */}
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 flex-1 basis-56">
-          {editandoDescricao ? (
-            <input
-              id={id("descricao")}
-              className="field-input"
-              aria-label="Descrição da meta"
-              value={descricao}
-              autoFocus
-              onChange={(e) => { setDescricao(e.target.value); onSuja(true); }}
-              onBlur={() => { setEditandoDescricao(false); gravarTexto("descricao", descricao); }}
-              onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
-            />
-          ) : (
-            <p className="font-medium text-gta-navy dark:text-slate-100">{meta.descricao}</p>
-          )}
+          <p className="font-medium text-gta-navy dark:text-slate-100">{meta.descricao}</p>
           <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1">
             {emAndamento && <Marca tone="indigo">Em andamento</Marca>}
             <Periodo meta={meta} dia={dia} />
@@ -1011,7 +1072,7 @@ function MetaEditavel({
             <button
               type="button"
               className="icon-btn icon-btn-neutro"
-              onClick={() => { setRecusa(null); setPainel(painel?.acao === "mudar_dia" ? null : { acao: "mudar_dia" }); }}
+              onClick={() => { setRecusa(null); setEditando(false); setEditandoPeriodo(false); setPainel(painel?.acao === "mudar_dia" ? null : { acao: "mudar_dia" }); }}
               aria-label="Mudar a meta de dia"
               aria-expanded={painel?.acao === "mudar_dia"}
               title="Mudar de dia"
@@ -1023,7 +1084,7 @@ function MetaEditavel({
             <button
               type="button"
               className="icon-btn icon-btn-neutro"
-              onClick={() => setEditandoPeriodo(!editandoPeriodo)}
+              onClick={() => { setEditando(false); setPainel(null); setEditandoPeriodo(!editandoPeriodo); }}
               aria-label="Alterar o período da meta"
               aria-expanded={editandoPeriodo}
               title="Alterar o período"
@@ -1031,7 +1092,14 @@ function MetaEditavel({
               <CalendarRange className="h-4 w-4" aria-hidden />
             </button>
           )}
-          <button type="button" className="icon-btn" onClick={() => setEditandoDescricao(true)} aria-label="Editar a descrição da meta" title="Editar a descrição">
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => { setRecusa(null); setPainel(null); setEditandoPeriodo(false); setEditando(!editando); }}
+            aria-label={`Editar a meta “${meta.descricao}”`}
+            aria-expanded={editando}
+            title="Editar a meta"
+          >
             <Pencil className="h-4 w-4" aria-hidden />
           </button>
           {/* Na meta protegida, o X dá lugar ao "Cancelar meta": outro ícone,
@@ -1054,6 +1122,19 @@ function MetaEditavel({
           )}
         </div>
       </div>
+
+      {editando && (
+        <EdicaoMeta
+          meta={meta}
+          tarefas={tarefas}
+          meEmail={meEmail}
+          temLancamento={temLancamento}
+          comPeriodo={false}
+          onGravar={onEditar}
+          onFechar={() => setEditando(false)}
+          onRascunho={onRascunhoEdicao}
+        />
+      )}
 
       {editandoPeriodo && (
         <PeriodoDaMeta
@@ -1106,13 +1187,38 @@ function MetaEditavel({
           <Segmented
             value={meta.status}
             onChange={(status) => {
-              if (ehStatusRealizado(status)) void onAlterar({ status });
+              if (ehStatusRealizado(status)) void marcarRealizado(status);
             }}
             aria="Realizado"
             options={STATUS_REALIZADO.map((value) => ({ value, label: statusMetaLabel(value) }))}
           />
         </div>
       )}
+
+      {tarefa && (conclusao === "pergunta" || conclusao === "gravando") && (
+        <div className="subcard-destaque mt-3 space-y-3" role="group" aria-label="Concluir a tarefa vinculada">
+          <div>
+            <p className="text-sm font-medium text-gta-navy dark:text-slate-100">
+              Marcar também a tarefa “{tarefa.titulo}” como Concluída?
+            </p>
+            <p className="mt-1 hint">A tarefa passa a aguardar verificação. Se ainda houver trabalho nela, deixe como está.</p>
+          </div>
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <button type="button" className="btn-secondary" onClick={() => setConclusao(null)} disabled={conclusao === "gravando"}>
+              Agora não
+            </button>
+            <button type="button" className="btn-primary" onClick={concluirTarefa} disabled={conclusao === "gravando"}>
+              {conclusao === "gravando" ? "Gravando…" : "Marcar tarefa como Concluída"}
+            </button>
+          </div>
+        </div>
+      )}
+      {tarefa && conclusao === "feita" && (
+        <p className="mt-3 text-sm text-slate-700 dark:text-slate-300" role="status">
+          Tarefa “{tarefa.titulo}” marcada como Concluída. Ela aguarda verificação.
+        </p>
+      )}
+      {recusaTarefa && <p className="field-error mt-3" role="alert">{recusaTarefa}</p>}
 
       {!emCurso && meta.status !== "pendente" && (
         <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">

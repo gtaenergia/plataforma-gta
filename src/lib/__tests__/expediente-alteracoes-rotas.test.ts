@@ -317,11 +317,6 @@ describe("Semana com o planejamento enviado na segunda", () => {
       const duplicada = await novaMeta("Ligação para o cliente", SEX);
       expect((await r.metaId.DELETE(req({}, "DELETE"), ctxId(duplicada.id))).status).toBe(200);
 
-      // A tarefa da meta com horas não troca: as horas ficariam com a antiga.
-      expect(await recusa(await r.metaId.PATCH(req({ tarefaId: "outra-tarefa" }, "PATCH"), ctxId(ids.comHoras)))).toEqual({
-        status: 409, error: "Esta meta tem horas apontadas. A tarefa dela não pode ser trocada.",
-      });
-
       // A referência fixa não mudou com nada disso.
       expect((await semana())?.itens).toHaveLength(8);
     });

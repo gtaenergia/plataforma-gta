@@ -251,6 +251,50 @@ describe("Expediente do dia", () => {
     expect((await r.metaId.DELETE(req({}, "DELETE"), ctxId(meta.id))).status).toBe(200);
   });
 
+  it("trocar a tarefa da meta leva junto as horas já apontadas nela", async () => {
+    const { getTrackerStore } = await import("@/lib/tracker/store");
+    const { getTaskStore } = await import("@/lib/tasks/store");
+    const tarefa = (titulo: string, cliente: string, categoria: string) =>
+      getTaskStore().create({
+        titulo, descricao: "", cliente, categoria, tipoDemanda: "", demandante: "operacional", responsavel: PAULO.email,
+        status: "andamento", prioridade: "media", prazo: "", prazoComercial: "", prazoOperacional: "", horaComercial: "",
+        horaOperacional: "", estimativaMin: 0, negociacaoId: "", serviceKey: "", criadoPor: PAULO.email,
+      });
+    const solar = await tarefa("Orçamento solar — Residencial Ipê", "Residencial Ipê", "Orçamentos");
+    const luminarias = await tarefa("Luminárias — Escola Horizonte", "Escola Horizonte", "Projetos");
+
+    // Meta de dois dias, com horas nos dois e um lançamento de outra meta no meio.
+    const meta = await novaMeta("Levantar as cargas", "2026-10-26", "2026-10-27");
+    const outra = await novaMeta("Atender o fornecedor", "2026-10-26");
+    expect((await r.metaId.PATCH(req({ tarefaId: solar.id }, "PATCH"), ctxId(meta.id))).status).toBe(200);
+    const lancar = (metaId: string, inicio: string, fim: string, cliente = "") =>
+      getTrackerStore().create({ usuarioEmail: PAULO.email, metaId, tarefaId: solar.id, descricao: "", cliente, categoria: "Orçamentos", tags: [], inicio, fim });
+    const dia1 = await lancar(meta.id, "2026-10-26T12:00:00.000Z", "2026-10-26T13:00:00.000Z", "Residencial Ipê");
+    const dia2 = await lancar(meta.id, "2026-10-27T12:00:00.000Z", "2026-10-27T14:00:00.000Z", "Residencial Ipê");
+    const alheio = await lancar(outra.id, "2026-10-26T14:00:00.000Z", "2026-10-26T15:00:00.000Z", "Residencial Ipê");
+
+    // Antes, a rota recusava a troca; agora as horas acompanham a meta.
+    const res = await r.metaId.PATCH(req({ tarefaId: luminarias.id }, "PATCH"), ctxId(meta.id));
+    expect(res.status).toBe(200);
+    const corpo = await corpoDe(res);
+    expect(corpo.meta.tarefaId).toBe(luminarias.id);
+    expect(corpo.lancamentosAtualizados).toBe(2);
+    for (const l of [dia1, dia2]) {
+      expect(await getTrackerStore().get(l.id)).toMatchObject({ tarefaId: luminarias.id, cliente: "Escola Horizonte", categoria: "Projetos" });
+    }
+    // O lançamento de outra meta não entra na conta.
+    expect(await getTrackerStore().get(alheio.id)).toMatchObject({ tarefaId: solar.id, cliente: "Residencial Ipê" });
+
+    // Sem tarefa: as horas ficam sem tarefa, e o cliente da antiga não fica para trás.
+    expect((await corpoDe(await r.metaId.PATCH(req({ tarefaId: "" }, "PATCH"), ctxId(meta.id)))).lancamentosAtualizados).toBe(2);
+    const semTarefa = await getTrackerStore().get(dia1.id);
+    expect(semTarefa?.tarefaId).toBeUndefined();
+    expect(semTarefa).toMatchObject({ metaId: meta.id, cliente: "", categoria: "" });
+
+    // A mesma tarefa de novo, ou só a descrição, não mexe em lançamento nenhum.
+    expect((await corpoDe(await r.metaId.PATCH(req({ tarefaId: "", descricao: "Levantar as cargas do bloco A" }, "PATCH"), ctxId(meta.id)))).lancamentosAtualizados).toBe(0);
+  });
+
   // Por último: o cronômetro parado aqui deixaria de alcançar o presente — mas,
   // se a parada falhasse, somaria horas a todos os dias seguintes.
   it("encerrar para o cronômetro que ainda corre no dia", async () => {
