@@ -40,6 +40,10 @@ export async function passouDoLimite(email: string): Promise<boolean> {
 export const MENSAGEM_LIMITE = `Você atingiu o limite de ${LIMITE_POR_HORA} redações por hora. Tente de novo mais tarde.`;
 export const NAO_CONFIGURADO = "A proposta com IA não está configurada neste ambiente.";
 
+/** Serviço com configurador não vira texto livre: o preço (e, no Solar, a simulação) sai do configurador. */
+export const USE_O_CONFIGURADOR =
+  "Este serviço é montado no configurador próprio, que calcula o preço e, no Solar, a simulação de geração e os gráficos. Use “Levar para o configurador”.";
+
 /**
  * O que dizer quando a API da Anthropic recusa ou falha. Decide-se pelo tipo e
  * pelo status do erro, nunca pelo texto dele. O administrador recebe também a

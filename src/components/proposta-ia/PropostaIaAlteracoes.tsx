@@ -2,11 +2,13 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { Loader2, Send } from "lucide-react";
 import { Alert } from "@/components/ui";
 import { useEdicaoPendente } from "@/components/useAvisoNaoSalvo";
 import { formatBRL } from "@/lib/format";
 import { SERVICO_IA, type Proposta } from "@/lib/propostas/types";
+import { configuradorDoTipo } from "@/lib/proposta-ia/catalogo";
 import { MAX_CARACTERES_PEDIDO } from "@/lib/proposta-ia/config";
 import { lerDados, totalDosItens, type MensagemConversa } from "@/lib/proposta-ia/estado";
 import { LeitorDocx } from "./LeitorDocx";
@@ -20,6 +22,7 @@ const hora = (iso: string) => new Date(iso).toLocaleString("pt-BR", { day: "2-di
  * prévia é refeita. Quando estiver bom, "Está bom assim" gera pelo fluxo normal.
  */
 export function PropostaIaAlteracoes({ propostaId }: { propostaId: string }) {
+  const router = useRouter();
   const [proposta, setProposta] = useState<Proposta | null>(null);
   const [conversa, setConversa] = useState<MensagemConversa[]>([]);
   const [pedido, setPedido] = useState("");
@@ -37,16 +40,25 @@ export function PropostaIaAlteracoes({ propostaId }: { propostaId: string }) {
   useEffect(() => {
     buscarProposta(propostaId)
       .then((p) => {
-        if (p.serviceKey !== SERVICO_IA) throw new Error("Esta proposta não é uma proposta com IA.");
+        // Já levada para o configurador: abre lá.
+        if (p.serviceKey !== SERVICO_IA) {
+          router.replace(`/nova/${p.serviceKey}?proposta=${p.id}`);
+          return;
+        }
         const d = lerDados(p.dados);
         if (!d.rascunho) throw new Error("Esta proposta ainda não foi redigida. Preencha o formulário primeiro.");
+        // Serviço com configurador não recebe alterações de texto: a revisão leva ao configurador.
+        if (configuradorDoTipo(d.tipoServico ?? "")) {
+          router.replace(`/nova/${SERVICO_IA}?proposta=${p.id}`);
+          return;
+        }
         setProposta(p);
         setConversa(d.conversa);
         setGerada(p.status === "gerada");
       })
       .catch((e) => setErro(e instanceof Error ? e.message : "Não foi possível abrir a proposta."))
       .finally(() => setCarregando(false));
-  }, [propostaId]);
+  }, [propostaId, router]);
 
   useEffect(() => {
     fimDaConversa.current?.scrollIntoView({ block: "nearest" });

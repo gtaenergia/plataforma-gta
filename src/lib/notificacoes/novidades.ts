@@ -28,6 +28,14 @@ export interface Novidade {
 
 export const NOVIDADES: Novidade[] = [
   {
+    slug: "proposta-ia-configurador-2026-12",
+    titulo: "Proposta com IA: serviços com configurador",
+    mensagem:
+      "Na Proposta com IA, os serviços que têm configurador próprio (energia solar, subestação, SPDA, QGBT e outros) agora seguem para ele, que calcula o preço pela regra da plataforma. Na energia solar, anexe a fatura de energia do cliente: o histórico de consumo, o município, a ligação, a distribuidora e a tarifa são lidos, e o configurador Solar abre preenchido, com o dimensionamento, a simulação de geração, a economia, o retorno do investimento e o gráfico no documento. Confira os dados lidos antes de seguir. Uma proposta solar já redigida como texto pode ser levada ao configurador pelo botão Levar para o configurador, na própria proposta.",
+    link: "/nova/proposta-ia",
+    disponivel: propostaIaHabilitada,
+  },
+  {
     slug: "proposta-ia-2026-12",
     titulo: "Novidade: proposta com IA",
     mensagem:

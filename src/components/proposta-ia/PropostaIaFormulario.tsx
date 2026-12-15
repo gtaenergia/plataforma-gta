@@ -14,9 +14,11 @@ import { formatBRL, formatDecimal, parseNumber } from "@/lib/format";
 import { SERVICO_IA, type Proposta } from "@/lib/propostas/types";
 import { ACCEPT } from "@/lib/proposta-ia/anexos";
 import { TIPOS_SERVICO, tipoDoCatalogo } from "@/lib/proposta-ia/catalogo";
+import type { ResumoSolar } from "@/lib/proposta-ia/preparo";
 import { ANEXO_MAX_BYTES, ANEXO_MAX_QTD, MAX_CARACTERES_DESCRICAO } from "@/lib/proposta-ia/config";
-import { formularioSchema, lerDados, type AnexoProposta } from "@/lib/proposta-ia/estado";
+import { formularioSchema, lerDados, preparoSchema, type AnexoProposta } from "@/lib/proposta-ia/estado";
 import { LeitorDocx } from "./LeitorDocx";
+import { ResumoDoPreparo } from "./ResumoDoPreparo";
 import { buscarProposta, gerarPropostaFinal, urlPrevia } from "./acoes";
 
 /** O engenheiro que o molde já trazia fixo: continua sendo o padrão. */
@@ -52,7 +54,7 @@ const INICIAL: Vals = {
   descricao: "",
 };
 
-type Etapa = "carregando" | "formulario" | "redigindo" | "revisao";
+type Etapa = "carregando" | "formulario" | "redigindo" | "revisao" | "preparado";
 
 const tamanho = (b: number) => (b >= 1024 * 1024 ? `${formatDecimal(b / 1024 / 1024, 1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
 
@@ -60,6 +62,10 @@ const tamanho = (b: number) => (b >= 1024 * 1024 ? `${formatDecimal(b / 1024 / 1
  * Página 1 da proposta com IA: o formulário-base de qualquer proposta da GTA
  * e, depois de redigida, a revisão — a prévia do documento com "Está bom
  * assim" (gera pelo fluxo normal) ou "Preciso de alterações" (página 2).
+ *
+ * Serviço com configurador (Solar, subestação, SPDA…) não vira texto livre: o
+ * formulário prepara o configurador dele, que calcula o preço e, no Solar, a
+ * simulação de geração, a economia e o gráfico do documento.
  */
 export function PropostaIaFormulario({ propostaId }: { propostaId?: string }) {
   const router = useRouter();
@@ -77,6 +83,7 @@ export function PropostaIaFormulario({ propostaId }: { propostaId?: string }) {
   const [aviso, setAviso] = useState<string | null>(null);
   const [gerando, setGerando] = useState(false);
   const [gerada, setGerada] = useState(false);
+  const [preparo, setPreparo] = useState<{ destino: string; resumo: ResumoSolar } | null>(null);
   const pedido = useRef<AbortController | null>(null);
   const campoArquivo = useRef<HTMLInputElement>(null);
 
@@ -105,7 +112,11 @@ export function PropostaIaFormulario({ propostaId }: { propostaId?: string }) {
     }
     buscarProposta(propostaId)
       .then((p) => {
-        if (p.serviceKey !== SERVICO_IA) throw new Error("Esta proposta não é uma proposta com IA.");
+        // Já levada para o configurador: abre lá.
+        if (p.serviceKey !== SERVICO_IA) {
+          router.replace(`/nova/${p.serviceKey}?proposta=${p.id}`);
+          return;
+        }
         const d = lerDados(p.dados);
         setProposta(p);
         setForm((f) => ({
@@ -139,10 +150,12 @@ export function PropostaIaFormulario({ propostaId }: { propostaId?: string }) {
         setErro(e instanceof Error ? e.message : "Não foi possível abrir a proposta.");
         setEtapa("formulario");
       });
-  }, [propostaId]);
+  }, [propostaId, router]);
 
   const valor = parseNumber(form.valor);
   const doCatalogo = tipoDoCatalogo(form.tipoServico);
+  const configurador = doCatalogo?.configurador;
+  const ehSolar = configurador === "solar";
 
   async function anexar(arquivos: FileList | null) {
     if (!arquivos?.length) return;
@@ -226,6 +239,58 @@ export function PropostaIaFormulario({ propostaId }: { propostaId?: string }) {
     }
   }
 
+  /** Serviço com configurador: prepara o rascunho dele (no Solar, lendo a fatura) e abre o configurador. */
+  async function preparar() {
+    const origem = etapa;
+    setErro(null);
+    setAviso(null);
+    const conferido = preparoSchema.safeParse({
+      clienteNome: form.clienteNome,
+      cidadeUf: form.cidadeUf,
+      localAtividade: form.localAtividade,
+      engenheiroResponsavel: form.engenheiroResponsavel,
+      tipoServico: form.tipoServico,
+      valorTotal: 0,
+      cond,
+      prazoExecucao: form.prazoExecucao,
+      validadeDias: form.validadeDias,
+      dataEmissao: form.dataEmissao,
+      referenciaSeq: form.referenciaSeq || "1",
+      descricao: ehSolar ? form.descricao : "",
+      anexos: ehSolar ? anexos : [],
+    });
+    if (!conferido.success) {
+      setErro(conferido.error.issues[0]?.message ?? "Confira os campos do formulário.");
+      return;
+    }
+    setEtapa("redigindo");
+    const controle = new AbortController();
+    pedido.current = controle;
+    try {
+      const res = await fetch("/api/proposta-ia/preparar", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ propostaId: proposta?.id ?? propostaId, formulario: conferido.data }),
+        signal: controle.signal,
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error ?? "Não foi possível preparar o configurador.");
+      edicao.marcarSalvo();
+      if (d.resumo) {
+        setPreparo({ destino: d.destino as string, resumo: d.resumo as ResumoSolar });
+        setEtapa("preparado");
+      } else {
+        router.push(d.destino as string);
+      }
+    } catch (e) {
+      setEtapa(origem === "revisao" ? "revisao" : "formulario");
+      if (controle.signal.aborted) setAviso("Preparação cancelada. Os dados do formulário continuam aqui.");
+      else setErro(e instanceof Error ? e.message : "Não foi possível preparar o configurador.");
+    } finally {
+      pedido.current = null;
+    }
+  }
+
   async function gerar() {
     if (!proposta) return;
     setGerando(true);
@@ -247,6 +312,10 @@ export function PropostaIaFormulario({ propostaId }: { propostaId?: string }) {
         Carregando a proposta…
       </p>
     );
+  }
+
+  if (etapa === "preparado" && preparo) {
+    return <ResumoDoPreparo resumo={preparo.resumo} destino={preparo.destino} />;
   }
 
   if (etapa === "revisao" && proposta) {
@@ -271,7 +340,13 @@ export function PropostaIaFormulario({ propostaId }: { propostaId?: string }) {
           <LeitorDocx url={urlPrevia(proposta.id)} versao={versao} className="mt-4 h-[70vh] min-h-[420px]" />
         </section>
 
-        {gerada ? (
+        {configurador ? (
+          <Alert tone="amber" titulo="Este serviço é montado no configurador.">
+            {ehSolar
+              ? "O texto acima não traz o dimensionamento, a simulação de geração, a economia nem o gráfico que a proposta solar da GTA tem. Leve a proposta para o configurador Solar: com a fatura anexada ao formulário, ele já abre com o consumo, o município, a ligação, a distribuidora e a tarifa."
+              : "O texto acima não usa o cálculo de preço da plataforma. Leve a proposta para o configurador do serviço: os dados do cliente, os prazos e o pagamento seguem com ela."}
+          </Alert>
+        ) : gerada ? (
           <Alert tone="green" titulo="Proposta gerada.">
             O documento foi baixado e a proposta está no <Link href="/propostas" className="underline">histórico</Link>, pronta para enviar à aprovação.
           </Alert>
@@ -279,16 +354,24 @@ export function PropostaIaFormulario({ propostaId }: { propostaId?: string }) {
           <p className="text-sm font-medium text-gta-navy dark:text-slate-100">A proposta está pronta para enviar ao cliente?</p>
         )}
         <div className="flex flex-wrap items-center gap-3">
-          <button className="btn-primary" onClick={gerar} disabled={gerando}>
-            {gerando ? "Gerando…" : gerada ? "Gerar de novo" : "Está bom assim — gerar proposta"}
-          </button>
-          <Link href={`/nova/${SERVICO_IA}/alteracoes?proposta=${proposta.id}`} className="btn-secondary">
-            Preciso de alterações
-          </Link>
+          {configurador ? (
+            <button className="btn-primary" onClick={preparar}>
+              Levar para o configurador
+            </button>
+          ) : (
+            <>
+              <button className="btn-primary" onClick={gerar} disabled={gerando}>
+                {gerando ? "Gerando…" : gerada ? "Gerar de novo" : "Está bom assim — gerar proposta"}
+              </button>
+              <Link href={`/nova/${SERVICO_IA}/alteracoes?proposta=${proposta.id}`} className="btn-secondary">
+                Preciso de alterações
+              </Link>
+            </>
+          )}
           <button
             className="btn-link"
             onClick={() => {
-              setAviso("Ao redigir de novo a partir do formulário, o texto atual e as alterações já pedidas são substituídos.");
+              if (!configurador) setAviso("Ao redigir de novo a partir do formulário, o texto atual e as alterações já pedidas são substituídos.");
               setEtapa("formulario");
             }}
           >
@@ -338,23 +421,26 @@ export function PropostaIaFormulario({ propostaId }: { propostaId?: string }) {
                 rotuloNovo="Serviço personalizado: “{v}”"
               />
             </Campo>
-            <Campo className="sm:col-span-3" label="Engenheiro responsável *" hint={<p className="mt-1 hint">Sai nos dados da contratada, no fim da proposta.</p>}>
-              <Combobox value={form.engenheiroResponsavel} onChange={(v) => set("engenheiroResponsavel", v)} options={engenheiros} placeholder="Escolher…" />
-            </Campo>
+            {!configurador && (
+              <Campo className="sm:col-span-3" label="Engenheiro responsável *" hint={<p className="mt-1 hint">Sai nos dados da contratada, no fim da proposta.</p>}>
+                <Combobox value={form.engenheiroResponsavel} onChange={(v) => set("engenheiroResponsavel", v)} options={engenheiros} placeholder="Escolher…" />
+              </Campo>
+            )}
           </div>
-          {doCatalogo?.configurador && (
-            <p className="mt-3 hint">
-              Este serviço tem configurador com o preço calculado pela plataforma.{" "}
-              <Link href={`/nova/${doCatalogo.configurador}`} className="btn-link">
-                Abrir o configurador
-              </Link>
-            </p>
+          {configurador && (
+            <Alert tone="indigo" className="mt-4" titulo={ehSolar ? "A proposta solar é montada no configurador Solar." : "Este serviço é montado no configurador próprio."}>
+              {ehSolar
+                ? "Ele dimensiona o sistema, simula a geração mês a mês, calcula a economia e o retorno do investimento e põe o gráfico no documento. Anexe abaixo a fatura de energia do cliente: o histórico de consumo, o município, a ligação, a distribuidora e a tarifa já entram no configurador."
+                : "Ele calcula o preço pela regra da plataforma. Os dados do cliente e os prazos abaixo já entram nele; o escopo, os valores e o pagamento são definidos lá."}
+            </Alert>
           )}
         </section>
 
         <section className="section-card">
-          <h2 className="section-title">Valor e prazos</h2>
+          <h2 className="section-title">{configurador ? "Prazos" : "Valor e prazos"}</h2>
           <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-6">
+            {!configurador && (
+            <>
             <Campo className="sm:col-span-3" label="Valor total da proposta (R$) *" hint={<p className="mt-1 hint">É o único preço do documento: o texto não cria nem altera valores.</p>}>
               <input className="field-input" inputMode="decimal" value={form.valor} onChange={(e) => set("valor", e.target.value)} placeholder="Ex.: 12.500,00" />
             </Campo>
@@ -364,7 +450,13 @@ export function PropostaIaFormulario({ propostaId }: { propostaId?: string }) {
                 <div className="mt-0.5 text-lg font-bold">{formatBRL(valor)}</div>
               </div>
             </div>
-            <Campo className="sm:col-span-6" label="Prazo de execução *">
+            </>
+            )}
+            <Campo
+              className="sm:col-span-6"
+              label={configurador ? "Prazo de execução" : "Prazo de execução *"}
+              hint={configurador ? <p className="mt-1 hint">Em branco, vale o prazo padrão do configurador.</p> : undefined}
+            >
               <input className="field-input" value={form.prazoExecucao} onChange={(e) => set("prazoExecucao", e.target.value)} placeholder="Ex.: 30 a 45 dias após a aprovação da proposta" />
             </Campo>
             <Campo className="sm:col-span-2" label="Emissão">
@@ -373,22 +465,27 @@ export function PropostaIaFormulario({ propostaId }: { propostaId?: string }) {
             <Campo className="sm:col-span-2" label="Validade (dias)">
               <input type="number" min={1} className="field-input" value={form.validadeDias} onChange={(e) => set("validadeDias", e.target.value)} />
             </Campo>
-            <Campo className="sm:col-span-2" label="Nº sequencial da referência">
-              <input type="number" min={1} className="field-input" value={form.referenciaSeq} onChange={(e) => set("referenciaSeq", e.target.value)} />
-            </Campo>
+            {!configurador && (
+              <Campo className="sm:col-span-2" label="Nº sequencial da referência">
+                <input type="number" min={1} className="field-input" value={form.referenciaSeq} onChange={(e) => set("referenciaSeq", e.target.value)} />
+              </Campo>
+            )}
           </div>
         </section>
 
-        <CondicoesPagamento total={valor} value={cond} onChange={(c) => { edicao.marcarEditado(); setCond(c); }} />
+        {!configurador && <CondicoesPagamento total={valor} value={cond} onChange={(c) => { edicao.marcarEditado(); setCond(c); }} />}
 
+        {(!configurador || ehSolar) && (
         <section className="section-card">
-          <h2 className="section-title">Descrição do serviço</h2>
+          <h2 className="section-title">{ehSolar ? "Fatura e informações do sistema" : "Descrição do serviço"}</h2>
           <p className="mt-1 subtitle">
-            Conte o que será feito, para quê e o que está ou não incluso. Quanto mais detalhe (equipamentos, quantidades, normas, exclusões), mais fiel sai o texto.
+            {ehSolar
+              ? "Anexe a fatura de energia (PDF ou foto) com o histórico de consumo. Na descrição, informe o que souber: tipo de telhado, folga desejada sobre o consumo, valor do kit, potência dos módulos."
+              : "Conte o que será feito, para quê e o que está ou não incluso. Quanto mais detalhe (equipamentos, quantidades, normas, exclusões), mais fiel sai o texto."}
           </p>
           <Campo
             className="mt-4"
-            label="Descrição *"
+            label={ehSolar ? "Descrição" : "Descrição *"}
             hint={
               <p className="mt-1 hint">
                 {form.descricao.length.toLocaleString("pt-BR")} de {MAX_CARACTERES_DESCRICAO.toLocaleString("pt-BR")} caracteres
@@ -400,7 +497,11 @@ export function PropostaIaFormulario({ propostaId }: { propostaId?: string }) {
               maxLength={MAX_CARACTERES_DESCRICAO}
               value={form.descricao}
               onChange={(e) => set("descricao", e.target.value)}
-              placeholder="Ex.: Inspeção termográfica dos quadros elétricos da fábrica (QGBT e 6 quadros de distribuição), com relatório indicando pontos quentes e recomendações. Não inclui correções."
+              placeholder={
+                ehSolar
+                  ? "Ex.: Residência com telhado colonial. Cliente pretende instalar ar-condicionado: prever 20% a mais de consumo."
+                  : "Ex.: Inspeção termográfica dos quadros elétricos da fábrica (QGBT e 6 quadros de distribuição), com relatório indicando pontos quentes e recomendações. Não inclui correções."
+              }
             />
           </Campo>
 
@@ -436,14 +537,19 @@ export function PropostaIaFormulario({ propostaId }: { propostaId?: string }) {
             </label>
           </div>
         </section>
+        )}
       </fieldset>
 
       {redigindo ? (
         <div className="section-card flex flex-wrap items-center gap-3" role="status">
           <Loader2 className="h-5 w-5 animate-spin text-gta-indigo" aria-hidden />
           <div className="min-w-0 flex-1">
-            <div className="font-medium text-gta-navy dark:text-slate-100">Redigindo a proposta…</div>
-            <p className="subtitle">Costuma levar de 30 segundos a 2 minutos. Não feche esta página.</p>
+            <div className="font-medium text-gta-navy dark:text-slate-100">
+              {configurador ? (ehSolar ? "Lendo a fatura e preparando o configurador…" : "Preparando o configurador…") : "Redigindo a proposta…"}
+            </div>
+            <p className="subtitle">
+              {configurador && !ehSolar ? "Só um instante." : "Costuma levar de 30 segundos a 2 minutos. Não feche esta página."}
+            </p>
           </div>
           <button className="btn-secondary" onClick={() => pedido.current?.abort()}>
             Cancelar
@@ -451,9 +557,15 @@ export function PropostaIaFormulario({ propostaId }: { propostaId?: string }) {
         </div>
       ) : (
         <div className="flex flex-wrap items-center gap-3">
-          <button className="btn-primary" onClick={redigir} disabled={!!enviandoAnexo}>
-            {proposta?.dados && lerDados(proposta.dados).rascunho ? "Redigir de novo" : "Redigir proposta"}
-          </button>
+          {configurador ? (
+            <button className="btn-primary" onClick={preparar} disabled={!!enviandoAnexo}>
+              {ehSolar ? "Preparar no configurador Solar" : "Abrir no configurador"}
+            </button>
+          ) : (
+            <button className="btn-primary" onClick={redigir} disabled={!!enviandoAnexo}>
+              {proposta?.dados && lerDados(proposta.dados).rascunho ? "Redigir de novo" : "Redigir proposta"}
+            </button>
+          )}
           {proposta && lerDados(proposta.dados).rascunho && (
             <button className="btn-link" onClick={() => { setAviso(null); setEtapa("revisao"); }}>
               Voltar à proposta redigida

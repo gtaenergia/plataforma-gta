@@ -12,7 +12,11 @@ export interface TipoServico {
   label: string;
   /** Prefixo da referência (GTA-ANO-CLIENTE-PREFIXO-00N). */
   prefixo: string;
-  /** Há configurador com preço calculado para este serviço: a tela sugere usá-lo. */
+  /**
+   * Há configurador para este serviço: a proposta é montada nele, com o preço
+   * (e, no Solar, a simulação e os gráficos) calculado pela plataforma, e não
+   * redigida como texto livre.
+   */
   configurador?: string;
 }
 
@@ -60,6 +64,11 @@ const normalizar = (s: string) =>
 export function tipoDoCatalogo(label: string): TipoServico | undefined {
   const alvo = normalizar(label);
   return alvo ? TIPOS_SERVICO.find((t) => normalizar(t.label) === alvo) : undefined;
+}
+
+/** A chave do configurador deste tipo de serviço, quando ele tiver um. */
+export function configuradorDoTipo(label: string): string | undefined {
+  return tipoDoCatalogo(label)?.configurador;
 }
 
 /**

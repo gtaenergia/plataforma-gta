@@ -200,6 +200,15 @@ valor à negociação.
 Usa a **mesma chave** do assistente (`ANTHROPIC_API_KEY`): com ela definida,
 os dois ligam juntos.
 
+- **Serviço com configurador não vira texto livre.** Energia solar, subestação,
+  SPDA, QGBT e os demais tipos do catálogo que têm configurador seguem para ele
+  (`/api/proposta-ia/preparar`): o preço sai da regra da plataforma e, no Solar,
+  o documento traz o dimensionamento, a simulação de geração, a economia, o
+  retorno e o gráfico. No Solar, a fatura anexada é lida (consumo dos 12 meses,
+  município, ligação, distribuidora, tarifa) e o configurador abre preenchido;
+  os demais abrem só com os dados do cliente, sem chamar o modelo. Proposta com
+  IA antiga desses tipos ganha o botão "Levar para o configurador", que a
+  converte no lugar (o vínculo com o CRM segue).
 - **O documento não menciona IA.** A plataforma confere o texto antes de
   mostrá-lo e pede de novo se aparecer qualquer menção a IA, ao modelo ou a
   "gerado automaticamente".
@@ -209,13 +218,15 @@ os dois ligam juntos.
 - **Modelo:** Claude Opus 5.5, esforço médio (`src/lib/proposta-ia/config.ts`;
   dá para trocar por Sonnet 5.5, mais barato). Se o modelo recusar um pedido, a
   própria API refaz com outro modelo (`fallbacks`).
-- **Custo:** cada redação ou alteração consome créditos. O administrador vê, no
-  rodapé do formulário, quantas redações houve no mês e uma estimativa do gasto.
+- **Custo:** cada redação, alteração ou leitura de fatura consome créditos. O
+  administrador vê, no rodapé do formulário, quantos pedidos houve no mês e uma
+  estimativa do gasto.
 - **Limites:** 20 redações/alterações por pessoa por hora; 40 alterações por
   proposta; anexos em PDF ou imagem, até 4 MB cada e 10 por proposta.
 - **Anexos:** vão para a Files API da Anthropic e expiram em 90 dias. Depois
   disso, as alterações seguem sem os arquivos (o texto já traz o que se tirou
-  deles); para redigir do zero com eles, é preciso anexá-los de novo.
+  deles) e a leitura da fatura usa só a descrição, com um aviso; para usar os
+  arquivos de novo, é preciso anexá-los de novo.
 - **Tempo de resposta:** as rotas de redação aceitam até 300 s
   (`maxDuration = 300`), o que exige o **Fluid compute** ligado no projeto (é o
   padrão em projetos novos da Vercel). Se o build reclamar de `maxDuration`,

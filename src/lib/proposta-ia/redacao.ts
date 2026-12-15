@@ -2,7 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import type { UsoDeTokens } from "@/lib/assistente/config";
 import { ESFORCO, MAX_TOKENS, MODELO } from "./config";
 import { respostaSchema, validarRascunho } from "./esquema";
-import { totalDosItens, type FormularioProposta, type MensagemConversa, type Rascunho } from "./estado";
+import { totalDosItens, type AnexoProposta, type FormularioProposta, type MensagemConversa, type Rascunho } from "./estado";
 import { ESQUEMA_RESPOSTA, INSTRUCOES, mensagemDeAlteracao, mensagemInicial, respostaParaHistorico } from "./prompt";
 
 /**
@@ -11,9 +11,9 @@ import { ESQUEMA_RESPOSTA, INSTRUCOES, mensagemDeAlteracao, mensagemInicial, res
  * aparecer no documento) ou o motivo de não ter saído.
  */
 
-type MensagemDaApi = Anthropic.Beta.Messages.BetaMessageParam;
+export type MensagemDaApi = Anthropic.Beta.Messages.BetaMessageParam;
 type BlocoDaApi = Anthropic.Beta.Messages.BetaContentBlockParam;
-type Resposta = Anthropic.Beta.Messages.BetaMessage;
+export type Resposta = Anthropic.Beta.Messages.BetaMessage;
 
 export type ClienteDaRedacao = Pick<Anthropic, "beta">;
 
@@ -24,7 +24,7 @@ export type ResultadoDaRedacao =
 /** Correções pedidas ao modelo quando a resposta não passa na conferência. */
 const MAX_CORRECOES = 1;
 
-function somar(uso: UsoDeTokens, u: Resposta["usage"]) {
+export function somar(uso: UsoDeTokens, u: Resposta["usage"]) {
   uso.entrada += u.input_tokens ?? 0;
   uso.saida += u.output_tokens ?? 0;
   uso.cacheLeitura += u.cache_read_input_tokens ?? 0;
@@ -32,7 +32,7 @@ function somar(uso: UsoDeTokens, u: Resposta["usage"]) {
 }
 
 /** Os anexos como blocos do primeiro pedido: PDF como documento, imagem como imagem. */
-function blocosDosAnexos(f: FormularioProposta): BlocoDaApi[] {
+export function blocosDosAnexos(f: { anexos: AnexoProposta[] }): BlocoDaApi[] {
   return f.anexos.map((a): BlocoDaApi =>
     a.tipo === "pdf"
       ? { type: "document", source: { type: "file", file_id: a.fileId }, title: a.nome }
@@ -69,7 +69,7 @@ export function montarMensagens(
   return mensagens;
 }
 
-const textoDa = (r: Resposta) =>
+export const textoDa = (r: Resposta) =>
   r.content
     .filter((b): b is Anthropic.Beta.Messages.BetaTextBlock => b.type === "text")
     .map((b) => b.text)

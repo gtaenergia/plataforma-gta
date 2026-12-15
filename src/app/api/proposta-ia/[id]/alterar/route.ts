@@ -4,6 +4,7 @@ import { z } from "zod";
 import { getUsoStore } from "@/lib/assistente/uso-store";
 import type { UsoDeTokens } from "@/lib/assistente/config";
 import { getPropostaStore } from "@/lib/propostas/store";
+import { configuradorDoTipo } from "@/lib/proposta-ia/catalogo";
 import { MAX_ALTERACOES, MAX_CARACTERES_PEDIDO, ORIGEM_USO, propostaIaHabilitada } from "@/lib/proposta-ia/config";
 import { brl, formularioSchema, lerDados, totalDosItens, type DadosPropostaIa, type MensagemConversa } from "@/lib/proposta-ia/estado";
 import { redigir } from "@/lib/proposta-ia/redacao";
@@ -15,6 +16,7 @@ import {
   mensagemDoErro,
   NAO_CONFIGURADO,
   passouDoLimite,
+  USE_O_CONFIGURADOR,
 } from "@/lib/proposta-ia/servidor";
 import { getCurrentUser } from "@/lib/session";
 
@@ -56,6 +58,7 @@ export async function POST(req: Request, ctx: Ctx) {
   if (!form.success || !dados.rascunho) {
     return NextResponse.json({ error: "Esta proposta ainda não foi redigida. Preencha o formulário primeiro." }, { status: 409 });
   }
+  if (configuradorDoTipo(form.data.tipoServico)) return NextResponse.json({ error: USE_O_CONFIGURADOR }, { status: 409 });
   const pedidosFeitos = dados.conversa.filter((m) => m.papel === "pessoa").length;
   if (pedidosFeitos >= MAX_ALTERACOES) {
     return NextResponse.json(

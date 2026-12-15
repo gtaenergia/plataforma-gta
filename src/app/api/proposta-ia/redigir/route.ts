@@ -5,6 +5,7 @@ import type { UsoDeTokens } from "@/lib/assistente/config";
 import { negociacaoDaProposta } from "@/lib/crm/retorno";
 import { getPropostaStore } from "@/lib/propostas/store";
 import { SERVICO_IA } from "@/lib/propostas/types";
+import { configuradorDoTipo } from "@/lib/proposta-ia/catalogo";
 import { ORIGEM_USO, propostaIaHabilitada } from "@/lib/proposta-ia/config";
 import { formularioSchema, type DadosPropostaIa } from "@/lib/proposta-ia/estado";
 import { redigir } from "@/lib/proposta-ia/redacao";
@@ -16,6 +17,7 @@ import {
   mensagemDoErro,
   NAO_CONFIGURADO,
   passouDoLimite,
+  USE_O_CONFIGURADOR,
 } from "@/lib/proposta-ia/servidor";
 import { getCurrentUser } from "@/lib/session";
 
@@ -52,6 +54,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: primeiro?.message ?? "Dados inválidos.", issues: form.error.flatten() }, { status: 422 });
   }
   const formulario = form.data;
+  if (configuradorDoTipo(formulario.tipoServico)) return NextResponse.json({ error: USE_O_CONFIGURADOR }, { status: 409 });
 
   const anterior = corpo.data.propostaId ? await carregarPropostaIa(corpo.data.propostaId) : null;
   if (corpo.data.propostaId && !anterior) return NextResponse.json({ error: "Proposta não encontrada." }, { status: 404 });

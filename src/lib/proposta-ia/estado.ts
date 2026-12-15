@@ -51,6 +51,20 @@ export const formularioSchema = z.object({
 });
 export type FormularioProposta = z.infer<typeof formularioSchema>;
 
+/**
+ * O formulário quando o serviço tem configurador. O preço sai do configurador,
+ * então não há valor a informar; o engenheiro e o texto também ficam com ele.
+ * A descrição e os anexos só servem ao Solar (a fatura de energia), e são
+ * opcionais: sem eles o configurador abre só com os dados do cliente.
+ */
+export const preparoSchema = formularioSchema.extend({
+  engenheiroResponsavel: texto(120).default(""),
+  valorTotal: z.number().min(0).max(1e9).default(0),
+  prazoExecucao: texto(300).default(""),
+  descricao: texto(MAX_CARACTERES_DESCRICAO).default(""),
+});
+export type FormularioPreparo = z.infer<typeof preparoSchema>;
+
 // ------------------------------------------------------------------ o texto redigido
 
 export interface ItemRascunho {

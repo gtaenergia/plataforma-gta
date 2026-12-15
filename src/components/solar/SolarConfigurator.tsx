@@ -19,6 +19,7 @@ import { Combobox } from "@/components/Combobox";
 import { Alert, Kpi } from "@/components/ui";
 import { parseNumber } from "@/lib/format";
 import { fraseDoErroDeCalculo, sanearFormSolar } from "@/services/solar/saneamento";
+import { TIPOS_TELHADO } from "@/services/solar/opcoes";
 import { Campo } from "@/components/Campo";
 import { useEdicaoPendente } from "@/components/useAvisoNaoSalvo";
 import { DetalhamentoPreco, EquipeResponsavelCard, useEquipeResponsavel, type EquipeSalva } from "@/components/equipe/EquipeResponsavel";
@@ -52,16 +53,6 @@ function DicaPadrao({ fora, padrao, onVoltar }: { fora: boolean; padrao: string 
 
 const MESES = ["Janeiro","Fevereiro","Março","Abril","Maio","Junho","Julho","Agosto","Setembro","Outubro","Novembro","Dezembro"];
 
-/** Estruturas de fixação atendidas (define o kit de fixação da lista de materiais). */
-const TIPOS_TELHADO = [
-  "Colonial",
-  "Telha metálica",
-  "Telha",
-  "Telha shingle",
-  "Telha fibrocimento",
-  "Laje",
-  "Solo",
-];
 
 interface Form {
   clienteNome: string;
