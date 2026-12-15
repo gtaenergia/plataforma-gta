@@ -28,6 +28,13 @@ export interface Novidade {
 
 export const NOVIDADES: Novidade[] = [
   {
+    slug: "documentos-internos-2026-12",
+    titulo: "Documentos: modelos internos e dados dos engenheiros",
+    mensagem:
+      "No menu do usuário (canto superior direito), Documentos reúne os modelos e documentos internos da GTA, como a procuração e o carimbo, para baixar. Qualquer pessoa da equipe pode enviar um documento ou trocar o arquivo pela versão atualizada. Na mesma tela ficam as fichas dos engenheiros, com botões para copiar a qualificação da procuração e as linhas do carimbo.",
+    link: "/documentos",
+  },
+  {
     slug: "assistente-acesso-e-tarefas-2026-12",
     titulo: "Assistente: mais dados e criação de tarefas",
     mensagem:

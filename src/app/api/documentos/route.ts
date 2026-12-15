@@ -1,0 +1,47 @@
+import { NextResponse } from "next/server";
+import { campo } from "@/lib/ajuda/envio";
+import { dadosDoDocumentoSchema, nomeDoArquivo } from "@/lib/documentos/arquivos";
+import { getDocumentosStore } from "@/lib/documentos/documentos-store";
+import { arquivoDoEnvio } from "@/lib/documentos/envio";
+import { nomesDaEquipe } from "@/lib/users/diretorio";
+import { getCurrentUser } from "@/lib/session";
+
+export const runtime = "nodejs";
+
+/** Os modelos e documentos internos. Qualquer pessoa autenticada os vê. */
+export async function GET() {
+  const me = await getCurrentUser();
+  if (!me) return NextResponse.json({ error: "Não autenticado." }, { status: 401 });
+  const [documentos, nomes] = await Promise.all([getDocumentosStore().list(), nomesDaEquipe()]);
+  return NextResponse.json({ documentos: documentos.map((d) => ({ ...d, enviadoPorNome: nomes(d.enviadoPor) ?? d.enviadoPorNome })) });
+}
+
+/** Envia um documento novo (título, descrição e o arquivo). Qualquer pessoa autenticada. */
+export async function POST(req: Request) {
+  const me = await getCurrentUser();
+  if (!me) return NextResponse.json({ error: "Não autenticado." }, { status: 401 });
+
+  let form: FormData;
+  try {
+    form = await req.formData();
+  } catch {
+    return NextResponse.json({ error: "Envio inválido (esperado multipart/form-data)." }, { status: 400 });
+  }
+  const dados = dadosDoDocumentoSchema.safeParse({ titulo: campo(form, "titulo") ?? "", descricao: campo(form, "descricao") ?? "" });
+  if (!dados.success) {
+    return NextResponse.json({ error: dados.error.issues[0]?.message ?? "Dados inválidos." }, { status: 422 });
+  }
+  const arquivo = await arquivoDoEnvio(form);
+  if (!arquivo) return NextResponse.json({ error: "Escolha o arquivo do documento." }, { status: 422 });
+  if ("error" in arquivo) return NextResponse.json({ error: arquivo.error }, { status: arquivo.status });
+
+  const documento = await getDocumentosStore().create({
+    titulo: dados.data.titulo,
+    descricao: dados.data.descricao,
+    nomeArquivo: nomeDoArquivo(arquivo.nome, dados.data.titulo, arquivo.extensao),
+    bytes: arquivo.bytes,
+    enviadoPor: me.email,
+    enviadoPorNome: me.name,
+  });
+  return NextResponse.json({ documento }, { status: 201 });
+}
