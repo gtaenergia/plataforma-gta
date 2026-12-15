@@ -8,7 +8,8 @@ import type { UsoDeTokens } from "./config";
 /**
  * O registro de uso do assistente: uma linha por pergunta, com quem perguntou,
  * quando e quantos tokens ela consumiu. Serve a duas coisas — o limite de
- * perguntas por pessoa e a estimativa de gasto que o administrador vê.
+ * perguntas por pessoa e a estimativa de gasto do mês (`GET /api/assistente`,
+ * para o administrador; desde 15/12/2026 a tela não a mostra mais).
  *
  * O TEXTO da pergunta e da resposta não é guardado: a conversa fica só no
  * navegador de quem a teve.

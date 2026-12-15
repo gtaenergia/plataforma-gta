@@ -21,5 +21,5 @@ export async function Assistente() {
   }
   if (!me || me.mustChangePassword) return null;
   // `key`: outra pessoa na mesma aba começa com o painel e a conversa zerados.
-  return <AssistenteChat key={me.id} chave={me.id} primeiroNome={me.name.trim().split(/\s+/)[0] ?? ""} admin={me.role === "admin"} />;
+  return <AssistenteChat key={me.id} chave={me.id} primeiroNome={me.name.trim().split(/\s+/)[0] ?? ""} />;
 }

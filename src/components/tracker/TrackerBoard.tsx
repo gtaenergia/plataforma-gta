@@ -9,6 +9,7 @@ import { AbaRelatorios } from "./AbaRelatorios";
 import { AbaCalendario } from "./AbaCalendario";
 import type { Usuario } from "./comum";
 import { podeTrocarDeVista } from "./pendencias";
+import { resolvedorDeNomes, type PessoaNome } from "@/lib/users/nomes";
 
 /**
  * Casca do Expediente: abas (Metas do dia / Dashboard / Relatórios /
@@ -45,6 +46,8 @@ export function TrackerBoard({
   const [usuarioSelecionado, setUsuarioSelecionado] = useState(usuarioInicial ?? meEmail);
   const [tarefas, setTarefas] = useState<Task[]>([]);
   const [usuarios, setUsuarios] = useState<Usuario[]>([]);
+  /** Quem saiu da equipe: só para o nome no painel e no PDF ("Nome (Desativado)"). */
+  const [desativados, setDesativados] = useState<PessoaNome[]>([]);
 
   // O aviso pode ser aberto com a tela já carregada: só a URL muda, e o
   // componente não remonta.
@@ -59,14 +62,20 @@ export function TrackerBoard({
     fetch("/api/tarefas").then((r) => r.json()).then((d) => setTarefas(d.tasks ?? [])).catch(() => {});
     // A lista de usuários só serve ao filtro de equipe e à coluna "Usuário".
     if (podeVerEquipe) {
-      fetch("/api/usuarios").then((r) => r.json()).then((d) => setUsuarios(d.usuarios ?? [])).catch(() => {});
+      fetch("/api/usuarios")
+        .then((r) => r.json())
+        .then((d) => {
+          setUsuarios(d.usuarios ?? []);
+          setDesativados(d.desativados ?? []);
+        })
+        .catch(() => {});
     }
   }, [podeVerEquipe]);
 
   const nomeDe = useMemo(() => {
-    const map = new Map(usuarios.map((u) => [u.email, u.name]));
-    return (email: string) => (email === meEmail ? meNome : map.get(email) ?? email);
-  }, [usuarios, meEmail, meNome]);
+    const nome = resolvedorDeNomes({ usuarios, desativados });
+    return (email: string) => (email === meEmail ? meNome : nome(email) ?? email);
+  }, [usuarios, desativados, meEmail, meNome]);
 
   const mostrarUsuario = usuarioSelecionado !== meEmail;
 

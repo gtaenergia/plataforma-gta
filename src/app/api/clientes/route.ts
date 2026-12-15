@@ -3,7 +3,7 @@ import { getClienteStore } from "@/lib/clientes/store";
 import { criarClienteSchema } from "@/lib/clientes/types";
 import { garantirContatoDoCliente } from "@/lib/crm/contato-do-cliente";
 import { getCurrentUser } from "@/lib/session";
-import { users } from "@/lib/users/store";
+import { nomesDaEquipe } from "@/lib/users/diretorio";
 
 export const runtime = "nodejs";
 
@@ -12,11 +12,12 @@ export async function GET() {
   if (!user) return NextResponse.json({ error: "Não autenticado." }, { status: 401 });
   const clientes = await getClienteStore().list();
 
-  // Resolve o nome do criador a partir do e-mail (apenas exibição).
-  const nomePorEmail = new Map((await (await users()).list()).map((u) => [u.email.toLowerCase(), u.name]));
+  // Resolve o nome do criador a partir do e-mail (apenas exibição). Quem saiu
+  // da equipe aparece como "Nome (Desativado)".
+  const nomeDe = await nomesDaEquipe();
   const enriquecidos = clientes.map((c) => ({
     ...c,
-    criadoPorNome: nomePorEmail.get((c.criadoPor ?? "").toLowerCase()) ?? c.criadoPor,
+    criadoPorNome: nomeDe(c.criadoPor ?? "") ?? c.criadoPor,
   }));
 
   return NextResponse.json({ clientes: enriquecidos });

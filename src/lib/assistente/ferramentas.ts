@@ -19,7 +19,7 @@ import { prioridadeLabel, statusLabel, trabalhoEntregue, type Task } from "@/lib
 import { statusAberto } from "@/lib/tasks/verificacao";
 import { getTrackerStore } from "@/lib/tracker/store";
 import { duracaoMin, formatarDuracao } from "@/lib/tracker/types";
-import { users } from "@/lib/users/store";
+import { equipeComDesativados, nomesDaEquipe } from "@/lib/users/diretorio";
 import { getService } from "@/services/registry";
 
 /**
@@ -85,8 +85,15 @@ interface Pessoa {
   email: string;
   nome: string;
 }
+/**
+ * Quem está na equipe hoje: é entre essas pessoas que o nome pedido é
+ * procurado ("o que está com a Ana"). Quem saiu não entra na busca — "Paulo"
+ * ficaria ambíguo com um ex-colega —, mas aparece pelo nome nas respostas (ver
+ * `nomesDaEquipe`).
+ */
 async function pessoas(): Promise<Pessoa[]> {
-  return (await (await users()).list()).filter((u) => u.active !== false).map((u) => ({ email: u.email, nome: u.name }));
+  const { usuarios } = await equipeComDesativados();
+  return usuarios.map((u) => ({ email: u.email, nome: u.name }));
 }
 const mesmoEmail = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
@@ -159,7 +166,8 @@ const tarefas: Ferramenta = {
     const alvo = resolverPessoa(e.responsavel, quem, equipe, "todos");
     const agoraSp = agoraEmSaoPaulo(agora);
     const ano = agoraSp.slice(0, 4);
-    const nome = new Map(equipe.map((u) => [u.email.toLowerCase(), u.nome]));
+    // E-mail → nome, com quem saiu da equipe como "Nome (Desativado)".
+    const nome = await nomesDaEquipe();
     const situacao = e.situacao ?? "abertas";
 
     const filtradas = todas
@@ -187,7 +195,7 @@ const tarefas: Ferramenta = {
       tarefas: r.itens.map((t) => ({
         titulo: t.titulo,
         cliente: t.cliente || undefined,
-        responsavel: nome.get(t.responsavel.toLowerCase()) ?? (t.responsavel || "sem responsável"),
+        responsavel: nome(t.responsavel) ?? (t.responsavel || "sem responsável"),
         status: statusLabel(t.status),
         prioridade: prioridadeLabel(t.prioridade),
         prazo_operacional: dataBr(prazoOperacional(t), ano) || undefined,
@@ -257,7 +265,8 @@ const expediente: Ferramenta = {
     });
 
     const emails = [...new Set([...metas.map((m) => m.usuarioEmail), ...noPeriodo.map((l) => l.usuarioEmail), ...dias.map((d) => d.usuarioEmail)])];
-    const nome = new Map(equipe.map((u) => [u.email.toLowerCase(), u.nome]));
+    // E-mail → nome, com quem saiu da equipe como "Nome (Desativado)".
+    const nome = await nomesDaEquipe();
 
     const porPessoa = emails
       .map((email) => {
@@ -271,7 +280,7 @@ const expediente: Ferramenta = {
         const diasComDado = [...new Set([...meus.map((l) => diaEmSaoPaulo(l.inicio)), ...dias.filter((d) => mesmoEmail(d.usuarioEmail, email)).map((d) => d.dia)])].sort();
         const total = minutosDe(() => true);
         return {
-          pessoa: nome.get(email.toLowerCase()) ?? email,
+          pessoa: nome(email) ?? email,
           total_de_horas: formatarDuracao(total),
           minutos: total,
           metas: metas
@@ -433,8 +442,9 @@ const propostas: Ferramenta = {
     },
   },
   async executar(e: z.infer<typeof entradaPropostas>, _quem, agora) {
-    const [todas, equipe] = await Promise.all([getPropostaStore().list(), pessoas()]);
-    const nome = new Map(equipe.map((u) => [u.email.toLowerCase(), u.nome]));
+    const todas = await getPropostaStore().list();
+    // E-mail → nome, com quem saiu da equipe como "Nome (Desativado)".
+    const nome = await nomesDaEquipe();
     const ano = diaEmSaoPaulo(agora.toISOString()).slice(0, 4);
     const servico = (p: { serviceKey: string; dados?: Record<string, unknown> }) => rotuloDoServico(p.serviceKey, p.dados, getService(p.serviceKey)?.label);
     const achadas = todas
@@ -450,7 +460,7 @@ const propostas: Ferramenta = {
         cliente: p.cliente || undefined,
         referencia: p.referencia || undefined,
         situacao: statusPropostaLabel(p.status),
-        criada_por: nome.get((p.criadoPor ?? "").toLowerCase()) ?? undefined,
+        criada_por: nome(p.criadoPor ?? "") ?? undefined,
         criada_em: dataBr(diaEmSaoPaulo(p.criadoEm), ano),
       })),
     };

@@ -12,6 +12,7 @@ import { custoDaEquipe } from "@/lib/mao-de-obra/motor";
 import { acharTipo } from "@/lib/capacidade/motor";
 import type { ConfigCapacidade } from "@/lib/capacidade/types";
 import type { LinhaEquipe } from "@/lib/mao-de-obra/types";
+import { resolvedorDeNomes, type PessoaNome } from "@/lib/users/nomes";
 
 /**
  * Quem da GTA gasta hora nesta proposta, e quanto isso custa.
@@ -73,6 +74,8 @@ export interface EstadoEquipe {
   carregando: boolean;
   capacidade: ConfigCapacidade | null;
   usuarios: { email: string; name: string }[];
+  /** Quem saiu da equipe: só para o nome na proposta antiga ("Nome (Desativado)"), nunca no seletor. */
+  desativados: PessoaNome[];
   custos: Record<string, number>;
   linhas: LinhaTexto[];
   setLinhas: (l: LinhaTexto[]) => void;
@@ -113,6 +116,7 @@ export function useEquipeResponsavel(opcoes: {
   const [carregando, setCarregando] = useState(true);
   const [capacidade, setCapacidade] = useState<ConfigCapacidade | null>(null);
   const [usuarios, setUsuarios] = useState<{ email: string; name: string }[]>([]);
+  const [desativados, setDesativados] = useState<PessoaNome[]>([]);
   const [custos, setCustos] = useState<Record<string, number>>({});
   const [linhas, setLinhas] = useState<LinhaTexto[]>([]);
   const [tipoId, setTipoId] = useState("");
@@ -146,6 +150,7 @@ export function useEquipeResponsavel(opcoes: {
         }
         setCustos(mapa);
         setUsuarios(dUsr.usuarios ?? []);
+        setDesativados(dUsr.desativados ?? []);
         if (rCap.ok) setCapacidade(dCap.config);
         setVisivel(true);
       } catch {
@@ -249,6 +254,7 @@ export function useEquipeResponsavel(opcoes: {
     carregando,
     capacidade,
     usuarios,
+    desativados,
     custos,
     linhas,
     setLinhas,
@@ -306,7 +312,7 @@ export function EquipeResponsavelCard({ estado }: { estado: EstadoEquipe }) {
   }
 
   const t = TEXTO[estado.escopo];
-  const nomeDe = (email: string) => estado.usuarios.find((u) => u.email === email)?.name || email;
+  const nomeDe = (email: string) => resolvedorDeNomes(estado)(email) || email;
   /* A duração fica fora do rótulo para o texto escolhido ser estável: ela muda
      em Planejamento, e um rótulo com "(4 h)" dentro deixaria de casar com o
      que a proposta guardou. Ela aparece na dica abaixo do campo. */
@@ -498,7 +504,7 @@ export function DetalhamentoPreco({
   );
 
   const formaPreco = equipeFormaPreco(projeto.servicoKey);
-  const nomeDe = (email: string) => projeto.usuarios.find((u) => u.email === email)?.name || email;
+  const nomeDe = (email: string) => resolvedorDeNomes(projeto)(email) || email;
 
   /* Uma faixa de seção dentro da tabela. As parcelas de custo são POSITIVAS: a
      versão anterior prefixava cada uma com um sinal de menos, e o resultado era

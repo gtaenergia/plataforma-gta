@@ -21,6 +21,7 @@ import type { RelatorioGerado, RelatorioGeradoCompleto } from "@/lib/expediente/
 import type { AlteracaoPlano, DiaExpediente, Meta, PlanoSemana } from "@/lib/expediente/types";
 import { ymdLocal } from "@/lib/tracker/dias";
 import type { TimeEntry } from "@/lib/tracker/types";
+import { resolvedorDeNomes, type DiretorioDeNomes } from "@/lib/users/nomes";
 
 interface RespostaExpediente {
   metas: Meta[];
@@ -123,14 +124,14 @@ async function montarRelatorio(opts: PedidoDeRelatorio): Promise<RelatorioSemana
     // carregar. Se falharem aqui, valem as da tela.
     buscarJson<{ tasks?: { id: string; titulo: string }[] }>("/api/tarefas").then((d) => d.tasks ?? null, () => null),
     equipe
-      ? buscarJson<{ usuarios?: { email: string; name: string }[] }>("/api/usuarios").then((d) => d.usuarios ?? null, () => null)
+      ? buscarJson<DiretorioDeNomes>("/api/usuarios").then((d) => d, () => null)
       : Promise.resolve(null),
   ]);
 
-  const nomes = new Map((usuarios ?? []).map((u) => [u.email, u.name]));
+  const nomes = resolvedorDeNomes(usuarios ?? {});
   const nomeDe = (email: string) => {
     const daTela = opts.nomeDe(email);
-    return daTela !== email ? daTela : nomes.get(email) ?? email;
+    return daTela !== email ? daTela : nomes(email) ?? email;
   };
   const pessoas = (equipe ? dados.participantes : [usuario])
     .map((email) => ({ email, nome: nomeDe(email) }))

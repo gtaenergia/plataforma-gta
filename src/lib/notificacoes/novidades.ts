@@ -28,6 +28,13 @@ export interface Novidade {
 
 export const NOVIDADES: Novidade[] = [
   {
+    slug: "nome-de-quem-saiu-2026-12",
+    titulo: "Nome de quem saiu da equipe",
+    mensagem:
+      "Quando alguém é desativado ou excluído da plataforma, as tarefas, metas e horas dessa pessoa passam a mostrar o nome dela com a marca (Desativado), em vez do e-mail.",
+    link: "/tarefas",
+  },
+  {
     slug: "proposta-ia-anexo-na-alteracao-2026-12",
     titulo: "Proposta com IA: arquivos no pedido de alteração",
     mensagem:

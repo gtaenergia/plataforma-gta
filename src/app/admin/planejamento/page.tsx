@@ -17,7 +17,7 @@ export default async function AdminPlanejamentoPage() {
       <AppHeader userName={user.name} avatarUrl={user.avatarUrl} isAdmin />
       <main className="app-container py-8">
         <div className="mb-6">
-          <BackLink href="/tarefas">Voltar para Tarefas</BackLink>
+          <BackLink href="/admin">Painel do administrador</BackLink>
           <div className="mt-2">
             <PageHeader
               title="Planejamento e capacidade"

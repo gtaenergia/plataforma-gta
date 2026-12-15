@@ -1,6 +1,5 @@
 import { AppHeader } from "@/components/AppHeader";
 import { PropostaIaFormulario } from "@/components/proposta-ia/PropostaIaFormulario";
-import { UsoDoMes } from "@/components/proposta-ia/UsoDoMes";
 import { propostaIaHabilitada } from "@/lib/proposta-ia/config";
 import { requirePageUser } from "@/lib/session";
 import { CabecalhoPropostaIa, PropostaIaDesligada } from "./cabecalho";
@@ -23,7 +22,6 @@ export default async function PropostaIaPage({ searchParams }: { searchParams: P
           <>
             {/* `key`: trocar de proposta pela URL recomeça a tela do zero. */}
             <PropostaIaFormulario key={proposta ?? "nova"} propostaId={proposta} />
-            {admin && <UsoDoMes />}
           </>
         ) : (
           <PropostaIaDesligada admin={admin} />

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { MessageCircle, RotateCcw, SendHorizontal, Square, X } from "lucide-react";
 import { segmentar, type Trecho } from "@/lib/assistente/formato";
 
@@ -37,7 +37,7 @@ const SUGESTOES = [
 const PREFIXO = "gta-assistente";
 const telaLarga = () => typeof window !== "undefined" && window.matchMedia("(min-width: 640px)").matches;
 
-export function AssistenteChat({ chave, primeiroNome, admin }: { chave: string; primeiroNome: string; admin: boolean }) {
+export function AssistenteChat({ chave, primeiroNome }: { chave: string; primeiroNome: string }) {
   const [aberto, setAberto] = useState(false);
   const [mensagens, setMensagens] = useState<Mensagem[]>([]);
   const [rascunho, setRascunho] = useState("");
@@ -45,7 +45,6 @@ export function AssistenteChat({ chave, primeiroNome, admin }: { chave: string; 
   /** O que está acontecendo enquanto o texto não chega: "Pensando…", "Consultando as tarefas…". */
   const [situacao, setSituacao] = useState<string | null>(null);
   const [erro, setErro] = useState<string | null>(null);
-  const [uso, setUso] = useState<{ perguntas: number; custoEstimadoUsd: number } | null>(null);
   const [restaurado, setRestaurado] = useState(false);
 
   const cancelar = useRef<AbortController | null>(null);
@@ -82,23 +81,11 @@ export function AssistenteChat({ chave, primeiroNome, admin }: { chave: string; 
     return () => document.body.classList.remove("com-assistente");
   }, []);
 
-  const carregarUso = useCallback(async () => {
-    if (!admin) return;
-    try {
-      const res = await fetch("/api/assistente");
-      const data = await res.json();
-      if (res.ok && data.uso) setUso(data.uso);
-    } catch {
-      // A estimativa é um extra: sem ela o painel funciona igual.
-    }
-  }, [admin]);
-
   useEffect(() => {
     if (!aberto) return;
-    carregarUso();
     // No celular o teclado cobriria as sugestões: o foco automático fica para telas largas.
     if (telaLarga()) campo.current?.focus();
-  }, [aberto, carregarUso]);
+  }, [aberto]);
 
   useEffect(() => {
     if (aberto) fim.current?.scrollIntoView({ block: "end" });
@@ -165,7 +152,6 @@ export function AssistenteChat({ chave, primeiroNome, admin }: { chave: string; 
       cancelar.current = null;
       setRespondendo(false);
       setSituacao(null);
-      carregarUso();
     }
   }
 
@@ -318,13 +304,6 @@ export function AssistenteChat({ chave, primeiroNome, admin }: { chave: string; 
             </div>
             <p className="mt-2 text-xs text-slate-600 dark:text-slate-400">
               O assistente só consulta e pode errar: confira o que for importante na tela correspondente.
-              {admin && uso && (
-                <>
-                  {" "}
-                  Uso neste mês: {uso.perguntas.toLocaleString("pt-BR")} {uso.perguntas === 1 ? "pergunta" : "perguntas"}, cerca de US${" "}
-                  {uso.custoEstimadoUsd.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (estimativa).
-                </>
-              )}
             </p>
           </form>
         </section>

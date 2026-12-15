@@ -176,9 +176,9 @@ botão não aparece e nada mais muda.
 A chave **nunca** vai para o código nem para mensagens: o repositório é público.
 
 - **Modelo:** Claude Sonnet 5.5 (`src/lib/assistente/config.ts`).
-- **Custo:** cada pergunta consome créditos da API. O administrador vê, no
-  rodapé do painel, quantas perguntas foram feitas no mês e uma estimativa do
-  gasto; a conta de verdade é a do Console.
+- **Custo:** cada pergunta consome créditos da API. O gasto se acompanha no
+  Console da Anthropic (a plataforma não mostra mais a estimativa do mês na
+  tela: o dono pediu para tirar, em 15/12/2026).
 - **Limites:** 30 perguntas por pessoa por hora. Quando os créditos acabam, o
   assistente avisa e volta a responder quando forem renovados.
 - **Privacidade:** as perguntas e os dados consultados para respondê-las passam

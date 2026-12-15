@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/session";
 import { equipeComercial } from "@/lib/users/equipe";
+import { equipeComDesativados } from "@/lib/users/diretorio";
 import { users } from "@/lib/users/store";
 
 export const runtime = "nodejs";
@@ -12,6 +13,10 @@ export const runtime = "nodejs";
  * dos seletores do CRM. Operações continua pedindo sem o parâmetro, porque ali
  * o responsável é quem executa — e o pedido de proposta feito DE DENTRO do CRM
  * também, pelo mesmo motivo.
+ *
+ * `desativados` traz o nome de quem foi desativado ou excluído, só para as
+ * telas mostrarem "Nome (Desativado)" no que a pessoa fez (ver
+ * `resolvedorDeNomes`). Não entra em seletor nenhum.
  */
 export async function GET(req: Request) {
   const me = await getCurrentUser();
@@ -19,12 +24,12 @@ export async function GET(req: Request) {
 
   const store = await users();
   const todos = await store.list();
+  const { usuarios, desativados } = await equipeComDesativados();
 
   if (new URL(req.url).searchParams.get("equipe") === "comercial") {
     const equipe = equipeComercial(todos);
-    return NextResponse.json({ usuarios: equipe.usuarios, equipeMarcada: equipe.marcada });
+    return NextResponse.json({ usuarios: equipe.usuarios, equipeMarcada: equipe.marcada, desativados });
   }
 
-  const usuarios = todos.filter((u) => u.active).map((u) => ({ email: u.email, name: u.name }));
-  return NextResponse.json({ usuarios });
+  return NextResponse.json({ usuarios, desativados });
 }

@@ -419,13 +419,6 @@ export function PropostaIaFormulario({ propostaId }: { propostaId?: string }) {
               </Campo>
             )}
           </div>
-          {configurador && (
-            <Alert tone="indigo" className="mt-4" titulo={ehSolar ? "A proposta solar é montada no configurador Solar." : "Este serviço é montado no configurador próprio."}>
-              {ehSolar
-                ? "Ele dimensiona o sistema, simula a geração mês a mês, calcula a economia e o retorno do investimento e põe o gráfico no documento. Anexe abaixo a fatura de energia do cliente: o histórico de consumo, o município, a ligação, a distribuidora e a tarifa já entram no configurador."
-                : "Ele calcula o preço pela regra da plataforma. Os dados do cliente e os prazos abaixo já entram nele; o escopo, os valores e o pagamento são definidos lá."}
-            </Alert>
-          )}
         </section>
 
         <section className="section-card">

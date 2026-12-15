@@ -209,24 +209,11 @@ export function AppHeaderCliente({
                 <MenuLink href="/ajuda" onNavigate={() => setMenuAberto(false)}>
                   Ajuda
                 </MenuLink>
+                {/* Usuários, cargos, planejamento e armazenamento ficam juntos no painel
+                    (pedido do dono, 15/12/2026): eram quatro itens soltos aqui. */}
                 {isAdmin && (
-                  <MenuLink href="/admin/usuarios" onNavigate={() => setMenuAberto(false)}>
-                    Gerenciar usuários
-                  </MenuLink>
-                )}
-                {isAdmin && (
-                  <MenuLink href="/admin/cargos" onNavigate={() => setMenuAberto(false)}>
-                    Cargos e permissões
-                  </MenuLink>
-                )}
-                {isAdmin && (
-                  <MenuLink href="/admin/planejamento" onNavigate={() => setMenuAberto(false)}>
-                    Planejamento e capacidade
-                  </MenuLink>
-                )}
-                {isAdmin && (
-                  <MenuLink href="/admin/armazenamento" onNavigate={() => setMenuAberto(false)}>
-                    Armazenamento
+                  <MenuLink href="/admin" onNavigate={() => setMenuAberto(false)}>
+                    Painel do administrador
                   </MenuLink>
                 )}
                 <button

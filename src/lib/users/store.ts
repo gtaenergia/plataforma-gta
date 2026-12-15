@@ -34,6 +34,18 @@ export interface NewUser {
   active: boolean;
 }
 
+/**
+ * Quem foi excluído em Gerenciar usuários: só o e-mail e o nome. As tarefas,
+ * metas e horas continuam com o e-mail da pessoa, e sem este registro a tela
+ * passava a mostrar o e-mail no lugar do nome (decisão do dono, 15/12/2026:
+ * mostrar "Nome (Desativado)"). Não dá acesso a nada.
+ */
+export interface UsuarioRemovido {
+  email: string;
+  name: string;
+  removidoEm: string;
+}
+
 /** `cargoId: null` limpa o cargo; ausente = não altera. */
 export type UserPatch = Partial<Pick<User, "name" | "role" | "active" | "avatarUrl" | "comercial" | "financeiro">> & { cargoId?: string | null };
 
@@ -45,7 +57,9 @@ export interface UserStore {
   create(u: NewUser): Promise<User>;
   update(id: string, patch: UserPatch): Promise<User | null>;
   setPassword(id: string, passwordHash: string, mustChangePassword: boolean): Promise<User | null>;
+  /** Exclui a conta e guarda o e-mail e o nome em `listRemovidos`. */
   remove(id: string): Promise<boolean>;
+  listRemovidos(): Promise<UsuarioRemovido[]>;
 }
 
 const norm = (email: string) => email.trim().toLowerCase();
@@ -55,6 +69,19 @@ const norm = (email: string) => email.trim().toLowerCase();
 class JsonUserStore implements UserStore {
   private queue: Promise<unknown> = Promise.resolve();
   constructor(private file: string) {}
+
+  /** data/usuarios-removidos.json, ao lado de data/users.json. */
+  private get arquivoRemovidos(): string {
+    return path.join(path.dirname(this.file), "usuarios-removidos.json");
+  }
+  private lerRemovidos(): UsuarioRemovido[] {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(this.arquivoRemovidos, "utf8"));
+      return Array.isArray(parsed) ? (parsed as UsuarioRemovido[]) : [];
+    } catch {
+      return [];
+    }
+  }
 
   private readAll(): User[] {
     try {
@@ -125,9 +152,18 @@ class JsonUserStore implements UserStore {
   }
   async remove(id: string) {
     return this.mutate((users) => {
-      const next = users.filter((u) => u.id !== id);
-      return { users: next, result: next.length !== users.length };
+      const alvo = users.find((u) => u.id === id);
+      if (!alvo) return { users, result: false };
+      // O nome fica guardado antes de a conta sair: é o que as tarefas mostram depois.
+      const removidos = this.lerRemovidos().filter((r) => r.email !== alvo.email);
+      removidos.push({ email: alvo.email, name: alvo.name, removidoEm: new Date().toISOString() });
+      fs.mkdirSync(path.dirname(this.arquivoRemovidos), { recursive: true });
+      fs.writeFileSync(this.arquivoRemovidos, JSON.stringify(removidos, null, 2), "utf8");
+      return { users: users.filter((u) => u.id !== id), result: true };
     });
+  }
+  async listRemovidos() {
+    return this.lerRemovidos();
   }
 }
 
@@ -193,6 +229,15 @@ class PostgresUserStore implements UserStore {
         // administrador, não palpite da migração.
         .then(() => this.pool.sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS comercial boolean NOT NULL DEFAULT false`)
         .then(() => this.migrarFinanceiro())
+        .then(
+          () => this.pool.sql`
+            CREATE TABLE IF NOT EXISTS usuarios_removidos (
+              email text PRIMARY KEY,
+              name text NOT NULL,
+              removido_em timestamptz NOT NULL
+            )
+          `,
+        )
         .then(() => undefined);
     }
     return this.ready;
@@ -275,8 +320,21 @@ class PostgresUserStore implements UserStore {
   }
   async remove(id: string) {
     await this.ensureSchema();
-    const { rowCount } = await this.pool.sql`DELETE FROM users WHERE id = ${id}`;
+    // Num comando só: a conta sai e o nome fica guardado, ou nenhum dos dois.
+    const { rowCount } = await this.pool.sql`
+      WITH apagado AS (DELETE FROM users WHERE id = ${id} RETURNING email, name)
+      INSERT INTO usuarios_removidos (email, name, removido_em)
+      SELECT email, name, now() FROM apagado
+      ON CONFLICT (email) DO UPDATE SET name = EXCLUDED.name, removido_em = EXCLUDED.removido_em
+    `;
     return (rowCount ?? 0) > 0;
+  }
+  async listRemovidos() {
+    await this.ensureSchema();
+    const { rows } = await this.pool.sql<{ email: string; name: string; removido_em: string }>`
+      SELECT email, name, removido_em FROM usuarios_removidos ORDER BY name ASC
+    `;
+    return rows.map((r) => ({ email: r.email, name: r.name, removidoEm: new Date(r.removido_em).toISOString() }));
   }
 }
 

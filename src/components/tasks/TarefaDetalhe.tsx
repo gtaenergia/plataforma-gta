@@ -16,6 +16,7 @@ import type { HistoricoDaTarefa } from "@/lib/expediente/historico-tarefa";
 import { comCategoria, comTipoDemanda, paraPayload, type FormState } from "./formulario";
 import type { UsuarioDaLista } from "./TaskList";
 import { bloqueioDaTransicao } from "@/lib/tasks/verificacao";
+import { resolvedorDeNomes, type PessoaNome } from "@/lib/users/nomes";
 import { catalogoDeTipos, horasParaMin, minParaHoras, useCapacidade } from "@/components/capacidade/comum";
 import {
   CATEGORIAS_PADRAO_TAREFA,
@@ -99,6 +100,8 @@ export function TarefaDetalhe({
   const idFormulario = useId();
   const [form, setForm] = useState<FormState>(() => paraFormulario(inicial));
   const [usuarios, setUsuarios] = useState<Usuario[]>([]);
+  /** Quem saiu da equipe: só para o nome ("Nome (Desativado)"), nunca no seletor de responsável. */
+  const [desativados, setDesativados] = useState<PessoaNome[]>([]);
   const [tarefas, setTarefas] = useState<Task[]>([]);
   const [comentario, setComentario] = useState("");
   const [salvando, setSalvando] = useState(false);
@@ -123,6 +126,7 @@ export function TarefaDetalhe({
         const [ru, rt] = await Promise.all([fetch("/api/usuarios"), fetch("/api/tarefas")]);
         const [du, dt] = await Promise.all([ru.json(), rt.json()]);
         setUsuarios(du.usuarios ?? []);
+        setDesativados(du.desativados ?? []);
         setTarefas(dt.tasks ?? []);
       } catch {
         /* a indicação de responsável fica indisponível; a edição continua */
@@ -131,9 +135,9 @@ export function TarefaDetalhe({
   }, []);
 
   const nomeDe = useMemo(() => {
-    const m = new Map(usuarios.map((u) => [u.email, u.name]));
-    return (email: string) => m.get(email) ?? (email || "—");
-  }, [usuarios]);
+    const nome = resolvedorDeNomes({ usuarios, desativados });
+    return (email: string) => nome(email) ?? (email || "—");
+  }, [usuarios, desativados]);
 
   const clientes = useMemo(() => {
     const s = new Set<string>();

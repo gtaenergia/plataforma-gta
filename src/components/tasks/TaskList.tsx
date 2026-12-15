@@ -20,6 +20,7 @@ import {
   type Task,
 } from "@/lib/tasks/types";
 import { bloqueioDaTransicao } from "@/lib/tasks/verificacao";
+import { resolvedorDeNomes, type PessoaNome } from "@/lib/users/nomes";
 import { Alert, Loading } from "@/components/ui";
 import { Paginacao, usePaginacao } from "@/components/Paginacao";
 import { MarcaPrioridade, PontoStatus } from "./marcadores";
@@ -93,6 +94,8 @@ export interface UsuarioDaLista {
 export function TaskList({ usuario }: { usuario: UsuarioDaLista }) {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [usuarios, setUsuarios] = useState<Usuario[]>([]);
+  /** Quem saiu da equipe: só para o nome nas tarefas que fez ("Nome (Desativado)"). */
+  const [desativados, setDesativados] = useState<PessoaNome[]>([]);
   const [loading, setLoading] = useState(true);
   const [erro, setErro] = useState<string | null>(null);
 
@@ -124,6 +127,7 @@ export function TaskList({ usuario }: { usuario: UsuarioDaLista }) {
         const du = await ru.json();
         setTasks(dt.tasks ?? []);
         setUsuarios(du.usuarios ?? []);
+        setDesativados(du.desativados ?? []);
       } catch {
         setErro("Falha ao carregar as tarefas.");
       } finally {
@@ -133,9 +137,9 @@ export function TaskList({ usuario }: { usuario: UsuarioDaLista }) {
   }, []);
 
   const nomeDe = useMemo(() => {
-    const map = new Map(usuarios.map((u) => [u.email, u.name]));
-    return (email: string) => map.get(email) ?? email;
-  }, [usuarios]);
+    const nome = resolvedorDeNomes({ usuarios, desativados });
+    return (email: string) => nome(email) ?? email;
+  }, [usuarios, desativados]);
 
   // clientes distintos presentes nas tarefas (para o filtro e o autocomplete)
   const clientes = useMemo(() => {

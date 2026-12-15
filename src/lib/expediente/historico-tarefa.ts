@@ -1,6 +1,6 @@
 import { getTrackerStore } from "@/lib/tracker/store";
 import { duracaoMin } from "@/lib/tracker/types";
-import { users } from "@/lib/users/store";
+import { nomesDaEquipe } from "@/lib/users/diretorio";
 import { getExpedienteStore } from "./store";
 import { fimDaMeta, type Meta, type StatusMeta } from "./types";
 
@@ -61,9 +61,10 @@ export async function historicoDeMetasDaTarefa(
   const visiveis = todas.filter((m) => quem.podeVerEquipe || mesmoEmail(m.usuarioEmail, quem.email)).sort(maisRecentePrimeiro);
   if (visiveis.length === 0) return { metas: [], totalMin: 0, ocultas: todas.length };
 
-  const [lancamentos, usuarios] = await Promise.all([
+  const [lancamentos, nomeDe] = await Promise.all([
     getTrackerStore().listDasMetas(visiveis.map((m) => m.id)),
-    (await users()).list(),
+    // Quem saiu da equipe aparece como "Nome (Desativado)", e não pelo e-mail.
+    nomesDaEquipe(),
   ]);
   const minutos = new Map<string, number>();
   const cronometrando = new Set<string>();
@@ -72,7 +73,6 @@ export async function historicoDeMetasDaTarefa(
     minutos.set(e.metaId, (minutos.get(e.metaId) ?? 0) + duracaoMin(e, agora));
     if (!e.fim) cronometrando.add(e.metaId);
   }
-  const nome = new Map(usuarios.map((u) => [u.email.trim().toLowerCase(), u.name]));
 
   const metas = visiveis.map((m) => ({
     id: m.id,
@@ -82,7 +82,7 @@ export async function historicoDeMetasDaTarefa(
     status: m.status,
     observacao: m.observacao,
     usuarioEmail: m.usuarioEmail,
-    usuarioNome: nome.get(m.usuarioEmail.trim().toLowerCase()) ?? m.usuarioEmail,
+    usuarioNome: nomeDe(m.usuarioEmail) ?? m.usuarioEmail,
     minutos: minutos.get(m.id) ?? 0,
     cronometrando: cronometrando.has(m.id),
   }));
