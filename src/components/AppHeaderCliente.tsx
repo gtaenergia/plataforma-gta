@@ -192,6 +192,13 @@ export function AppHeaderCliente({
                 <MenuLink href="/calendario" onNavigate={() => setMenuAberto(false)}>
                   Calendário
                 </MenuLink>
+                {/* Consulta de todo dia, mas não uma etapa do trabalho: fica aqui, com o
+                    Calendário, e não na barra de Operações (decisão do dono). Vale em
+                    qualquer ferramenta — o contato do fornecedor serve a quem orça e a
+                    quem paga. */}
+                <MenuLink href="/fornecedores" onNavigate={() => setMenuAberto(false)}>
+                  Fornecedores
+                </MenuLink>
                 {/* Para todos, e antes dos itens de administração: é daqui que se baixam os manuais. */}
                 <MenuLink href="/ajuda" onNavigate={() => setMenuAberto(false)}>
                   Ajuda
