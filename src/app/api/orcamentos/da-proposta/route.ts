@@ -4,7 +4,7 @@ import { temPermissao } from "@/lib/rbac/resolve";
 import { getOrcamentoStore, redigirOrcamento } from "@/lib/orcamentos/store";
 import { criarDaPropostaSchema, type OrcamentoMeta } from "@/lib/orcamentos/types";
 import { getPropostaStore } from "@/lib/propostas/store";
-import { SERVICO_OUTRO, SERVICO_OUTRO_LABEL } from "@/lib/propostas/types";
+import { rotuloDoServico } from "@/lib/propostas/types";
 import { getService } from "@/services/registry";
 import { parseNumber } from "@/lib/format";
 
@@ -73,12 +73,9 @@ export async function POST(req: Request) {
     formaPagamento,
     regeneravel,
   };
-  // `SERVICO_OUTRO` não está no registro de serviços, então o fallback pela
-  // chave crua escreveria "outro" em minúscula na descrição.
-  const nomeAvulso = typeof src.servicoOutro === "string" ? src.servicoOutro.trim() : "";
-  const rotulo =
-    service?.label ??
-    (proposta.serviceKey === SERVICO_OUTRO ? nomeAvulso || SERVICO_OUTRO_LABEL : proposta.serviceKey);
+  // A avulsa e a proposta com IA não estão no registro de serviços: sem isto a
+  // descrição levaria a chave crua ("outro", "proposta-ia").
+  const rotulo = rotuloDoServico(proposta.serviceKey, { ...proposta.dados, ...src }, service?.label);
   const descricao = proposta.referencia ? `${rotulo} — ${proposta.referencia}` : rotulo;
 
   const me = guard.me;

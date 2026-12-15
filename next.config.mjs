@@ -96,6 +96,10 @@ const nextConfig = {
     // A rota que regenera o .docx (Rev 00 da esteira) lê os moldes por caminho
     // dinâmico — precisa empacotá-los no bundle serverless dela também.
     "/api/orcamentos/[id]/gerar-docx": ["./src/services/**/*.docx"],
+    // A proposta com IA monta o .docx na prévia e confere a referência ao salvar.
+    "/api/proposta-ia/[id]/previa": ["./src/services/**/*.docx"],
+    "/api/proposta-ia/redigir": ["./src/services/**/*.docx"],
+    "/api/proposta-ia/[id]/alterar": ["./src/services/**/*.docx"],
   },
 };
 

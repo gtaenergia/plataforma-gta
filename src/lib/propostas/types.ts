@@ -18,6 +18,25 @@ export type StatusProposta = (typeof STATUS_PROPOSTA)[number]["value"];
 export const SERVICO_OUTRO = "outro";
 export const SERVICO_OUTRO_LABEL = "Outro";
 
+/**
+ * Proposta redigida com IA (lib/proposta-ia). Também fica fora da lista de
+ * serviços do registro: o serviço de verdade é o tipo escolhido no formulário
+ * (`dados.tipoServico`), que é o que as listas mostram.
+ */
+export const SERVICO_IA = "proposta-ia";
+export const SERVICO_IA_LABEL = "Proposta com IA";
+
+/**
+ * Nome do serviço de uma proposta, para listas e descrições: o do registro;
+ * na avulsa, o nome digitado; na proposta com IA, o tipo escolhido.
+ */
+export function rotuloDoServico(serviceKey: string, dados: Record<string, unknown> | undefined, doRegistro?: string): string {
+  const texto = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+  if (serviceKey === SERVICO_OUTRO) return texto(dados?.servicoOutro) || SERVICO_OUTRO_LABEL;
+  if (serviceKey === SERVICO_IA) return texto(dados?.tipoServico) || SERVICO_IA_LABEL;
+  return doRegistro ?? serviceKey;
+}
+
 export interface Proposta {
   id: string;
   serviceKey: string; // "solar"

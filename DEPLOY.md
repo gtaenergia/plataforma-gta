@@ -186,6 +186,43 @@ A chave **nunca** vai para o código nem para mensagens: o repositório é públ
   contagem de uso.
 - **Para desligar:** remova a variável e faça um novo deploy.
 
+## Proposta com IA (opcional)
+
+É o primeiro card de **Nova proposta**. A pessoa preenche um formulário com o
+que toda proposta da GTA precisa (cliente, cidade, engenheiro responsável, tipo
+de serviço, valor, prazo, pagamento, descrição e anexos), a plataforma redige o
+texto no modelo de proposta de serviços e mostra o `.docx` na tela. Se precisar
+mudar algo, a pessoa pede as alterações numa conversa, com a prévia em cima.
+Quando estiver bom, a proposta é gerada pelo fluxo de sempre: entra no
+histórico, pode ir para a aprovação e, se veio de um pedido do CRM, devolve o
+valor à negociação.
+
+Usa a **mesma chave** do assistente (`ANTHROPIC_API_KEY`): com ela definida,
+os dois ligam juntos.
+
+- **O documento não menciona IA.** A plataforma confere o texto antes de
+  mostrá-lo e pede de novo se aparecer qualquer menção a IA, ao modelo ou a
+  "gerado automaticamente".
+- **O preço é da pessoa.** O texto não cria nem altera valores: o total vem do
+  formulário ou de um pedido explícito de alteração, e a mudança de valor é
+  avisada na conversa.
+- **Modelo:** Claude Opus 5.5, esforço médio (`src/lib/proposta-ia/config.ts`;
+  dá para trocar por Sonnet 5.5, mais barato). Se o modelo recusar um pedido, a
+  própria API refaz com outro modelo (`fallbacks`).
+- **Custo:** cada redação ou alteração consome créditos. O administrador vê, no
+  rodapé do formulário, quantas redações houve no mês e uma estimativa do gasto.
+- **Limites:** 20 redações/alterações por pessoa por hora; 40 alterações por
+  proposta; anexos em PDF ou imagem, até 4 MB cada e 10 por proposta.
+- **Anexos:** vão para a Files API da Anthropic e expiram em 90 dias. Depois
+  disso, as alterações seguem sem os arquivos (o texto já traz o que se tirou
+  deles); para redigir do zero com eles, é preciso anexá-los de novo.
+- **Tempo de resposta:** as rotas de redação aceitam até 300 s
+  (`maxDuration = 300`), o que exige o **Fluid compute** ligado no projeto (é o
+  padrão em projetos novos da Vercel). Se o build reclamar de `maxDuration`,
+  ligue o Fluid compute em **Settings → Functions**.
+- **Para desligar:** remova a variável e faça um novo deploy (desliga também o
+  assistente).
+
 ---
 
 ## Domínio próprio (opcional)

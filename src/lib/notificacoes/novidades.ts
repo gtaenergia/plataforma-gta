@@ -5,6 +5,7 @@ import { getDbUrl } from "../tasks/postgres-store";
 import { notificar } from "./store";
 import { users } from "../users/store";
 import { assistenteHabilitado } from "../assistente/config";
+import { propostaIaHabilitada } from "@/lib/proposta-ia/config";
 
 /**
  * Anúncio de novidade da plataforma: cada feature entregue ganha uma entrada
@@ -26,6 +27,14 @@ export interface Novidade {
 }
 
 export const NOVIDADES: Novidade[] = [
+  {
+    slug: "proposta-ia-2026-12",
+    titulo: "Novidade: proposta com IA",
+    mensagem:
+      "A tela Nova proposta ganhou o cartão Proposta com IA, o primeiro da lista. Ele serve para qualquer serviço, inclusive os que não têm configurador: preencha o cliente, o engenheiro responsável, o tipo de serviço (da lista ou digitado), o valor, o prazo e as condições de pagamento, descreva o trabalho e anexe fotos, plantas ou PDFs. O texto da proposta (objeto, escopo e condições gerais) é redigido no padrão da GTA e aparece na própria tela, como o documento final. Se estiver bom, gere a proposta; se não, peça as alterações em linguagem comum e acompanhe a prévia sendo refeita. O valor é sempre o informado no formulário, e a proposta segue o caminho de todas as outras: histórico, envio para aprovação e retorno ao CRM. Confira o texto antes de enviar ao cliente.",
+    link: "/nova/proposta-ia",
+    disponivel: propostaIaHabilitada,
+  },
   {
     slug: "expediente-fim-de-semana-2026-12",
     titulo: "Corrigido: horas do fim de semana no painel da equipe",

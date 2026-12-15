@@ -12,6 +12,7 @@ import { conexaoConcessionariaService } from "./conexao-concessionaria";
 import { analisadorEnergiaService } from "./analisador-energia";
 import { projetoEletricoBtService } from "./projeto-bt";
 import { maoDeObraService } from "./mao-de-obra";
+import { propostaIaService } from "./proposta-ia";
 
 /**
  * Registro central de serviços da plataforma.
@@ -42,6 +43,14 @@ export const SERVICES: ServiceModule[] = [
   // e quem procura deve esbarrar nos configuradores específicos primeiro.
 ];
 
+/**
+ * Módulos que geram proposta mas não são um serviço da lista: a proposta com
+ * IA, cujo serviço é o tipo escolhido no formulário. A geração, o histórico e a
+ * aprovação os encontram por `getService`; o dashboard e os testes por serviço
+ * percorrem só `SERVICES`.
+ */
+export const MODULOS_EXTRAS: ServiceModule[] = [propostaIaService];
+
 export function getService(key: string): ServiceModule | undefined {
-  return SERVICES.find((s) => s.key === key);
+  return SERVICES.find((s) => s.key === key) ?? MODULOS_EXTRAS.find((s) => s.key === key);
 }

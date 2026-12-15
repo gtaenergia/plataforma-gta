@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { ServiceIcon } from "@/components/ServiceIcon";
 import { Alert, Badge, EmptyState, Loading, Marca, type Tone } from "@/components/ui";
 import { usePaginacao, Paginacao } from "@/components/Paginacao";
-import { SERVICO_OUTRO, SERVICO_OUTRO_LABEL, statusPropostaLabel, STATUS_PROPOSTA, type Proposta } from "@/lib/propostas/types";
+import { rotuloDoServico, statusPropostaLabel, STATUS_PROPOSTA, type Proposta } from "@/lib/propostas/types";
 import { Campo } from "@/components/Campo";
 
 const STATUS_TONE: Record<string, Tone> = {
@@ -140,13 +140,10 @@ export function PropostasList({ podeEnviar }: { podeEnviar: boolean }) {
   }
 
   function rotuloServico(p: Proposta) {
-    if (p.serviceKey === SERVICO_OUTRO) {
-      // O nome que a pessoa digitou diz mais que "Outro" — e é o que está na
-      // referência, então a coluna e o código passam a contar a mesma coisa.
-      const nome = p.dados?.servicoOutro;
-      return typeof nome === "string" && nome.trim() ? nome.trim() : SERVICO_OUTRO_LABEL;
-    }
-    return serviceMap.get(p.serviceKey)?.label ?? p.serviceKey;
+    // Na avulsa, o nome que a pessoa digitou diz mais que "Outro" — e é o que
+    // está na referência, então a coluna e o código contam a mesma coisa. Na
+    // proposta com IA, idem com o tipo de serviço escolhido.
+    return rotuloDoServico(p.serviceKey, p.dados, serviceMap.get(p.serviceKey)?.label);
   }
 
   const limparFiltros = () => { setBusca(""); setFServico(""); setFStatus(""); setFCriador(""); };

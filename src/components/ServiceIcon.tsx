@@ -13,6 +13,7 @@ import {
   Sparkles,
   Users,
   Wrench,
+  WandSparkles,
   type LucideIcon,
 } from "lucide-react";
 
@@ -36,6 +37,7 @@ const MAP: Record<string, LucideIcon> = {
   "projeto-bt": PencilRuler,
   "mao-de-obra": Users,
   limpeza: Sparkles,
+  "proposta-ia": WandSparkles,
 };
 
 export function ServiceIcon({ serviceKey, className = "h-6 w-6" }: { serviceKey: string; className?: string }) {

@@ -388,3 +388,19 @@ select.field-input::-ms-expand,
 body.com-assistente main {
   padding-bottom: 6rem;
 }
+
+/*
+ * Leitor de .docx (proposta com IA). O docx-preview desenha as páginas em
+ * branco; o texto sem cor própria herdaria a cor do tema escuro e sumiria na
+ * página branca, por isso a cor fica fixa aqui. O fundo cinza do wrapper vira o
+ * do contêiner, que acompanha o tema.
+ */
+.leitor-docx .docx-wrapper {
+  background: transparent;
+  padding: 16px 16px 0;
+}
+.leitor-docx section.docx {
+  color: #000;
+  box-shadow: 0 1px 6px rgb(0 0 0 / 0.25);
+  margin-bottom: 16px;
+}

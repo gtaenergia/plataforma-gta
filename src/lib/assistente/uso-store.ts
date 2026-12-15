@@ -15,7 +15,16 @@ import type { UsoDeTokens } from "./config";
  *
  * A linha nasce no início da pergunta (com zeros) e recebe os tokens no fim:
  * assim a pergunta ainda em curso já conta no limite.
+ *
+ * Cada uso da API tem a sua tabela (`ORIGENS`): o assistente e a redação de
+ * propostas têm limites e estimativas de gasto separados.
  */
+
+const ORIGENS = {
+  assistente: { tabela: "assistente_uso", arquivo: "assistente-uso.json" },
+  proposta: { tabela: "proposta_ia_uso", arquivo: "proposta-ia-uso.json" },
+} as const;
+export type OrigemDeUso = keyof typeof ORIGENS;
 
 export interface ResumoDeUso {
   perguntas: number;
@@ -96,24 +105,26 @@ class JsonUsoStore implements UsoStore {
 class PostgresUsoStore implements UsoStore {
   private pool: VercelPool;
   private ready: Promise<void> | null = null;
-  constructor() {
+  /** Nome fixo, vindo de `ORIGENS` — nunca de entrada de usuário. */
+  constructor(private tabela: string) {
     this.pool = createPool({ connectionString: getDbUrl() });
   }
   private ensureSchema(): Promise<void> {
     if (!this.ready) {
-      this.ready = this.pool.sql`
-        CREATE TABLE IF NOT EXISTS assistente_uso (
-          id uuid PRIMARY KEY,
-          usuario_email text NOT NULL,
-          criado_em timestamptz NOT NULL,
-          entrada integer NOT NULL DEFAULT 0,
-          saida integer NOT NULL DEFAULT 0,
-          cache_leitura integer NOT NULL DEFAULT 0,
-          cache_escrita integer NOT NULL DEFAULT 0,
-          rodadas integer NOT NULL DEFAULT 0
-        )
-      `
-        .then(() => this.pool.sql`CREATE INDEX IF NOT EXISTS assistente_uso_criado_idx ON assistente_uso (criado_em)`)
+      this.ready = this.pool
+        .query(`
+          CREATE TABLE IF NOT EXISTS ${this.tabela} (
+            id uuid PRIMARY KEY,
+            usuario_email text NOT NULL,
+            criado_em timestamptz NOT NULL,
+            entrada integer NOT NULL DEFAULT 0,
+            saida integer NOT NULL DEFAULT 0,
+            cache_leitura integer NOT NULL DEFAULT 0,
+            cache_escrita integer NOT NULL DEFAULT 0,
+            rodadas integer NOT NULL DEFAULT 0
+          )
+        `)
+        .then(() => this.pool.query(`CREATE INDEX IF NOT EXISTS ${this.tabela}_criado_idx ON ${this.tabela} (criado_em)`))
         .then(() => undefined)
         // Blip transitório no cold start não pode virar rejeição cacheada para sempre.
         .catch((e) => {
@@ -127,33 +138,34 @@ class PostgresUsoStore implements UsoStore {
   async iniciar(usuarioEmail: string) {
     await this.ensureSchema();
     const id = crypto.randomUUID();
-    await this.pool.sql`INSERT INTO assistente_uso (id, usuario_email, criado_em) VALUES (${id}, ${email(usuarioEmail)}, ${new Date().toISOString()})`;
+    await this.pool.query(`INSERT INTO ${this.tabela} (id, usuario_email, criado_em) VALUES ($1, $2, $3)`, [id, email(usuarioEmail), new Date().toISOString()]);
     return id;
   }
   async concluir(id: string, uso: UsoDeTokens, rodadas: number) {
     await this.ensureSchema();
-    await this.pool.sql`
-      UPDATE assistente_uso
-      SET entrada = ${uso.entrada}, saida = ${uso.saida}, cache_leitura = ${uso.cacheLeitura}, cache_escrita = ${uso.cacheEscrita}, rodadas = ${rodadas}
-      WHERE id = ${id}
-    `;
+    await this.pool.query(
+      `UPDATE ${this.tabela} SET entrada = $1, saida = $2, cache_leitura = $3, cache_escrita = $4, rodadas = $5 WHERE id = $6`,
+      [uso.entrada, uso.saida, uso.cacheLeitura, uso.cacheEscrita, rodadas, id],
+    );
   }
   async contarDesde(usuarioEmail: string, desdeIso: string) {
     await this.ensureSchema();
-    const { rows } = await this.pool.sql<{ n: string }>`
-      SELECT count(*)::text AS n FROM assistente_uso WHERE usuario_email = ${email(usuarioEmail)} AND criado_em >= ${desdeIso}
-    `;
+    const { rows } = await this.pool.query<{ n: string }>(
+      `SELECT count(*)::text AS n FROM ${this.tabela} WHERE usuario_email = $1 AND criado_em >= $2`,
+      [email(usuarioEmail), desdeIso],
+    );
     return Number(rows[0]?.n ?? 0);
   }
   async resumoDesde(desdeIso: string) {
     await this.ensureSchema();
     // bigint e sum() chegam como texto no driver: converte-se aqui.
-    const { rows } = await this.pool.sql<Record<"n" | "entrada" | "saida" | "leitura" | "escrita", string>>`
-      SELECT count(*)::text AS n,
-             COALESCE(sum(entrada), 0)::text AS entrada, COALESCE(sum(saida), 0)::text AS saida,
-             COALESCE(sum(cache_leitura), 0)::text AS leitura, COALESCE(sum(cache_escrita), 0)::text AS escrita
-      FROM assistente_uso WHERE criado_em >= ${desdeIso}
-    `;
+    const { rows } = await this.pool.query<Record<"n" | "entrada" | "saida" | "leitura" | "escrita", string>>(
+      `SELECT count(*)::text AS n,
+              COALESCE(sum(entrada), 0)::text AS entrada, COALESCE(sum(saida), 0)::text AS saida,
+              COALESCE(sum(cache_leitura), 0)::text AS leitura, COALESCE(sum(cache_escrita), 0)::text AS escrita
+       FROM ${this.tabela} WHERE criado_em >= $1`,
+      [desdeIso],
+    );
     const r = rows[0];
     return {
       perguntas: Number(r?.n ?? 0),
@@ -162,13 +174,13 @@ class PostgresUsoStore implements UsoStore {
   }
 }
 
-const g = globalThis as unknown as { __gtaAssistenteUsoStore?: UsoStore };
+const g = globalThis as unknown as { __gtaUsoStores?: Partial<Record<OrigemDeUso, UsoStore>> };
 
-export function getUsoStore(): UsoStore {
-  if (!g.__gtaAssistenteUsoStore) {
-    g.__gtaAssistenteUsoStore = getDbUrl()
-      ? new PostgresUsoStore()
-      : new JsonUsoStore(path.join(process.cwd(), "data", "assistente-uso.json"));
+export function getUsoStore(origem: OrigemDeUso = "assistente"): UsoStore {
+  const stores = (g.__gtaUsoStores ??= {});
+  if (!stores[origem]) {
+    const { tabela, arquivo } = ORIGENS[origem];
+    stores[origem] = getDbUrl() ? new PostgresUsoStore(tabela) : new JsonUsoStore(path.join(process.cwd(), "data", arquivo));
   }
-  return g.__gtaAssistenteUsoStore;
+  return stores[origem]!;
 }

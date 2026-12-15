@@ -1,5 +1,5 @@
 import { parseNumber } from "@/lib/format";
-import { SERVICO_OUTRO, SERVICO_OUTRO_LABEL, type Proposta } from "@/lib/propostas/types";
+import { rotuloDoServico, type Proposta } from "@/lib/propostas/types";
 import { getService } from "@/services/registry";
 import type { PropostaResumo } from "./historico";
 
@@ -19,10 +19,8 @@ function texto(v: unknown): string {
 export function resumoBasico(p: Proposta): PropostaResumo {
   const src = (p.formGerado ?? p.dados ?? {}) as Record<string, unknown>;
   const servico = getService(p.serviceKey);
-  // `SERVICO_OUTRO` não está no registro: sem isto a linha diria "outro".
-  const rotuloServico =
-    servico?.label ??
-    (p.serviceKey === SERVICO_OUTRO ? texto(p.dados?.servicoOutro) || SERVICO_OUTRO_LABEL : p.serviceKey);
+  // A avulsa e a proposta com IA não estão no registro: sem isto a linha diria a chave crua.
+  const rotuloServico = rotuloDoServico(p.serviceKey, p.dados, servico?.label);
   const emissao = texto(src.dataEmissao) || texto(p.dados?.dataEmissao);
   return {
     id: p.id,

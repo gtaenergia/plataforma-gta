@@ -13,7 +13,7 @@ import { formatBRL } from "@/lib/format";
 import { getFornecedorStore } from "@/lib/fornecedores/store";
 import { getPrecos } from "@/lib/precos/store";
 import { getPropostaStore } from "@/lib/propostas/store";
-import { SERVICO_OUTRO, SERVICO_OUTRO_LABEL, statusPropostaLabel } from "@/lib/propostas/types";
+import { rotuloDoServico, statusPropostaLabel } from "@/lib/propostas/types";
 import { getTaskStore } from "@/lib/tasks/store";
 import { prioridadeLabel, statusLabel, trabalhoEntregue, type Task } from "@/lib/tasks/types";
 import { statusAberto } from "@/lib/tasks/verificacao";
@@ -436,9 +436,9 @@ const propostas: Ferramenta = {
     const [todas, equipe] = await Promise.all([getPropostaStore().list(), pessoas()]);
     const nome = new Map(equipe.map((u) => [u.email.toLowerCase(), u.nome]));
     const ano = diaEmSaoPaulo(agora.toISOString()).slice(0, 4);
-    const servico = (chave: string) => (chave === SERVICO_OUTRO ? SERVICO_OUTRO_LABEL : getService(chave)?.label ?? chave);
+    const servico = (p: { serviceKey: string; dados?: Record<string, unknown> }) => rotuloDoServico(p.serviceKey, p.dados, getService(p.serviceKey)?.label);
     const achadas = todas
-      .filter((p) => !e.busca || contem(p.cliente, e.busca) || contem(p.referencia, e.busca) || contem(servico(p.serviceKey), e.busca))
+      .filter((p) => !e.busca || contem(p.cliente, e.busca) || contem(p.referencia, e.busca) || contem(servico(p), e.busca))
       .sort((a, b) => (a.criadoEm < b.criadoEm ? 1 : a.criadoEm > b.criadoEm ? -1 : 0));
     const r = recorte(achadas, e.limite);
     return {
@@ -446,7 +446,7 @@ const propostas: Ferramenta = {
       exibindo: r.exibindo,
       onde_ver: "/propostas",
       propostas: r.itens.map((p) => ({
-        servico: servico(p.serviceKey),
+        servico: servico(p),
         cliente: p.cliente || undefined,
         referencia: p.referencia || undefined,
         situacao: statusPropostaLabel(p.status),

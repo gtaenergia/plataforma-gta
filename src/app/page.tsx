@@ -2,12 +2,14 @@ import Link from "next/link";
 import { SERVICES } from "@/services/registry";
 import { AppHeader } from "@/components/AppHeader";
 import { ServiceIcon } from "@/components/ServiceIcon";
-import { Calculator, CloudLightning, Truck, Wrench } from "lucide-react";
+import { Calculator, CloudLightning, Truck, WandSparkles, Wrench } from "lucide-react";
 import { PageHeader, Badge } from "@/components/ui";
 import { requirePageUser } from "@/lib/session";
 import { temPermissao } from "@/lib/rbac/resolve";
 import { getPrecos } from "@/lib/precos/store";
 import { diasDesde } from "@/lib/precos/catalogo";
+import { propostaIaHabilitada } from "@/lib/proposta-ia/config";
+import { SERVICO_IA } from "@/lib/propostas/types";
 
 export default async function DashboardPage() {
   const user = await requirePageUser();
@@ -35,6 +37,27 @@ export default async function DashboardPage() {
         <PageHeader title="Nova proposta" subtitle="Escolha o serviço para gerar uma proposta comercial." />
 
         <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {/* Primeiro de propósito: serve a qualquer serviço, inclusive os que
+              não têm configurador. Só aparece com a chave da API configurada. */}
+          {propostaIaHabilitada() && (
+            <Link
+              href={`/nova/${SERVICO_IA}`}
+              className="group block h-full card border-gta-indigo/40 p-4 transition hover:-translate-y-0.5 hover:border-gta-indigo hover:shadow-md sm:p-5 dark:border-indigo-400/40 dark:hover:border-gta-indigo"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <span className="inline-flex rounded-lg bg-gta-indigo p-2.5 text-white">
+                  <WandSparkles className="h-6 w-6" strokeWidth={1.75} aria-hidden />
+                </span>
+                <Badge tone="indigo">Novo</Badge>
+              </div>
+              <div className="mt-3 font-semibold text-gta-navy group-hover:text-gta-indigo dark:text-slate-100">
+                Proposta com IA
+              </div>
+              <p className="mt-1 subtitle">
+                Para qualquer serviço: preencha os dados, descreva o trabalho e anexe arquivos. O texto sai no padrão da GTA para você revisar e ajustar.
+              </p>
+            </Link>
+          )}
           {SERVICES.map((s) => (
             <Link
               key={s.key}

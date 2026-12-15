@@ -1,0 +1,234 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
+import { Loader2, Send } from "lucide-react";
+import { Alert } from "@/components/ui";
+import { useEdicaoPendente } from "@/components/useAvisoNaoSalvo";
+import { formatBRL } from "@/lib/format";
+import { SERVICO_IA, type Proposta } from "@/lib/propostas/types";
+import { MAX_CARACTERES_PEDIDO } from "@/lib/proposta-ia/config";
+import { lerDados, totalDosItens, type MensagemConversa } from "@/lib/proposta-ia/estado";
+import { LeitorDocx } from "./LeitorDocx";
+import { buscarProposta, gerarPropostaFinal, urlPrevia } from "./acoes";
+
+const hora = (iso: string) => new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+
+/**
+ * Página 2 da proposta com IA: a prévia do documento em cima e, embaixo, a
+ * conversa de alterações. Cada pedido devolve o texto inteiro já alterado, e a
+ * prévia é refeita. Quando estiver bom, "Está bom assim" gera pelo fluxo normal.
+ */
+export function PropostaIaAlteracoes({ propostaId }: { propostaId: string }) {
+  const [proposta, setProposta] = useState<Proposta | null>(null);
+  const [conversa, setConversa] = useState<MensagemConversa[]>([]);
+  const [pedido, setPedido] = useState("");
+  const [enviando, setEnviando] = useState(false);
+  const [versao, setVersao] = useState(0);
+  const [erro, setErro] = useState<string | null>(null);
+  const [gerando, setGerando] = useState(false);
+  const [gerada, setGerada] = useState(false);
+  const [carregando, setCarregando] = useState(true);
+  const controle = useRef<AbortController | null>(null);
+  const fimDaConversa = useRef<HTMLDivElement>(null);
+  // Texto digitado e não enviado: avisa antes de sair da página.
+  const edicao = useEdicaoPendente();
+
+  useEffect(() => {
+    buscarProposta(propostaId)
+      .then((p) => {
+        if (p.serviceKey !== SERVICO_IA) throw new Error("Esta proposta não é uma proposta com IA.");
+        const d = lerDados(p.dados);
+        if (!d.rascunho) throw new Error("Esta proposta ainda não foi redigida. Preencha o formulário primeiro.");
+        setProposta(p);
+        setConversa(d.conversa);
+        setGerada(p.status === "gerada");
+      })
+      .catch((e) => setErro(e instanceof Error ? e.message : "Não foi possível abrir a proposta."))
+      .finally(() => setCarregando(false));
+  }, [propostaId]);
+
+  useEffect(() => {
+    fimDaConversa.current?.scrollIntoView({ block: "nearest" });
+  }, [conversa.length, enviando]);
+
+  async function enviar() {
+    const texto = pedido.trim();
+    if (texto.length < 3 || !proposta) return;
+    setErro(null);
+    setEnviando(true);
+    const c = new AbortController();
+    controle.current = c;
+    try {
+      const res = await fetch(`/api/proposta-ia/${proposta.id}/alterar`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pedido: texto }),
+        signal: c.signal,
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error ?? "Não foi possível aplicar a alteração.");
+      const p = d.proposta as Proposta;
+      setProposta(p);
+      setConversa(lerDados(p.dados).conversa);
+      setPedido("");
+      edicao.marcarSalvo();
+      setGerada(false);
+      setVersao((v) => v + 1);
+    } catch (e) {
+      // O pedido continua no campo para tentar de novo.
+      if (!c.signal.aborted) setErro(e instanceof Error ? e.message : "Não foi possível aplicar a alteração.");
+    } finally {
+      controle.current = null;
+      setEnviando(false);
+    }
+  }
+
+  async function gerar() {
+    if (!proposta) return;
+    setGerando(true);
+    setErro(null);
+    try {
+      await gerarPropostaFinal(await buscarProposta(proposta.id));
+      setGerada(true);
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : "Falha ao gerar o documento.");
+    } finally {
+      setGerando(false);
+    }
+  }
+
+  if (carregando) {
+    return (
+      <p className="subtitle" role="status">
+        Carregando a proposta…
+      </p>
+    );
+  }
+  if (!proposta) {
+    return (
+      <div className="space-y-4">
+        {erro && <Alert tone="red">{erro}</Alert>}
+        <Link href={`/nova/${SERVICO_IA}`} className="btn-secondary">
+          Ir para o formulário
+        </Link>
+      </div>
+    );
+  }
+
+  const d = lerDados(proposta.dados);
+  const total = d.rascunho ? totalDosItens(d.rascunho.itens) : 0;
+
+  return (
+    <div className="space-y-6">
+      <section className="section-card">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="section-title">Prévia da proposta</h2>
+            <p className="mt-1 subtitle">
+              {proposta.cliente}
+              {d.tipoServico && <> · {d.tipoServico}</>} · {formatBRL(total)}
+              {proposta.referencia && <> · <span className="font-mono text-xs">{proposta.referencia}</span></>}
+            </p>
+          </div>
+          <a href={`${urlPrevia(proposta.id)}?baixar=1`} className="btn-ghost">
+            Baixar prévia
+          </a>
+        </div>
+        <LeitorDocx url={urlPrevia(proposta.id)} versao={versao} className="mt-4 h-[60vh] min-h-[380px]" />
+      </section>
+
+      <section className="section-card">
+        <h2 className="section-title">Alterações</h2>
+        <p className="mt-1 subtitle">Peça o que precisa mudar, em linguagem comum. O texto volta inteiro, com a alteração aplicada, e a prévia é atualizada.</p>
+
+        <div className="mt-4 max-h-[40vh] space-y-3 overflow-y-auto pr-1" aria-live="polite">
+          {conversa.map((m, i) => (
+            <div key={i} className={`flex ${m.papel === "pessoa" ? "justify-end" : "justify-start"}`}>
+              <div
+                className={`max-w-[85%] whitespace-pre-wrap rounded-lg px-3 py-2 text-sm ${
+                  m.papel === "pessoa"
+                    ? "bg-gta-indigo text-white"
+                    : "bg-slate-100 text-slate-800 dark:bg-slate-700 dark:text-slate-100"
+                }`}
+              >
+                {m.texto}
+                <div className={`mt-1 text-[11px] ${m.papel === "pessoa" ? "text-indigo-100" : "text-slate-500 dark:text-slate-300"}`}>{hora(m.em)}</div>
+              </div>
+            </div>
+          ))}
+          {enviando && (
+            <div className="flex justify-start">
+              <div className="flex items-center gap-2 rounded-lg bg-slate-100 px-3 py-2 text-sm text-slate-600 dark:bg-slate-700 dark:text-slate-200" role="status">
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+                Aplicando a alteração… pode levar até 2 minutos.
+              </div>
+            </div>
+          )}
+          <div ref={fimDaConversa} />
+        </div>
+
+        {erro && <Alert tone="red" className="mt-4">{erro}</Alert>}
+
+        <form
+          className="mt-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            enviar();
+          }}
+        >
+          <label htmlFor="pedido-alteracao" className="field-label">
+            O que precisa mudar?
+          </label>
+          <textarea
+            id="pedido-alteracao"
+            className="field-input min-h-[90px]"
+            maxLength={MAX_CARACTERES_PEDIDO}
+            value={pedido}
+            disabled={enviando}
+            onChange={(e) => {
+              setPedido(e.target.value);
+              if (e.target.value.trim()) edicao.marcarEditado();
+              else edicao.marcarSalvo();
+            }}
+            onKeyDown={(e) => {
+              // Ctrl+Enter envia; Enter sozinho quebra a linha.
+              if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+                e.preventDefault();
+                enviar();
+              }
+            }}
+            placeholder="Ex.: Inclua a emissão de ART no escopo e deixe o prazo em 20 dias úteis."
+          />
+          <div className="mt-2 flex flex-wrap items-center gap-3">
+            {enviando ? (
+              <button type="button" className="btn-secondary" onClick={() => controle.current?.abort()}>
+                Cancelar
+              </button>
+            ) : (
+              <button type="submit" className="btn-primary" disabled={pedido.trim().length < 3}>
+                <Send className="h-4 w-4" aria-hidden />
+                Enviar pedido
+              </button>
+            )}
+            <span className="hint">Ctrl+Enter também envia.</span>
+          </div>
+        </form>
+      </section>
+
+      {gerada && (
+        <Alert tone="green" titulo="Proposta gerada.">
+          O documento foi baixado e a proposta está no <Link href="/propostas" className="underline">histórico</Link>, pronta para enviar à aprovação.
+        </Alert>
+      )}
+      <div className="flex flex-wrap items-center gap-3">
+        <button className="btn-primary" onClick={gerar} disabled={gerando || enviando}>
+          {gerando ? "Gerando…" : gerada ? "Gerar de novo" : "Está bom assim — gerar proposta"}
+        </button>
+        <Link href={`/nova/${SERVICO_IA}?proposta=${proposta.id}`} className="btn-link">
+          Voltar à revisão
+        </Link>
+      </div>
+    </div>
+  );
+}

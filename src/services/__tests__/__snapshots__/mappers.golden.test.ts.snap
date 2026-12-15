@@ -6,6 +6,7 @@ exports[`mappers CPQ (molde compartilhado) > analisador: form validado → marca
   "clienteNome": "Cliente Golden Ltda",
   "clienteNomeUpper": "CLIENTE GOLDEN LTDA",
   "dataEmissao": "Goiânia, 01 de julho de 2026",
+  "engenheiroResponsavel": "",
   "formaPagamento": "50% na assinatura e 50% na entrega",
   "itens": [
     {
@@ -59,6 +60,7 @@ exports[`mappers CPQ (molde compartilhado) > conexao: form validado → marcador
   "clienteNome": "Cliente Golden Ltda",
   "clienteNomeUpper": "CLIENTE GOLDEN LTDA",
   "dataEmissao": "Goiânia, 01 de julho de 2026",
+  "engenheiroResponsavel": "",
   "formaPagamento": "50% na assinatura e 50% na entrega",
   "itens": [
     {
@@ -96,6 +98,7 @@ exports[`mappers CPQ (molde compartilhado) > execucao-subestacao: form validado 
   "clienteNome": "Cliente Golden Ltda",
   "clienteNomeUpper": "CLIENTE GOLDEN LTDA",
   "dataEmissao": "Goiânia, 01 de julho de 2026",
+  "engenheiroResponsavel": "",
   "formaPagamento": "50% na assinatura e 50% na entrega",
   "itens": [
     {
@@ -133,6 +136,7 @@ exports[`mappers CPQ (molde compartilhado) > laudo-inspecao: form validado → m
   "clienteNome": "Cliente Golden Ltda",
   "clienteNomeUpper": "CLIENTE GOLDEN LTDA",
   "dataEmissao": "Goiânia, 01 de julho de 2026",
+  "engenheiroResponsavel": "",
   "formaPagamento": "50% na assinatura e 50% na entrega",
   "itens": [
     {
@@ -170,6 +174,7 @@ exports[`mappers CPQ (molde compartilhado) > limpeza: form validado → marcador
   "clienteNome": "Cliente Golden Ltda",
   "clienteNomeUpper": "CLIENTE GOLDEN LTDA",
   "dataEmissao": "Goiânia, 01 de julho de 2026",
+  "engenheiroResponsavel": "",
   "formaPagamento": "50% na assinatura e 50% na entrega",
   "itens": [
     {
@@ -207,6 +212,7 @@ exports[`mappers CPQ (molde compartilhado) > mao-de-obra: form validado → marc
   "clienteNome": "Cliente Golden Ltda",
   "clienteNomeUpper": "CLIENTE GOLDEN LTDA",
   "dataEmissao": "Goiânia, 01 de julho de 2026",
+  "engenheiroResponsavel": "",
   "formaPagamento": "50% na assinatura e 50% na entrega",
   "itens": [
     {
@@ -244,6 +250,7 @@ exports[`mappers CPQ (molde compartilhado) > projeto-bt: form validado → marca
   "clienteNome": "Cliente Golden Ltda",
   "clienteNomeUpper": "CLIENTE GOLDEN LTDA",
   "dataEmissao": "Goiânia, 01 de julho de 2026",
+  "engenheiroResponsavel": "",
   "formaPagamento": "50% na assinatura e 50% na entrega",
   "itens": [
     {
@@ -281,6 +288,7 @@ exports[`mappers CPQ (molde compartilhado) > projeto-subestacao: form validado �
   "clienteNome": "Cliente Golden Ltda",
   "clienteNomeUpper": "CLIENTE GOLDEN LTDA",
   "dataEmissao": "Goiânia, 01 de julho de 2026",
+  "engenheiroResponsavel": "",
   "formaPagamento": "50% na assinatura e 50% na entrega",
   "itens": [
     {
@@ -318,6 +326,7 @@ exports[`mappers CPQ (molde compartilhado) > qgbt: form validado → marcadores 
   "clienteNome": "Cliente Golden Ltda",
   "clienteNomeUpper": "CLIENTE GOLDEN LTDA",
   "dataEmissao": "Goiânia, 01 de julho de 2026",
+  "engenheiroResponsavel": "",
   "formaPagamento": "50% na assinatura e 50% na entrega",
   "itens": [
     {
@@ -355,6 +364,7 @@ exports[`mappers CPQ (molde compartilhado) > rede-mt: form validado → marcador
   "clienteNome": "Cliente Golden Ltda",
   "clienteNomeUpper": "CLIENTE GOLDEN LTDA",
   "dataEmissao": "Goiânia, 01 de julho de 2026",
+  "engenheiroResponsavel": "",
   "formaPagamento": "50% na assinatura e 50% na entrega",
   "itens": [
     {
@@ -392,6 +402,7 @@ exports[`mappers CPQ (molde compartilhado) > spda: form validado → marcadores 
   "clienteNome": "Cliente Golden Ltda",
   "clienteNomeUpper": "CLIENTE GOLDEN LTDA",
   "dataEmissao": "Goiânia, 01 de julho de 2026",
+  "engenheiroResponsavel": "",
   "formaPagamento": "50% na assinatura e 50% na entrega",
   "itens": [
     {

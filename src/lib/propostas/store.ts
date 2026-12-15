@@ -2,7 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { createPool, type VercelPool } from "@vercel/postgres";
-import { SERVICO_OUTRO, type Proposta } from "./types";
+import { SERVICO_IA, SERVICO_OUTRO, type Proposta } from "./types";
+import { prefixoDoTipo } from "@/lib/proposta-ia/catalogo";
 import { getDbUrl } from "../tasks/postgres-store";
 import { buildReference, clientSlug } from "../format";
 import { getService } from "@/services/registry";
@@ -24,6 +25,10 @@ function prefixoDe(serviceKey: string, dados: Record<string, unknown>): string {
     const bruto = typeof dados?.servicoOutro === "string" ? dados.servicoOutro : "";
     const nome = clientSlug(bruto.trim().split(/\s+/)[0] ?? "").slice(0, 12);
     if (nome) return nome;
+  }
+  // Proposta com IA: o prefixo do tipo de serviço escolhido, o mesmo que vai no .docx.
+  if (serviceKey === SERVICO_IA && typeof dados?.tipoServico === "string" && dados.tipoServico.trim()) {
+    return prefixoDoTipo(dados.tipoServico);
   }
   return prefixo(serviceKey);
 }

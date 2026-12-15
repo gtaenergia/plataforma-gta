@@ -29,6 +29,11 @@ export interface PropostaPadraoInput extends IdentForm {
   observacoes: string[];
   prazoExecucao: string;
   referencePrefix: string;
+  /**
+   * Engenheiro responsável nos dados da contratada. Vazio = o padrão que o
+   * molde já traz; só a proposta com IA escolhe outro.
+   */
+  engenheiroResponsavel?: string;
 }
 
 export function mapPropostaPadrao(i: PropostaPadraoInput): MapResult {
@@ -58,6 +63,7 @@ export function mapPropostaPadrao(i: PropostaPadraoInput): MapResult {
       prazoExecucao: i.prazoExecucao,
       clienteNomeUpper: ident.clienteNomeUpper,
       cidadeUf: ident.cidadeUf,
+      engenheiroResponsavel: i.engenheiroResponsavel?.trim() ?? "",
     },
   };
 }
