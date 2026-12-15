@@ -25,6 +25,41 @@ export function parseNumber(value: unknown): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+/** Forma de milhar sem vírgula: 1 a 3 dígitos, sem zero à esquerda, e grupos de 3 ("21.058", "1.234.567"). */
+const MILHAR_SEM_VIRGULA = /^[-+]?[1-9]\d{0,2}(\.\d{3})+$/;
+
+/**
+ * Quantia digitada num campo da tela (R$, m², kW, kVA, quantidade), no jeito
+ * brasileiro. Vazio vale 0; o que não é número vale NaN.
+ *
+ * - Com vírgula, ela é o decimal e todo ponto é milhar: "1.234,56" → 1234,56.
+ * - Sem vírgula, o ponto é milhar quando o número tem a forma de milhar:
+ *   "21.058" → 21058, "1.200" → 1200, "1.234.567" → 1234567.
+ * - Fora disso, o ponto é decimal: "7.4", "0.92", "0.125", "1234.5".
+ *
+ * Fator e multiplicador (Fator K, markup, fator de potência) são lidos por
+ * `parseFatorBR`: lá "1.588" é 1,588, e não 1588.
+ */
+export function parseBR(s: string): number {
+  const t = String(s ?? "").trim();
+  if (!t) return 0;
+  if (t.includes(",")) return Number(t.replace(/\./g, "").replace(",", "."));
+  if (MILHAR_SEM_VIRGULA.test(t)) return Number(t.replace(/\./g, ""));
+  return Number(t);
+}
+
+/**
+ * Fator ou multiplicador digitado (Fator K, markup, fator de potência ou de
+ * demanda). É número pequeno, então sem vírgula o ponto é sempre decimal:
+ * "1.588" → 1,588. Com vírgula, como em `parseBR`. Vazio vale 0; o que não é
+ * número vale NaN.
+ */
+export function parseFatorBR(s: string): number {
+  const t = String(s ?? "").trim();
+  if (!t) return 0;
+  return Number(t.includes(",") ? t.replace(/\./g, "").replace(",", ".") : t);
+}
+
 /** Formata number como moeda pt-BR sem o símbolo (ex.: 18510.74 -> "18.510,74"). */
 export function formatMoney(value: number): string {
   return value.toLocaleString("pt-BR", {

@@ -11,15 +11,11 @@ import { Campo } from "@/components/Campo";
 import { useEdicaoPendente } from "@/components/useAvisoNaoSalvo";
 import { DetalhamentoPreco, EquipeResponsavelCard, useEquipeResponsavel, type EquipeSalva } from "@/components/equipe/EquipeResponsavel";
 import { precoInformado } from "@/lib/propostas/rascunho";
+import { parseBR, parseFatorBR } from "@/lib/format";
 
 const nf = (v: number, d = 2) =>
   (Number.isFinite(v) ? v : 0).toLocaleString("pt-BR", { minimumFractionDigits: d, maximumFractionDigits: d });
 const brl = (v: number) => "R$ " + nf(v, 2);
-const parseBR = (s: string) => {
-  const t = String(s ?? "").trim();
-  if (!t) return 0;
-  return t.includes(",") ? Number(t.replace(/\./g, "").replace(",", ".")) : Number(t);
-};
 
 const HOJE = new Date().toISOString().slice(0, 10);
 const SALARIO_MINIMO = 1630;
@@ -192,8 +188,8 @@ export function SubestacaoConfigurator({ propostaId, criadoPor }: { propostaId?:
           body: JSON.stringify({
             modo: form.modo,
             cargaKw: parseBR(form.cargaKw),
-            fatorDemanda: parseBR(form.fatorDemanda),
-            fatorPotencia: parseBR(form.fatorPotencia),
+            fatorDemanda: parseFatorBR(form.fatorDemanda),
+            fatorPotencia: parseFatorBR(form.fatorPotencia),
             demandaKva: parseBR(form.demandaKva),
             tensaoMt: form.tensaoMt,
             tensaoBt: form.tensaoBt,

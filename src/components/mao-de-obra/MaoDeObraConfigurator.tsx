@@ -25,6 +25,7 @@ import {
   type TipoMaterial,
 } from "@/lib/mao-de-obra/proposta";
 import type { Funcao } from "@/lib/mao-de-obra/types";
+import { parseBR, parseFatorBR } from "@/lib/format";
 
 /**
  * Proposta de Fornecimento de Mão de Obra.
@@ -44,11 +45,6 @@ const nf = (v: number, d = 2) =>
   (Number.isFinite(v) ? v : 0).toLocaleString("pt-BR", { minimumFractionDigits: d, maximumFractionDigits: d });
 const brl = (v: number) => "R$ " + nf(v, 2);
 const moeda = (cent: number) => brl(cent / 100);
-const parseBR = (s: string) => {
-  const t = String(s ?? "").trim();
-  if (!t) return 0;
-  return t.includes(",") ? Number(t.replace(/\./g, "").replace(",", ".")) : Number(t);
-};
 const HOJE = new Date().toISOString().slice(0, 10);
 
 interface LinhaEquipeForm {
@@ -322,7 +318,7 @@ export function MaoDeObraConfigurator({ propostaId, criadoPor, podeConfigurar }:
   function aoDigitarMarkup(texto: string) {
     edicao.marcarEditado();
     setMarkupTexto(texto);
-    const nova = margemDeMarkup(taxas.imposto, parseBR(texto));
+    const nova = margemDeMarkup(taxas.imposto, parseFatorBR(texto));
     if (nova === null) return; // markup abaixo de 1: sem margem que o descreva
     veioDoMarkup.current = true;
     setMargem(nf(nova * 100, 2));

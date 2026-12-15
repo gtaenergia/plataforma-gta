@@ -1,12 +1,8 @@
 import type { ServicoSimplesConfig } from "./ServicoSimplesConfigurator";
+import { parseBR } from "@/lib/format";
 
 /** Configs dos serviços de preço determinístico/paramétrico (configurador leve). */
 
-const parseBR = (s: string) => {
-  const t = String(s ?? "").trim();
-  if (!t) return 0;
-  return t.includes(",") ? Number(t.replace(/\./g, "").replace(",", ".")) : Number(t);
-};
 const brl = (v: number) => "R$ " + (Number.isFinite(v) ? v : 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const inteiro = (s: string, min = 1) => Math.max(min, Math.floor(Number(s) || min));
 
