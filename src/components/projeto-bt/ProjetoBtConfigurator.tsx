@@ -1,6 +1,8 @@
 "use client";
 
 import { ClienteInput } from "@/components/clientes/ClienteInput";
+import { BotoesGerar } from "@/components/documento/BotoesGerar";
+import { entregarDocumento, MENSAGEM_PDF, type FormatoDocumento } from "@/lib/documento/entregar";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ProjetoBtParamsForm } from "./ProjetoBtParamsForm";
@@ -130,6 +132,7 @@ export function ProjetoBtConfigurator({ propostaId, criadoPor }: { propostaId?: 
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [salvando, setSalvando] = useState(false);
   const [gerando, setGerando] = useState(false);
+  const [formato, setFormato] = useState<FormatoDocumento>("docx");
   const [savedId, setSavedId] = useState<string | undefined>(propostaId);
   // Objeto: enquanto o vendedor não editar o texto à mão, ele é recomposto
   // automaticamente a partir das disciplinas marcadas.
@@ -236,7 +239,8 @@ export function ProjetoBtConfigurator({ propostaId, criadoPor }: { propostaId?: 
     } finally { setSalvando(false); }
   }
 
-  async function gerar() {
+  async function gerar(formato: FormatoDocumento = "docx") {
+    setFormato(formato);
     if (!form.clienteNome) { setErro("Informe o nome do cliente."); return; }
     if (!form.cidadeUf) { setErro("Informe a Cidade/UF."); return; }
     if (selecionadas.length === 0) { setErro("Selecione ao menos uma disciplina."); return; }
@@ -256,14 +260,8 @@ export function ProjetoBtConfigurator({ propostaId, criadoPor }: { propostaId?: 
       };
       const res = await fetch("/api/gerar", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ serviceKey: "projeto-bt", formData, propostaId: id }) });
       if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(d.error ?? "Falha ao gerar."); }
-      const blob = await res.blob();
-      const disp = res.headers.get("Content-Disposition") ?? "";
-      const m = disp.match(/filename="?([^"]+)"?/);
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url; a.download = m ? decodeURIComponent(m[1]) : "projeto-bt.docx"; a.click();
-      URL.revokeObjectURL(url);
-      setStatusMsg("Documento gerado e baixado. Registrado no histórico.");
+      await entregarDocumento(res, formato, "projeto-bt.docx");
+      setStatusMsg(formato === "pdf" ? MENSAGEM_PDF : "Documento gerado e baixado. Registrado no histórico.");
     } catch (e) {
       setErro(e instanceof Error ? e.message : "Erro ao gerar.");
     } finally { setGerando(false); }
@@ -410,7 +408,7 @@ export function ProjetoBtConfigurator({ propostaId, criadoPor }: { propostaId?: 
       {/* Ações */}
       <div className="flex flex-wrap items-center gap-3">
         <button className="btn-secondary" onClick={() => salvar(false)} disabled={salvando}>{salvando ? "Salvando…" : savedId ? "Salvar alterações" : "Salvar proposta"}</button>
-        <button className="btn-primary" onClick={gerar} disabled={gerando || total <= 0}>{gerando ? "Gerando…" : "Gerar .docx"}</button>
+        <BotoesGerar gerando={gerando ? formato : null} onGerar={gerar} disabled={total <= 0} />
         <BaixarPlanilhaButton serviceKey="projeto-bt" disabled={selecionadas.length === 0} nome={`projeto-bt-${form.clienteNome || "proposta"}`} dados={() => ({
           cliente: form.clienteNome,
           referencia: form.referenciaSeq ? String(form.referenciaSeq) : undefined,

@@ -28,6 +28,13 @@ export interface Novidade {
 
 export const NOVIDADES: Novidade[] = [
   {
+    slug: "proposta-em-pdf-2026-12",
+    titulo: "Proposta em PDF",
+    mensagem:
+      "Ao lado de Gerar .docx, todos os configuradores e a Proposta com IA passam a ter o botão Gerar PDF. Ele abre a janela de impressão com a proposta pronta: escolha Salvar como PDF. A proposta fica registrada no histórico, como no .docx.",
+    link: "/",
+  },
+  {
     slug: "nome-de-quem-saiu-2026-12",
     titulo: "Nome de quem saiu da equipe",
     mensagem:

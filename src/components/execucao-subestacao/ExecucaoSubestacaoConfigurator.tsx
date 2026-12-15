@@ -1,6 +1,8 @@
 "use client";
 
 import { ClienteInput } from "@/components/clientes/ClienteInput";
+import { BotoesGerar } from "@/components/documento/BotoesGerar";
+import { entregarDocumento, MENSAGEM_PDF, type FormatoDocumento } from "@/lib/documento/entregar";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ExecSeParamsForm } from "./ExecSeParamsForm";
@@ -76,6 +78,7 @@ export function ExecucaoSubestacaoConfigurator({ propostaId, criadoPor }: { prop
   const [status, setStatus] = useState<string | null>(null);
   const [salvando, setSalvando] = useState(false);
   const [gerando, setGerando] = useState(false);
+  const [formato, setFormato] = useState<FormatoDocumento>("docx");
   const [savedId, setSavedId] = useState<string | undefined>(propostaId);
   const [cond, setCond] = useState<CondPag>(COND_PADRAO);
   const precoTocado = useRef(false);
@@ -179,7 +182,8 @@ export function ExecucaoSubestacaoConfigurator({ propostaId, criadoPor }: { prop
     } finally { setSalvando(false); }
   }
 
-  async function gerar() {
+  async function gerar(formato: FormatoDocumento = "docx") {
+    setFormato(formato);
     if (!form.clienteNome) { setErro("Informe o nome do cliente."); return; }
     if (!form.cidadeUf) { setErro("Informe a Cidade/UF."); return; }
     if (valorServico <= 0) { setErro("Informe o custo (ou o valor do serviço)."); return; }
@@ -198,14 +202,8 @@ export function ExecucaoSubestacaoConfigurator({ propostaId, criadoPor }: { prop
       };
       const res = await fetch("/api/gerar", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ serviceKey: "execucao-subestacao", formData, propostaId: id }) });
       if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(d.error ?? "Falha ao gerar."); }
-      const blob = await res.blob();
-      const disp = res.headers.get("Content-Disposition") ?? "";
-      const m = disp.match(/filename="?([^"]+)"?/);
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url; a.download = m ? decodeURIComponent(m[1]) : "execucao-subestacao.docx"; a.click();
-      URL.revokeObjectURL(url);
-      setStatus("Documento gerado e baixado. Registrado no histórico.");
+      await entregarDocumento(res, formato, "execucao-subestacao.docx");
+      setStatus(formato === "pdf" ? MENSAGEM_PDF : "Documento gerado e baixado. Registrado no histórico.");
     } catch (e) {
       setErro(e instanceof Error ? e.message : "Erro ao gerar.");
     } finally { setGerando(false); }
@@ -338,7 +336,7 @@ export function ExecucaoSubestacaoConfigurator({ propostaId, criadoPor }: { prop
       {/* Ações */}
       <div className="flex flex-wrap items-center gap-3">
         <button className="btn-secondary" onClick={() => salvar(false)} disabled={salvando}>{salvando ? "Salvando…" : savedId ? "Salvar alterações" : "Salvar proposta"}</button>
-        <button className="btn-primary" onClick={gerar} disabled={gerando || valorServico <= 0}>{gerando ? "Gerando…" : "Gerar .docx"}</button>
+        <BotoesGerar gerando={gerando ? formato : null} onGerar={gerar} disabled={valorServico <= 0} />
         <BaixarPlanilhaButton
           serviceKey="execucao-subestacao"
           nome={`execucao-subestacao-${form.clienteNome || "proposta"}`}

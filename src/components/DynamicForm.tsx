@@ -11,6 +11,8 @@ import {
 import { X } from "lucide-react";
 import type { FieldDef, FormSchema } from "@/services/types";
 import { Campo } from "@/components/Campo";
+import { BotoesGerar } from "@/components/documento/BotoesGerar";
+import { entregarDocumento, MENSAGEM_PDF, type FormatoDocumento } from "@/lib/documento/entregar";
 
 const widthClass: Record<string, string> = {
   full: "col-span-1 sm:col-span-6",
@@ -55,11 +57,11 @@ export function DynamicForm({
   const defaults = useMemo(() => buildDefaults(formSchema), [formSchema]);
   const methods = useForm({ defaultValues: defaults });
   const [status, setStatus] = useState<string | null>(null);
-  const [generating, setGenerating] = useState(false);
+  const [generating, setGenerating] = useState<FormatoDocumento | null>(null);
 
-  async function onSubmit(values: Record<string, unknown>) {
+  async function onSubmit(values: Record<string, unknown>, formato: FormatoDocumento = "docx") {
     setStatus(null);
-    setGenerating(true);
+    setGenerating(formato);
     try {
       const res = await fetch("/api/gerar", {
         method: "POST",
@@ -70,27 +72,18 @@ export function DynamicForm({
         const data = await res.json().catch(() => ({}));
         throw new Error(data.error ?? "Falha ao gerar o documento.");
       }
-      const blob = await res.blob();
-      const disposition = res.headers.get("Content-Disposition") ?? "";
-      const match = disposition.match(/filename="?([^"]+)"?/);
-      const filename = match ? decodeURIComponent(match[1]) : `${serviceKey}.docx`;
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = filename;
-      a.click();
-      URL.revokeObjectURL(url);
-      setStatus("Documento gerado e baixado com sucesso.");
+      await entregarDocumento(res, formato, `${serviceKey}.docx`);
+      setStatus(formato === "pdf" ? MENSAGEM_PDF : "Documento gerado e baixado com sucesso.");
     } catch (err) {
       setStatus(err instanceof Error ? err.message : "Erro ao gerar.");
     } finally {
-      setGenerating(false);
+      setGenerating(null);
     }
   }
 
   return (
     <FormProvider {...methods}>
-      <form onSubmit={methods.handleSubmit(onSubmit)} className="space-y-8">
+      <form onSubmit={methods.handleSubmit((v) => onSubmit(v, "docx"))} className="space-y-8">
         {formSchema.sections.map((section) => (
           <section key={section.title} className="section-card">
             <h2 className="section-title">{section.title}</h2>
@@ -112,9 +105,11 @@ export function DynamicForm({
         ))}
 
         <div className="flex flex-col items-start gap-2 sm:flex-row sm:items-center sm:gap-4">
-          <button type="submit" className="btn-primary w-full sm:w-auto" disabled={generating}>
-            {generating ? "Gerando…" : `Gerar proposta (${serviceLabel})`}
-          </button>
+          <BotoesGerar
+            gerando={generating}
+            onGerar={(formato) => void methods.handleSubmit((v) => onSubmit(v, formato))()}
+            title={`Gerar proposta (${serviceLabel})`}
+          />
           {status && <span className="text-sm text-slate-600 dark:text-slate-300">{status}</span>}
         </div>
       </form>

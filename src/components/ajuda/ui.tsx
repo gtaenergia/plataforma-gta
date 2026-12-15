@@ -104,9 +104,22 @@ export function RodapeAjuda() {
         </p>
       </AjudaSecao>
 
+      <AjudaSecao titulo="Gerar o documento: .docx ou PDF">
+        <p>
+          <strong>Gerar .docx</strong> baixa a proposta em Word, para editar antes de enviar.{" "}
+          <strong>Gerar PDF</strong> monta o mesmo documento e abre a janela de impressão do navegador: escolha{" "}
+          <strong>Salvar como PDF</strong> como destino. Os dois registram a proposta no histórico.
+        </p>
+        <p>
+          O PDF sai com o cabeçalho em todas as páginas e a numeração no rodapé no Chrome e no Edge. Em outros
+          navegadores, o rodapé pode não aparecer; nesse caso, gere o .docx e salve em PDF pelo Word.
+        </p>
+      </AjudaSecao>
+
       <AjudaSecao titulo="Baixar a planilha (.xlsx)">
         <p>
-          Ao lado de <strong>Gerar .docx</strong> há o botão <strong>Baixar .xlsx</strong>. Ele exporta{" "}
+          Ao lado de <strong>Gerar .docx</strong> e <strong>Gerar PDF</strong> há o botão{" "}
+          <strong>Baixar planilha (.xlsx)</strong>. Ele exporta{" "}
           <strong>toda a precificação</strong> deste serviço para uma planilha Excel — e não como números soltos: com{" "}
           <strong>fórmulas vivas</strong>.
         </p>

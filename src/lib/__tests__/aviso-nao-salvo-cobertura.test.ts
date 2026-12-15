@@ -17,6 +17,8 @@ import { globSync, readFileSync } from "node:fs";
 const IGNORAR = [
   // Só dispara o salvamento do pai; não guarda edição própria.
   "src/components/custo-equipe/CustoEquipeAdmin.tsx",
+  // Só os botões de gerar; a edição e o aviso ficam no configurador que os usa.
+  "src/components/documento/BotoesGerar.tsx",
 ];
 
 function telasComSalvar(): string[] {

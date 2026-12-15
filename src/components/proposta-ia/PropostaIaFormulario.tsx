@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import type { FormatoDocumento } from "@/lib/documento/entregar";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { FileText, ImageIcon, Loader2, Paperclip, X } from "lucide-react";
@@ -81,8 +82,10 @@ export function PropostaIaFormulario({ propostaId }: { propostaId?: string }) {
   const [versao, setVersao] = useState(0);
   const [erro, setErro] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
-  const [gerando, setGerando] = useState(false);
+  const [gerando, setGerando] = useState<FormatoDocumento | null>(null);
   const [gerada, setGerada] = useState(false);
+  /** Como saiu a última geração desta tela: muda o aviso de "baixado" para a impressão. */
+  const [formatoGerado, setFormatoGerado] = useState<FormatoDocumento>("docx");
   const [preparo, setPreparo] = useState<{ destino: string; resumo: ResumoSolar } | null>(null);
   const pedido = useRef<AbortController | null>(null);
   const campoArquivo = useRef<HTMLInputElement>(null);
@@ -283,18 +286,19 @@ export function PropostaIaFormulario({ propostaId }: { propostaId?: string }) {
     }
   }
 
-  async function gerar() {
+  async function gerar(formato: FormatoDocumento = "docx") {
     if (!proposta) return;
-    setGerando(true);
+    setGerando(formato);
     setErro(null);
     try {
       // Relida do servidor: o que vai para o documento é o texto gravado, não o desta tela.
-      await gerarPropostaFinal(await buscarProposta(proposta.id));
+      await gerarPropostaFinal(await buscarProposta(proposta.id), formato);
       setGerada(true);
+      setFormatoGerado(formato);
     } catch (e) {
       setErro(e instanceof Error ? e.message : "Falha ao gerar o documento.");
     } finally {
-      setGerando(false);
+      setGerando(null);
     }
   }
 
@@ -340,7 +344,8 @@ export function PropostaIaFormulario({ propostaId }: { propostaId?: string }) {
           </Alert>
         ) : gerada ? (
           <Alert tone="green" titulo="Proposta gerada.">
-            O documento foi baixado e a proposta está no <Link href="/propostas" className="underline">histórico</Link>, pronta para enviar à aprovação.
+            {formatoGerado === "pdf" ? "Na janela de impressão, escolha “Salvar como PDF”. A proposta" : "O documento foi baixado e a proposta"} está no{" "}
+            <Link href="/propostas" className="underline">histórico</Link>, pronta para enviar à aprovação.
           </Alert>
         ) : (
           <p className="text-sm font-medium text-gta-navy dark:text-slate-100">A proposta está pronta para enviar ao cliente?</p>
@@ -352,8 +357,11 @@ export function PropostaIaFormulario({ propostaId }: { propostaId?: string }) {
             </button>
           ) : (
             <>
-              <button className="btn-primary" onClick={gerar} disabled={gerando}>
-                {gerando ? "Gerando…" : gerada ? "Gerar de novo" : "Está bom assim — gerar proposta"}
+              <button className="btn-primary" onClick={() => gerar("docx")} disabled={gerando !== null}>
+                {gerando === "docx" ? "Gerando…" : gerada ? "Gerar de novo" : "Está bom assim — gerar proposta"}
+              </button>
+              <button className="btn-secondary" onClick={() => gerar("pdf")} disabled={gerando !== null}>
+                {gerando === "pdf" ? "Gerando…" : "Gerar PDF"}
               </button>
               <Link href={`/nova/${SERVICO_IA}/alteracoes?proposta=${proposta.id}`} className="btn-secondary">
                 Preciso de alterações

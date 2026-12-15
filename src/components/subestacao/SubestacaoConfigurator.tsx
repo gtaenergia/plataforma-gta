@@ -1,6 +1,8 @@
 "use client";
 
 import { ClienteInput } from "@/components/clientes/ClienteInput";
+import { BotoesGerar } from "@/components/documento/BotoesGerar";
+import { entregarDocumento, MENSAGEM_PDF, type FormatoDocumento } from "@/lib/documento/entregar";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { SubestacaoParamsForm } from "./SubestacaoParamsForm";
@@ -120,6 +122,7 @@ export function SubestacaoConfigurator({ propostaId, criadoPor }: { propostaId?:
   const [status, setStatus] = useState<string | null>(null);
   const [salvando, setSalvando] = useState(false);
   const [gerando, setGerando] = useState(false);
+  const [formato, setFormato] = useState<FormatoDocumento>("docx");
   const [savedId, setSavedId] = useState<string | undefined>(propostaId);
   const precoTocado = useRef(false);
 
@@ -283,7 +286,8 @@ export function SubestacaoConfigurator({ propostaId, criadoPor }: { propostaId?:
     }
   }
 
-  async function gerar() {
+  async function gerar(formato: FormatoDocumento = "docx") {
+    setFormato(formato);
     const itens = montarItens();
     if (!itens) { setErro("Informe a carga/demanda para dimensionar antes de gerar."); return; }
     if (sizing && sizing.trafoKva === 0) { setErro("Demanda abaixo de 60 kVA: não há subestação a projetar (atendimento em BT)."); return; }
@@ -318,15 +322,8 @@ export function SubestacaoConfigurator({ propostaId, criadoPor }: { propostaId?:
         body: JSON.stringify({ serviceKey: "projeto-subestacao", formData, propostaId: id }),
       });
       if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(d.error ?? "Falha ao gerar."); }
-      const blob = await res.blob();
-      const disp = res.headers.get("Content-Disposition") ?? "";
-      const m = disp.match(/filename="?([^"]+)"?/);
-      const filename = m ? decodeURIComponent(m[1]) : "projeto-subestacao.docx";
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url; a.download = filename; a.click();
-      URL.revokeObjectURL(url);
-      setStatus("Documento gerado e baixado. Registrado no histórico.");
+      await entregarDocumento(res, formato, "projeto-subestacao.docx");
+      setStatus(formato === "pdf" ? MENSAGEM_PDF : "Documento gerado e baixado. Registrado no histórico.");
     } catch (e) {
       setErro(e instanceof Error ? e.message : "Erro ao gerar.");
     } finally {
@@ -525,9 +522,7 @@ export function SubestacaoConfigurator({ propostaId, criadoPor }: { propostaId?:
         <button className="btn-secondary" onClick={() => salvar(false)} disabled={salvando}>
           {salvando ? "Salvando…" : savedId ? "Salvar alterações" : "Salvar proposta"}
         </button>
-        <button className="btn-primary" onClick={gerar} disabled={gerando || !sizing || sizing.trafoKva === 0 || parseBR(form.valorProjeto) <= 0}>
-          {gerando ? "Gerando…" : "Gerar .docx"}
-        </button>
+        <BotoesGerar gerando={gerando ? formato : null} onGerar={gerar} disabled={!sizing || sizing.trafoKva === 0 || parseBR(form.valorProjeto) <= 0} />
         <BaixarPlanilhaButton
           serviceKey="projeto-subestacao"
           nome={`projeto-subestacao-${form.clienteNome || "proposta"}`}

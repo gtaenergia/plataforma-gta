@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import type { FormatoDocumento } from "@/lib/documento/entregar";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { FileText, ImageIcon, Loader2, Paperclip, Send, X } from "lucide-react";
@@ -34,8 +35,10 @@ export function PropostaIaAlteracoes({ propostaId }: { propostaId: string }) {
   const [enviando, setEnviando] = useState(false);
   const [versao, setVersao] = useState(0);
   const [erro, setErro] = useState<string | null>(null);
-  const [gerando, setGerando] = useState(false);
+  const [gerando, setGerando] = useState<FormatoDocumento | null>(null);
   const [gerada, setGerada] = useState(false);
+  /** Como saiu a última geração desta tela: muda o aviso de "baixado" para a impressão. */
+  const [formatoGerado, setFormatoGerado] = useState<FormatoDocumento>("docx");
   const [carregando, setCarregando] = useState(true);
   const controle = useRef<AbortController | null>(null);
   const fimDaConversa = useRef<HTMLDivElement>(null);
@@ -125,17 +128,18 @@ export function PropostaIaAlteracoes({ propostaId }: { propostaId: string }) {
     }
   }
 
-  async function gerar() {
+  async function gerar(formato: FormatoDocumento = "docx") {
     if (!proposta) return;
-    setGerando(true);
+    setGerando(formato);
     setErro(null);
     try {
-      await gerarPropostaFinal(await buscarProposta(proposta.id));
+      await gerarPropostaFinal(await buscarProposta(proposta.id), formato);
       setGerada(true);
+      setFormatoGerado(formato);
     } catch (e) {
       setErro(e instanceof Error ? e.message : "Falha ao gerar o documento.");
     } finally {
-      setGerando(false);
+      setGerando(null);
     }
   }
 
@@ -298,12 +302,16 @@ export function PropostaIaAlteracoes({ propostaId }: { propostaId: string }) {
 
       {gerada && (
         <Alert tone="green" titulo="Proposta gerada.">
-          O documento foi baixado e a proposta está no <Link href="/propostas" className="underline">histórico</Link>, pronta para enviar à aprovação.
+          {formatoGerado === "pdf" ? "Na janela de impressão, escolha “Salvar como PDF”. A proposta" : "O documento foi baixado e a proposta"} está no{" "}
+          <Link href="/propostas" className="underline">histórico</Link>, pronta para enviar à aprovação.
         </Alert>
       )}
       <div className="flex flex-wrap items-center gap-3">
-        <button className="btn-primary" onClick={gerar} disabled={gerando || enviando}>
-          {gerando ? "Gerando…" : gerada ? "Gerar de novo" : "Está bom assim — gerar proposta"}
+        <button className="btn-primary" onClick={() => gerar("docx")} disabled={gerando !== null || enviando}>
+          {gerando === "docx" ? "Gerando…" : gerada ? "Gerar de novo" : "Está bom assim — gerar proposta"}
+        </button>
+        <button className="btn-secondary" onClick={() => gerar("pdf")} disabled={gerando !== null || enviando}>
+          {gerando === "pdf" ? "Gerando…" : "Gerar PDF"}
         </button>
         <Link href={`/nova/${SERVICO_IA}?proposta=${proposta.id}`} className="btn-link">
           Voltar à revisão

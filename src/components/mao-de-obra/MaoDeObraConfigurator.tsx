@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { BotoesGerar } from "@/components/documento/BotoesGerar";
+import { entregarDocumento, MENSAGEM_PDF, type FormatoDocumento } from "@/lib/documento/entregar";
 import { useRouter } from "next/navigation";
 import { Plus, Trash2 } from "lucide-react";
 import { Alert, Badge, Kpi, KpiGrid } from "@/components/ui";
@@ -136,6 +138,7 @@ export function MaoDeObraConfigurator({ propostaId, criadoPor, podeConfigurar }:
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [salvando, setSalvando] = useState(false);
   const [gerando, setGerando] = useState(false);
+  const [formato, setFormato] = useState<FormatoDocumento>("docx");
   const [savedId, setSavedId] = useState<string | undefined>(propostaId);
 
   const edicao = useEdicaoPendente();
@@ -457,7 +460,8 @@ export function MaoDeObraConfigurator({ propostaId, criadoPor, podeConfigurar }:
     }
   }
 
-  async function gerar() {
+  async function gerar(formato: FormatoDocumento = "docx") {
+    setFormato(formato);
     if (!clienteNome) return setErro("Informe o nome do cliente.");
     if (!cidadeUf) return setErro("Informe a Cidade/UF.");
     if (valorFinal <= 0) return setErro("Informe o valor do serviço.");
@@ -487,16 +491,8 @@ export function MaoDeObraConfigurator({ propostaId, criadoPor, podeConfigurar }:
         const d = await res.json().catch(() => ({}));
         throw new Error(d.error ?? "Falha ao gerar.");
       }
-      const blob = await res.blob();
-      const disp = res.headers.get("Content-Disposition") ?? "";
-      const m = disp.match(/filename="?([^"]+)"?/);
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = m ? decodeURIComponent(m[1]) : "mao-de-obra.docx";
-      a.click();
-      URL.revokeObjectURL(url);
-      setStatusMsg("Documento gerado e baixado. Registrado no histórico.");
+      await entregarDocumento(res, formato, "mao-de-obra.docx");
+      setStatusMsg(formato === "pdf" ? MENSAGEM_PDF : "Documento gerado e baixado. Registrado no histórico.");
     } catch (e) {
       setErro(e instanceof Error ? e.message : "Erro ao gerar.");
     } finally {
@@ -812,9 +808,7 @@ export function MaoDeObraConfigurator({ propostaId, criadoPor, podeConfigurar }:
         <button className="btn-secondary" onClick={() => salvar(false)} disabled={salvando}>
           {salvando ? "Salvando…" : savedId ? "Salvar alterações" : "Salvar proposta"}
         </button>
-        <button className="btn-primary" onClick={gerar} disabled={gerando || valorFinal <= 0}>
-          {gerando ? "Gerando…" : "Gerar .docx"}
-        </button>
+        <BotoesGerar gerando={gerando ? formato : null} onGerar={gerar} disabled={valorFinal <= 0} />
         <button className="btn-link" onClick={() => router.push("/propostas")}>Ver propostas</button>
         {statusMsg && <span className="text-sm text-green-600 dark:text-green-400">{statusMsg}</span>}
       </div>

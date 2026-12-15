@@ -1,6 +1,8 @@
 "use client";
 
 import { ClienteInput } from "@/components/clientes/ClienteInput";
+import { BotoesGerar } from "@/components/documento/BotoesGerar";
+import { entregarDocumento, MENSAGEM_PDF, type FormatoDocumento } from "@/lib/documento/entregar";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { X } from "lucide-react";
@@ -214,6 +216,7 @@ export function SolarConfigurator({ propostaId, criadoPor }: { propostaId?: stri
   const [status, setStatus] = useState<string | null>(null);
   const [salvando, setSalvando] = useState(false);
   const [gerando, setGerando] = useState(false);
+  const [formato, setFormato] = useState<FormatoDocumento>("docx");
   const [savedId, setSavedId] = useState<string | undefined>(propostaId);
   /** Parágrafo da simulação de telhado. "" = o usuário não marcou incluir. */
   const [textoTelhado, setTextoTelhado] = useState("");
@@ -658,7 +661,8 @@ export function SolarConfigurator({ propostaId, criadoPor }: { propostaId?: stri
     }
   }
 
-  async function gerar() {
+  async function gerar(formato: FormatoDocumento = "docx") {
+    setFormato(formato);
     const formData = montarFormData();
     if (!formData) {
       setErro("Preencha o município e o consumo para calcular antes de gerar.");
@@ -693,17 +697,8 @@ export function SolarConfigurator({ propostaId, criadoPor }: { propostaId?: stri
         const d = await res.json().catch(() => ({}));
         throw new Error(d.error ?? "Falha ao gerar.");
       }
-      const blob = await res.blob();
-      const disp = res.headers.get("Content-Disposition") ?? "";
-      const m = disp.match(/filename="?([^"]+)"?/);
-      const filename = m ? decodeURIComponent(m[1]) : "proposta-solar.docx";
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = filename;
-      a.click();
-      URL.revokeObjectURL(url);
-      setStatus("Documento gerado e baixado. Registrado no histórico.");
+      await entregarDocumento(res, formato, "proposta-solar.docx");
+      setStatus(formato === "pdf" ? MENSAGEM_PDF : "Documento gerado e baixado. Registrado no histórico.");
     } catch (e) {
       setErro(e instanceof Error ? e.message : "Erro ao gerar.");
     } finally {
@@ -1355,9 +1350,7 @@ export function SolarConfigurator({ propostaId, criadoPor }: { propostaId?: stri
         <button className="btn-secondary" onClick={() => salvar(false)} disabled={salvando}>
           {salvando ? "Salvando…" : savedId ? "Salvar alterações" : "Salvar proposta"}
         </button>
-        <button className="btn-primary" onClick={gerar} disabled={gerando || !calc?.pricing} title={!calc?.pricing ? "Informe o valor do kit para gerar" : undefined}>
-          {gerando ? "Gerando…" : "Gerar .docx"}
-        </button>
+        <BotoesGerar gerando={gerando ? formato : null} onGerar={gerar} disabled={!calc?.pricing} title={!calc?.pricing ? "Informe o valor do kit para gerar" : undefined} />
         <BaixarPlanilhaButton
           serviceKey="solar"
           disabled={!calc?.pricing}

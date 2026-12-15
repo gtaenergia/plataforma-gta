@@ -1,6 +1,8 @@
 "use client";
 
 import { ClienteInput } from "@/components/clientes/ClienteInput";
+import { BotoesGerar } from "@/components/documento/BotoesGerar";
+import { entregarDocumento, MENSAGEM_PDF, type FormatoDocumento } from "@/lib/documento/entregar";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { X } from "lucide-react";
@@ -101,6 +103,7 @@ export function CarregadorConfigurator({ propostaId, criadoPor }: { propostaId?:
   const [status, setStatus] = useState<string | null>(null);
   const [salvando, setSalvando] = useState(false);
   const [gerando, setGerando] = useState(false);
+  const [formato, setFormato] = useState<FormatoDocumento>("docx");
   const [savedId, setSavedId] = useState<string | undefined>(propostaId);
   const [cond, setCond] = useState<CondPag>(COND_PADRAO);
   const precoTocado = useRef(false);
@@ -253,7 +256,8 @@ export function CarregadorConfigurator({ propostaId, criadoPor }: { propostaId?:
     } finally { setSalvando(false); }
   }
 
-  async function gerar() {
+  async function gerar(formato: FormatoDocumento = "docx") {
+    setFormato(formato);
     if (!sizing) { setErro("Informe a potência do carregador para dimensionar."); return; }
     if (!form.clienteNome) { setErro("Informe o nome do cliente."); return; }
     if (!form.cidadeUf) { setErro("Informe a Cidade/UF."); return; }
@@ -275,14 +279,8 @@ export function CarregadorConfigurator({ propostaId, criadoPor }: { propostaId?:
       };
       const res = await fetch("/api/gerar", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ serviceKey: "carregador", formData, propostaId: id }) });
       if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(d.error ?? "Falha ao gerar."); }
-      const blob = await res.blob();
-      const disp = res.headers.get("Content-Disposition") ?? "";
-      const m = disp.match(/filename="?([^"]+)"?/);
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url; a.download = m ? decodeURIComponent(m[1]) : "carregador.docx"; a.click();
-      URL.revokeObjectURL(url);
-      setStatus("Documento gerado e baixado. Registrado no histórico.");
+      await entregarDocumento(res, formato, "carregador.docx");
+      setStatus(formato === "pdf" ? MENSAGEM_PDF : "Documento gerado e baixado. Registrado no histórico.");
     } catch (e) {
       setErro(e instanceof Error ? e.message : "Erro ao gerar.");
     } finally { setGerando(false); }
@@ -551,7 +549,7 @@ export function CarregadorConfigurator({ propostaId, criadoPor }: { propostaId?:
       {/* Ações */}
       <div className="flex flex-wrap items-center gap-3">
         <button className="btn-secondary" onClick={() => salvar(false)} disabled={salvando}>{salvando ? "Salvando…" : savedId ? "Salvar alterações" : "Salvar proposta"}</button>
-        <button className="btn-primary" onClick={gerar} disabled={gerando || !sizing || parseBR(form.valorServico) <= 0}>{gerando ? "Gerando…" : "Gerar .docx"}</button>
+        <BotoesGerar gerando={gerando ? formato : null} onGerar={gerar} disabled={!sizing || parseBR(form.valorServico) <= 0} />
         <BaixarPlanilhaButton serviceKey="carregador" disabled={!sizing} nome={`carregador-${form.clienteNome || "proposta"}`} dados={() => ({
           cliente: form.clienteNome,
           sizing: sizing ? { potenciaKw: parseBR(form.potenciaKw), corrente: sizing.correnteProjeto, disjuntor: sizing.disjuntorA, secaoCabo: sizing.secaoMm2, dr: `Tipo ${sizing.drTipo}` } : undefined,
