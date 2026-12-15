@@ -14,6 +14,7 @@ import { precoEV } from "@/services/carregador/engine";
 import { Campo } from "@/components/Campo";
 import { useEdicaoPendente } from "@/components/useAvisoNaoSalvo";
 import { DetalhamentoPreco, EquipeResponsavelCard, useEquipeResponsavel, type EquipeSalva } from "@/components/equipe/EquipeResponsavel";
+import { precoInformado } from "@/lib/propostas/rascunho";
 
 const nf = (v: number, d = 2) =>
   (Number.isFinite(v) ? v : 0).toLocaleString("pt-BR", { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -139,7 +140,9 @@ export function CarregadorConfigurator({ propostaId, criadoPor }: { propostaId?:
         const dados = d.proposta?.dados as (Partial<Form> & { materiais?: MatRow[]; cond?: CondPag; equipeGta?: EquipeSalva; equipeOrcamento?: EquipeSalva }) | undefined;
         if (dados) {
           setForm({ ...FORM_INICIAL, ...dados });
-          precoTocado.current = true;
+          // Só preço salvo trava a sugestão. Ver `precoInformado`.
+          precoTocado.current = precoInformado(dados.valorServico);
+          if (!precoTocado.current) setRecalcNonce((n) => n + 1);
           if (dados.cond) setCond(dados.cond as CondPag);
           // Sem repor a equipe, reabrir zeraria o custo e o preço SUGERIDO
           // cairia para o valor sem ninguém apontado.
@@ -193,11 +196,13 @@ export function CarregadorConfigurator({ propostaId, criadoPor }: { propostaId?:
   const custoMateriais = materiais.reduce((s, m) => s + rowTotal(m), 0);
   const preco = params ? precoEV(custoMateriais, form.qtdPontos, params, custoEquipeTotal) : null;
 
-  // sugere o valor do serviço quando o usuário ainda não editou o preço
+  // sugere o valor do serviço quando o usuário ainda não editou o preço.
+  // `recalcNonce` reaplica mesmo sem o número mudar: o rascunho reaberto sem
+  // preço apaga o sugerido que já estava na tela.
   const sugerido = preco?.preco ?? 0;
   useEffect(() => {
     if (!precoTocado.current && sugerido > 0) setForm((f) => ({ ...f, valorServico: nf(sugerido, 2) }));
-  }, [sugerido]);
+  }, [sugerido, recalcNonce]);
 
   const totalCliente = parseBR(form.valorServico) + parseBR(form.valorEquipamento);
 
@@ -259,8 +264,11 @@ export function CarregadorConfigurator({ propostaId, criadoPor }: { propostaId?:
     if (parseBR(form.valorServico) <= 0) { setErro("Informe o valor do serviço."); return; }
     setGerando(true); setErro(null);
     try {
-      let id = savedId;
-      if (!id) { id = (await salvar(true)) ?? undefined; if (!id) return; }
+      // Grava antes de gerar, também no rascunho reaberto (aí é o PATCH do
+      // registro): o /api/gerar só marca este id como "gerada", e o que mudou
+      // depois de reabrir ficaria fora do banco.
+      const id = await salvar(true);
+      if (!id) return; // salvar já mostrou o erro
       const formData = {
         clienteNome: form.clienteNome, cidadeUf: form.cidadeUf,
         referenciaSeq: form.referenciaSeq, dataEmissao: form.dataEmissao, validadeDias: form.validadeDias, formaPagamento: montarFormaPagamento(cond, totalCliente),

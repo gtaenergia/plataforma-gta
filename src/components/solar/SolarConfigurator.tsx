@@ -679,13 +679,11 @@ export function SolarConfigurator({ propostaId, criadoPor }: { propostaId?: stri
     setGerando(true);
     setErro(null);
     try {
-      // Garante um registro no histórico antes de gerar (evita duplicar:
-      // o /api/gerar apenas marca este id como "gerada").
-      let id = savedId;
-      if (!id) {
-        id = (await salvar(true)) ?? undefined;
-        if (!id) return; // salvar já reportou o erro
-      }
+      // Grava antes de gerar, também no rascunho reaberto (aí é o PATCH do
+      // registro): o /api/gerar só marca este id como "gerada", e o que mudou
+      // depois de reabrir ficaria fora do banco.
+      const id = await salvar(true);
+      if (!id) return; // salvar já mostrou o erro
       const res = await fetch("/api/gerar", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

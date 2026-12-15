@@ -247,8 +247,11 @@ export function ProjetoBtConfigurator({ propostaId, criadoPor }: { propostaId?: 
     if (total <= 0) { setErro("Informe o valor das disciplinas selecionadas."); return; }
     setGerando(true); setErro(null);
     try {
-      let id = savedId;
-      if (!id) { id = (await salvar(true)) ?? undefined; if (!id) return; }
+      // Grava antes de gerar, também no rascunho reaberto (aí é o PATCH do
+      // registro): o /api/gerar só marca este id como "gerada", e o que mudou
+      // depois de reabrir ficaria fora do banco.
+      const id = await salvar(true);
+      if (!id) return; // salvar já mostrou o erro
       const formData = {
         clienteNome: form.clienteNome, cidadeUf: form.cidadeUf, localAtividade: form.localAtividade,
         referenciaSeq: form.referenciaSeq, dataEmissao: form.dataEmissao, validadeDias: form.validadeDias, formaPagamento: montarFormaPagamento(cond, total),

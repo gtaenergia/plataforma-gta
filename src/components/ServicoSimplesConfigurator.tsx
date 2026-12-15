@@ -11,6 +11,7 @@ import { Alert } from "@/components/ui";
 import { Campo } from "@/components/Campo";
 import { useEdicaoPendente } from "@/components/useAvisoNaoSalvo";
 import { DetalhamentoPreco, EquipeResponsavelCard, useEquipeResponsavel, type EquipeSalva } from "@/components/equipe/EquipeResponsavel";
+import { precoInformado } from "@/lib/propostas/rascunho";
 const nf = (v: number, d = 2) =>
   (Number.isFinite(v) ? v : 0).toLocaleString("pt-BR", { minimumFractionDigits: d, maximumFractionDigits: d });
 const brl = (v: number) => "R$ " + nf(v, 2);
@@ -78,6 +79,8 @@ export function ServicoSimplesConfigurator({ serviceKey, propostaId, criadoPor }
   const [savedId, setSavedId] = useState<string | undefined>(propostaId);
   const [cond, setCond] = useState<CondPag>(COND_PADRAO);
   const precoTocado = useRef(false);
+  /** Reaplica o sugerido mesmo sem o número mudar (rascunho reaberto sem preço). */
+  const [recalcNonce, setRecalcNonce] = useState(0);
 
   /** Aviso de saída com edição pendente. Ver `useEdicaoPendente`. */
   const edicao = useEdicaoPendente();
@@ -98,7 +101,9 @@ export function ServicoSimplesConfigurator({ serviceKey, propostaId, criadoPor }
           if (dados.cond && typeof dados.cond === "object") setCond(dados.cond as CondPag);
           if (dados.equipeGta) equipe.restaurar(dados.equipeGta as EquipeSalva);
           if (dados.equipeOrcamento) equipeOrc.restaurar(dados.equipeOrcamento as EquipeSalva);
-          precoTocado.current = true;
+          // Só preço salvo trava a sugestão. Ver `precoInformado`.
+          precoTocado.current = precoInformado(dados.valorServico);
+          if (!precoTocado.current) setRecalcNonce((n) => n + 1);
         }
       }).catch(() => {});
     } else {
@@ -112,7 +117,7 @@ export function ServicoSimplesConfigurator({ serviceKey, propostaId, criadoPor }
   const precoSugerido = config.calcularPreco(driver());
   useEffect(() => {
     if (!precoTocado.current && precoSugerido > 0) setForm((f) => ({ ...f, valorServico: nf(precoSugerido, 2) }));
-  }, [precoSugerido]);
+  }, [precoSugerido, recalcNonce]);
 
   const valorServico = parseBR(form.valorServico);
 
@@ -149,8 +154,11 @@ export function ServicoSimplesConfigurator({ serviceKey, propostaId, criadoPor }
     if (valorServico <= 0) { setErro("Informe o valor do serviço."); return; }
     setGerando(true); setErro(null);
     try {
-      let id = savedId;
-      if (!id) { id = (await salvar(true)) ?? undefined; if (!id) return; }
+      // Grava antes de gerar, também no rascunho reaberto (aí é o PATCH do
+      // registro): o /api/gerar só marca este id como "gerada", e o que mudou
+      // depois de reabrir ficaria fora do banco.
+      const id = await salvar(true);
+      if (!id) return; // salvar já mostrou o erro
       const formData = {
         clienteNome: form.clienteNome, cidadeUf: form.cidadeUf, localAtividade: form.localAtividade,
         referenciaSeq: form.referenciaSeq, dataEmissao: form.dataEmissao, validadeDias: form.validadeDias, formaPagamento: montarFormaPagamento(cond, valorServico),

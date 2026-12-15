@@ -10,6 +10,7 @@ import { Alert, Kpi } from "@/components/ui";
 import { Campo } from "@/components/Campo";
 import { useEdicaoPendente } from "@/components/useAvisoNaoSalvo";
 import { DetalhamentoPreco, EquipeResponsavelCard, useEquipeResponsavel, type EquipeSalva } from "@/components/equipe/EquipeResponsavel";
+import { precoInformado } from "@/lib/propostas/rascunho";
 
 const nf = (v: number, d = 2) =>
   (Number.isFinite(v) ? v : 0).toLocaleString("pt-BR", { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -94,7 +95,11 @@ export function QgbtConfigurator({ propostaId, criadoPor }: { propostaId?: strin
       fetch(`/api/propostas/${propostaId}`).then((r) => r.json()).then((d) => {
         if (d.proposta?.dados) {
           const dados = d.proposta.dados as Partial<Form> & { cond?: CondPag; equipeGta?: unknown; equipeOrcamento?: unknown };
-          setForm({ ...FORM_INICIAL, ...dados }); precoTocado.current = true; if (dados.equipeGta) equipe.restaurar(dados.equipeGta as EquipeSalva); if (dados.equipeOrcamento) equipeOrc.restaurar(dados.equipeOrcamento as EquipeSalva); 
+          setForm({ ...FORM_INICIAL, ...dados });
+          // Só preço salvo trava a sugestão. Ver `precoInformado`.
+          precoTocado.current = precoInformado(dados.valorServico);
+          if (!precoTocado.current) setRecalcNonce((n) => n + 1);
+          if (dados.equipeGta) equipe.restaurar(dados.equipeGta as EquipeSalva); if (dados.equipeOrcamento) equipeOrc.restaurar(dados.equipeOrcamento as EquipeSalva); 
           if (dados.cond) setCond(dados.cond as CondPag);
         }
       }).catch(() => {});
@@ -169,8 +174,11 @@ export function QgbtConfigurator({ propostaId, criadoPor }: { propostaId?: strin
     if (valorServico <= 0) { setErro("Informe o custo (ou o valor)."); return; }
     setGerando(true); setErro(null);
     try {
-      let id = savedId;
-      if (!id) { id = (await salvar(true)) ?? undefined; if (!id) return; }
+      // Grava antes de gerar, também no rascunho reaberto (aí é o PATCH do
+      // registro): o /api/gerar só marca este id como "gerada", e o que mudou
+      // depois de reabrir ficaria fora do banco.
+      const id = await salvar(true);
+      if (!id) return; // salvar já mostrou o erro
       const formData = {
         clienteNome: form.clienteNome, cidadeUf: form.cidadeUf, localAtividade: form.localAtividade,
         referenciaSeq: form.referenciaSeq, dataEmissao: form.dataEmissao, validadeDias: form.validadeDias, formaPagamento: montarFormaPagamento(cond, valorServico),

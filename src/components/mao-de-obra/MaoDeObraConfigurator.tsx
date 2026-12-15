@@ -11,6 +11,7 @@ import { useEdicaoPendente } from "@/components/useAvisoNaoSalvo";
 import { lerHoras } from "@/lib/custo-equipe/sugestao";
 import { Combobox } from "@/components/Combobox";
 import { EquipeResponsavelCard, useEquipeResponsavel, type EquipeSalva } from "@/components/equipe/EquipeResponsavel";
+import { precoInformado } from "@/lib/propostas/rascunho";
 import { DIAS_PARA_REVISAO, precisaRevisao, type MaterialPreco } from "@/lib/precos/catalogo";
 import { aplicarMarkup, calcularComposicao, margemDeMarkup, markupDe } from "@/lib/mao-de-obra/motor";
 import {
@@ -214,7 +215,9 @@ export function MaoDeObraConfigurator({ propostaId, criadoPor, podeConfigurar }:
           if (dados.equipeOrcamento) equipeOrc.restaurar(dados.equipeOrcamento as EquipeSalva);
           if (typeof dados.imposto === "string") setImposto(dados.imposto);
           if (typeof dados.margem === "string") setMargem(dados.margem);
-          if (typeof dados.valorServico === "string" && dados.valorServico) {
+          // Só preço salvo trava a sugestão. Ver `precoInformado`. Sem ele, o
+          // campo fica com o sugerido que já está na tela.
+          if (typeof dados.valorServico === "string" && precoInformado(dados.valorServico)) {
             setValorServico(dados.valorServico);
             precoTocado.current = true;
           }
@@ -465,11 +468,11 @@ export function MaoDeObraConfigurator({ propostaId, criadoPor, podeConfigurar }:
     setGerando(true);
     setErro(null);
     try {
-      let id = savedId;
-      if (!id) {
-        id = (await salvar(true)) ?? undefined;
-        if (!id) return;
-      }
+      // Grava antes de gerar, também no rascunho reaberto (aí é o PATCH do
+      // registro): o /api/gerar só marca este id como "gerada", e o que mudou
+      // depois de reabrir ficaria fora do banco.
+      const id = await salvar(true);
+      if (!id) return; // salvar já mostrou o erro
       const formData = {
         clienteNome, cidadeUf, localAtividade, referenciaSeq, dataEmissao, validadeDias,
         formaPagamento: montarFormaPagamento(cond, valorFinal),
