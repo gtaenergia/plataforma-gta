@@ -24,7 +24,8 @@ describe("gráfico de colunas do .docx", () => {
     const g = lerGraficoDeColunas(grafico, tema)!;
     expect(g).not.toBeNull();
     expect(g.series.map((s) => s.nome)).toEqual(["Geração", "Consumo"]);
-    expect(g.categorias).toHaveLength(12);
+    // Os meses ficam no próprio molde (a planilha de origem é externa); já vieram metade em inglês.
+    expect(g.categorias).toEqual(["JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "OUT", "NOV", "DEZ"]);
     expect(g.series.every((s) => s.valores.length === 12)).toBe(true);
     // accent1 e accent2 do tema do documento.
     const cores = coresDoTema(tema);
