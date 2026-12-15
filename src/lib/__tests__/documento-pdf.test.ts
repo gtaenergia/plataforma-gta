@@ -90,6 +90,23 @@ describe("gráfico de colunas do .docx", () => {
   });
 });
 
+describe("moldes sem vínculo externo", () => {
+  // O gráfico do Solar apontava para uma planilha num OneDrive pessoal, com o
+  // nome de outro cliente no caminho, e esse caminho ia em toda proposta.
+  it.each(["src/services/solar/template.docx", "src/services/_shared/template-servicos.docx", "src/services/carregador/template.docx"])(
+    "%s",
+    (rel) => {
+      const zip = molde(rel);
+      for (const nome of Object.keys(zip.files).filter((n) => n.endsWith(".rels"))) {
+        expect(zip.file(nome)!.asText(), nome).not.toMatch(/TargetMode="External"/);
+      }
+      for (const nome of Object.keys(zip.files).filter((n) => /^word\/charts\/chart\d+\.xml$/.test(n))) {
+        expect(zip.file(nome)!.asText(), nome).not.toContain("<c:externalData");
+      }
+    },
+  );
+});
+
 describe("página impressa", () => {
   it("o 'Página 1 de 2' guardado no molde vira a numeração do navegador", () => {
     expect(conteudoDoRodape("GTA Energia Ltda  |  CNPJ 59.214.861/0001-15  |  Goiânia/GO  —  Página  1  de  2")).toBe(
