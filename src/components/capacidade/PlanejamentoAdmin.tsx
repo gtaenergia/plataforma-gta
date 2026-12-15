@@ -6,6 +6,7 @@ import { Alert, Badge, EmptyState, Loading, SectionCard } from "@/components/ui"
 import { CATEGORIAS_PADRAO_TAREFA } from "@/lib/tasks/types";
 import { CONFIG_CAPACIDADE_PADRAO, type ConfigCapacidade, type TipoDemanda } from "@/lib/capacidade/types";
 import { chaveCategoria } from "@/lib/capacidade/motor";
+import { parseFatorBR } from "@/lib/format";
 import { CargaEquipe } from "./CargaEquipe";
 import { SeletorDias } from "./SeletorDias";
 import { CustoEquipeTabela, useCustoEquipe } from "@/components/custo-equipe/CustoEquipeAdmin";
@@ -46,11 +47,11 @@ function paraHoras(min: number | undefined): string {
   return txt.replace(".", ",");
 }
 
-/** Texto em horas → minutos. Vazio devolve `undefined` = "herda o padrão". */
+/** Texto em horas → minutos. Vazio devolve `undefined` = "herda o padrão". Horas são número pequeno: o ponto é decimal. */
 function paraMinutos(txt: string): number | undefined {
-  const t = txt.trim().replace(",", ".");
+  const t = txt.trim();
   if (t === "") return undefined;
-  const n = Number(t);
+  const n = parseFatorBR(t);
   if (!Number.isFinite(n) || n < 0) return undefined;
   return Math.round(n * 60);
 }

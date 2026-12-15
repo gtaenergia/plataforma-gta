@@ -816,12 +816,14 @@ export function MaoDeObraConfigurator({ propostaId, criadoPor, podeConfigurar }:
   );
 }
 
+/** Percentual é número pequeno: o ponto é decimal ("12.5" e "12,5" são 12,5 %). */
 function pctParaFracao(txt: string): number {
-  const n = Number(String(txt ?? "").trim().replace(",", "."));
+  const n = parseFatorBR(txt);
   return Number.isFinite(n) && n >= 0 ? n / 100 : 0;
 }
 
+/** Custo por hora em R$: "1.234,5" é 1234,5 e "1.200" é 1200. Inválido ou negativo vale 0. */
 function paraNumero(txt: string): number {
-  const n = Number(String(txt ?? "").trim().replace(",", "."));
+  const n = parseBR(txt);
   return Number.isFinite(n) && n >= 0 ? n : 0;
 }

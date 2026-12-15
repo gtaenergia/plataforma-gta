@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { Alert, Loading } from "@/components/ui";
 import { Campo } from "@/components/Campo";
 import { useEdicaoPendente } from "@/components/useAvisoNaoSalvo";
+import { lerParametro } from "@/lib/format";
 type ParamKey =
   | "taxaForca" | "pisoForca"
   | "taxaIluminacao" | "pisoIluminacao"
@@ -12,7 +13,8 @@ type ParamKey =
   | "taxaRetrofit" | "pisoRetrofit"
   | "multIndustrial";
 type Params = Record<ParamKey, number>;
-interface CampoDef { key: ParamKey; label: string; help?: string }
+/** Sem `kind`, o campo é quantia (R$/m², piso em R$). */
+interface CampoDef { key: ParamKey; label: string; help?: string; kind?: "fator" }
 
 /** Grupos (disciplina → taxa R$/m² + piso R$) + multiplicador. */
 const GRUPOS: { titulo: string; campos: CampoDef[] }[] = [
@@ -21,15 +23,10 @@ const GRUPOS: { titulo: string; campos: CampoDef[] }[] = [
   { titulo: "Telecom / cabeamento", campos: [{ key: "taxaTelecom", label: "R$/m²" }, { key: "pisoTelecom", label: "Piso (R$)" }] },
   { titulo: "Retrofit / adequação", campos: [{ key: "taxaRetrofit", label: "R$/m²" }, { key: "pisoRetrofit", label: "Piso (R$)" }] },
 ];
-const CAMPO_MULT: CampoDef = { key: "multIndustrial", label: "Multiplicador industrial", help: "Aplicado às disciplinas em edificação industrial (padrão 1,4)." };
+const CAMPO_MULT: CampoDef = { key: "multIndustrial", label: "Multiplicador industrial", help: "Aplicado às disciplinas em edificação industrial (padrão 1,4).", kind: "fator" };
 const CAMPOS: CampoDef[] = [...GRUPOS.flatMap((g) => g.campos), CAMPO_MULT];
 
-function parseDec(s: string): number {
-  const t = String(s).trim();
-  if (!t) return NaN;
-  return t.includes(",") ? Number(t.replace(/\./g, "").replace(",", ".")) : Number(t);
-}
-// useGrouping:false para os pisos (2500) não virarem "2.500" e serem lidos como 2,5.
+// useGrouping:false: o campo mostra "2500", sem ponto de milhar, como o número é salvo.
 const fmt = (v: number) => v.toLocaleString("pt-BR", { maximumFractionDigits: 4, useGrouping: false });
 function paraTexto(p: Params): Record<ParamKey, string> {
   const out = {} as Record<ParamKey, string>;
@@ -59,7 +56,7 @@ export function ProjetoBtParamsForm({ onSaved }: { onSaved?: (p: Params) => void
     setErro(null); setStatus(null);
     const valores = {} as Params;
     for (const c of CAMPOS) {
-      const n = parseDec(texto[c.key]);
+      const n = lerParametro(texto[c.key], c.kind ?? "quantia");
       if (!Number.isFinite(n)) { setErro(`Valor inválido em "${c.label}".`); return; }
       valores[c.key] = n;
     }

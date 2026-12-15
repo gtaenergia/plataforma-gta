@@ -13,7 +13,7 @@ import { DISPONIBILIDADE } from "@/services/solar/sizing";
 import { getFioB } from "@/services/solar/tarifas";
 import { simularEconomia } from "@/services/solar/economia";
 import { avaliarSistema } from "@/services/solar/avisos";
-import { parseNumber } from "@/lib/format";
+import { parseFatorNumber, parseNumber } from "@/lib/format";
 
 export const runtime = "nodejs";
 
@@ -177,7 +177,8 @@ export async function POST(req: Request) {
 
   // Economia e payback (precisa de tarifa + investimento calculado)
   let economia = null;
-  const tarifaEnergia = parseNumber(i.tarifaEnergia ?? 0);
+  // Tarifa em R$/kWh é número pequeno: "0.925" é 0,925 e "1.140" é 1,14.
+  const tarifaEnergia = parseFatorNumber(i.tarifaEnergia ?? 0);
   if (tarifaEnergia > 0 && pricing) {
     economia = simularEconomia({
       consumo,

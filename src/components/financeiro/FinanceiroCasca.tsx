@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
-import { brl, num2 } from "@/lib/financeiro/formato";
+import { brl, lerDinheiro, num2 } from "@/lib/financeiro/formato";
 import { diaMes, diaMesAno } from "@/lib/financeiro/datas";
 import { getProduto, itemAtivo } from "@/lib/produtos/registry";
 import { useAvisoNaoSalvo } from "@/components/useAvisoNaoSalvo";
@@ -134,9 +134,9 @@ function ConferirSaldo({ onFechar }: { onFechar: () => void }) {
 
   async function salvar(ev: FormEvent) {
     ev.preventDefault();
-    const s = valor.trim().replace(/[R$\s]/g, "").replace("−", "-");
-    const v = Number(s.includes(",") ? s.replace(/\./g, "").replace(",", ".") : s);
-    if (!data || s === "" || !isFinite(v)) {
+    // "7.068" é sete mil e sessenta e oito, e não 7,07; o saldo pode ser negativo.
+    const v = lerDinheiro(valor, true);
+    if (!data || !isFinite(v)) {
       setMsg({ t: "Informe a data e o saldo (ex.: 7.068,80). Saldo negativo: use o sinal de menos.", err: true });
       return;
     }
@@ -147,7 +147,7 @@ function ConferirSaldo({ onFechar }: { onFechar: () => void }) {
     setSalvando(true);
     const r = await enviar("/api/financeiro/saldo", "PUT", {
       data,
-      valor: Math.round(v * 100) / 100,
+      valor: v,
       pagos: abertos.filter((e) => !desmarcados.has(e.id)).map((e) => e.id),
     });
     setSalvando(false);

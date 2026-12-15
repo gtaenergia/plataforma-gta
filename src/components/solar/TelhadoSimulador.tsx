@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Kpi, KpiGrid, SectionCard } from "@/components/ui";
+import { parseBR } from "@/lib/format";
 import { dimensaoDoPainel, simularTelhado, textoParaProposta, type Arranjo, type TelhadoInput, type TelhadoResultado } from "@/services/solar/telhado";
 
 /**
@@ -39,8 +40,9 @@ interface Medidas {
   recuoMm: string;
 }
 
+/** Medida em m ou mm: o painel de "2.278" mm tem 2278 mm, e não 2,278. */
 const num = (s: string) => {
-  const v = Number(String(s).replace(",", "."));
+  const v = parseBR(String(s ?? ""));
   return Number.isFinite(v) ? v : 0;
 };
 

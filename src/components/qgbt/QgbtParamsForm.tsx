@@ -5,20 +5,16 @@ import { useEffect, useState } from "react";
 import { Alert, Loading } from "@/components/ui";
 import { Campo } from "@/components/Campo";
 import { useEdicaoPendente } from "@/components/useAvisoNaoSalvo";
+import { lerParametro } from "@/lib/format";
 type ParamKey = "fatorK" | "aliqImpostos";
 type Params = Record<ParamKey, number>;
-interface CampoDef { key: ParamKey; label: string; help: string; kind: "dec" | "pct" }
+interface CampoDef { key: ParamKey; label: string; help: string; kind: "quantia" | "fator" | "pct" }
 
 const CAMPOS: CampoDef[] = [
-  { key: "fatorK", label: "Fator K (markup)", help: "Multiplica o custo p/ chegar ao faturamento. 1,55 = padrão QGBT", kind: "dec" },
+  { key: "fatorK", label: "Fator K (markup)", help: "Multiplica o custo p/ chegar ao faturamento. 1,55 = padrão QGBT", kind: "fator" },
   { key: "aliqImpostos", label: "Impostos/NF (%)", help: "Alíquota sobre o faturamento (padrão 15%)", kind: "pct" },
 ];
 
-function parseDec(s: string): number {
-  const t = String(s).trim();
-  if (!t) return NaN;
-  return t.includes(",") ? Number(t.replace(/\./g, "").replace(",", ".")) : Number(t);
-}
 const fmt = (v: number) => v.toLocaleString("pt-BR", { maximumFractionDigits: 4 });
 function paraTexto(p: Params): Record<ParamKey, string> {
   const out = {} as Record<ParamKey, string>;
@@ -49,7 +45,7 @@ export function QgbtParamsForm({ onSaved }: { onSaved?: (p: Params) => void }) {
       edicao.marcarSalvo();
     const valores = {} as Params;
     for (const c of CAMPOS) {
-      const n = parseDec(texto[c.key]);
+      const n = lerParametro(texto[c.key], c.kind);
       if (!Number.isFinite(n)) { setErro(`Valor inválido em "${c.label}".`); return; }
       valores[c.key] = c.kind === "pct" ? n / 100 : n;
     }

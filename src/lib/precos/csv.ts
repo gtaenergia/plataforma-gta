@@ -1,4 +1,5 @@
 import { diasRestantes, type MaterialPreco } from "./catalogo";
+import { parseBRObrigatorio } from "@/lib/format";
 
 /**
  * Planilha de materiais — ida e volta.
@@ -67,15 +68,6 @@ export interface ResultadoLeitura {
   emBranco: number;
 }
 
-/** "1.234,56" ou "1234.56" → 1234.56. */
-function parseBR(txt: string): number {
-  const t = txt.trim().replace(/^R\$\s*/i, "");
-  if (!t) return Number.NaN;
-  // Com vírgula, ela é o decimal e o ponto é milhar. Sem vírgula, o ponto decide.
-  const normal = t.includes(",") ? t.replace(/\./g, "").replace(",", ".") : t;
-  return Number(normal);
-}
-
 /** Divide uma linha de CSV respeitando aspas. */
 function dividir(linha: string): string[] {
   const out: string[] = [];
@@ -133,7 +125,9 @@ export function lerCsv(texto: string): ResultadoLeitura {
     // acrescenta material. Sem os dois não há o que gravar.
     if (!id && !descricao) { problemas.push({ linha: numeroDaLinha, motivo: "Sem id e sem descrição." }); continue; }
 
-    const preco = parseBR(bruto);
+    // "1.234,56", "1234.56" e "1.200" (o Excel em pt-BR com separador de milhar
+    // e sem casas) → 1234,56, 1234,56 e 1200. Só "R$" vale NaN, e cai abaixo.
+    const preco = parseBRObrigatorio(bruto);
     if (!Number.isFinite(preco)) {
       problemas.push({ linha: numeroDaLinha, motivo: `Preço "${bruto}" não é um número.` });
       continue;

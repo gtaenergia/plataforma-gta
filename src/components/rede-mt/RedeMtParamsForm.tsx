@@ -5,22 +5,18 @@ import { useEffect, useState } from "react";
 import { Alert, Loading } from "@/components/ui";
 import { Campo } from "@/components/Campo";
 import { useEdicaoPendente } from "@/components/useAvisoNaoSalvo";
+import { lerParametro } from "@/lib/format";
 type ParamKey = "fatorKProjeto" | "nfProjeto" | "fatorKExecucao" | "nfExecucao";
 type Params = Record<ParamKey, number>;
-interface CampoDef { key: ParamKey; label: string; help: string; kind: "dec" | "pct" }
+interface CampoDef { key: ParamKey; label: string; help: string; kind: "quantia" | "fator" | "pct" }
 
 const CAMPOS: CampoDef[] = [
-  { key: "fatorKProjeto", label: "Projeto — Fator K", help: "Markup do projeto (padrão 1,889 → margem 40%; NF por dentro)", kind: "dec" },
+  { key: "fatorKProjeto", label: "Projeto — Fator K", help: "Markup do projeto (padrão 1,889 → margem 40%; NF por dentro)", kind: "fator" },
   { key: "nfProjeto", label: "Projeto — NF (%)", help: "Alíquota do projeto, por dentro (padrão 15%)", kind: "pct" },
-  { key: "fatorKExecucao", label: "Execução — Fator K", help: "Markup da execução (padrão 1,7)", kind: "dec" },
+  { key: "fatorKExecucao", label: "Execução — Fator K", help: "Markup da execução (padrão 1,7)", kind: "fator" },
   { key: "nfExecucao", label: "Execução — NF (%)", help: "Alíquota da execução (padrão 6%)", kind: "pct" },
 ];
 
-function parseDec(s: string): number {
-  const t = String(s).trim();
-  if (!t) return NaN;
-  return t.includes(",") ? Number(t.replace(/\./g, "").replace(",", ".")) : Number(t);
-}
 const fmt = (v: number) => v.toLocaleString("pt-BR", { maximumFractionDigits: 4 });
 function paraTexto(p: Params): Record<ParamKey, string> {
   const out = {} as Record<ParamKey, string>;
@@ -50,7 +46,7 @@ export function RedeMtParamsForm({ onSaved }: { onSaved?: (p: Params) => void })
     setErro(null); setStatus(null);
     const valores = {} as Params;
     for (const c of CAMPOS) {
-      const n = parseDec(texto[c.key]);
+      const n = lerParametro(texto[c.key], c.kind);
       if (!Number.isFinite(n)) { setErro(`Valor inválido em "${c.label}".`); return; }
       valores[c.key] = c.kind === "pct" ? n / 100 : n;
     }

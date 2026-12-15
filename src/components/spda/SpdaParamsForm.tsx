@@ -5,24 +5,19 @@ import { useEffect, useState } from "react";
 import { Alert, Loading } from "@/components/ui";
 import { Campo } from "@/components/Campo";
 import { useEdicaoPendente } from "@/components/useAvisoNaoSalvo";
+import { lerParametro } from "@/lib/format";
 type ParamKey = "valorPorBloco" | "precoPorM2" | "pisoMinimo" | "aliqImpostos";
 type Params = Record<ParamKey, number>;
-interface CampoDef { key: ParamKey; label: string; help: string; kind: "dec" | "pct" }
+interface CampoDef { key: ParamKey; label: string; help: string; kind: "quantia" | "pct" }
 
 const CAMPOS: CampoDef[] = [
-  { key: "valorPorBloco", label: "Risco — R$ por bloco", help: "Gerenciamento de risco por estrutura (padrão CESSG: R$ 1.650)", kind: "dec" },
-  { key: "precoPorM2", label: "Projeto — R$ por m²", help: "Projeto de SPDA por m² de cobertura (padrão CESSG: R$ 3)", kind: "dec" },
-  { key: "pisoMinimo", label: "Piso mínimo (R$)", help: "Valor mínimo do projeto (risco + projeto), protege jobs pequenos", kind: "dec" },
+  { key: "valorPorBloco", label: "Risco — R$ por bloco", help: "Gerenciamento de risco por estrutura (padrão CESSG: R$ 1.650)", kind: "quantia" },
+  { key: "precoPorM2", label: "Projeto — R$ por m²", help: "Projeto de SPDA por m² de cobertura (padrão CESSG: R$ 3)", kind: "quantia" },
+  { key: "pisoMinimo", label: "Piso mínimo (R$)", help: "Valor mínimo do projeto (risco + projeto), protege jobs pequenos", kind: "quantia" },
   { key: "aliqImpostos", label: "Impostos/NF (%)", help: "Alíquota sobre o faturamento (padrão 15%)", kind: "pct" },
 ];
 
-function parseDec(s: string): number {
-  const t = String(s).trim();
-  if (!t) return NaN;
-  return t.includes(",") ? Number(t.replace(/\./g, "").replace(",", ".")) : Number(t);
-}
-// useGrouping:false: valores ≥ 1000 (valorPorBloco 1650, piso 2500) não podem
-// virar "1.650"/"2.500" e serem relidos como 1,65/2,5 no parseDec.
+// useGrouping:false: o campo mostra "2500", sem ponto de milhar, como o número é salvo.
 const fmt = (v: number) => v.toLocaleString("pt-BR", { maximumFractionDigits: 4, useGrouping: false });
 function paraTexto(p: Params): Record<ParamKey, string> {
   const out = {} as Record<ParamKey, string>;
@@ -52,7 +47,7 @@ export function SpdaParamsForm({ onSaved }: { onSaved?: (p: Params) => void }) {
     setErro(null); setStatus(null);
     const valores = {} as Params;
     for (const c of CAMPOS) {
-      const n = parseDec(texto[c.key]);
+      const n = lerParametro(texto[c.key], c.kind);
       if (!Number.isFinite(n)) { setErro(`Valor inválido em "${c.label}".`); return; }
       valores[c.key] = c.kind === "pct" ? n / 100 : n;
     }

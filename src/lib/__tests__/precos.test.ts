@@ -195,6 +195,24 @@ describe("planilha de materiais — ida e volta", () => {
     ]);
   });
 
+  it("milhar sem vírgula, como o Excel em pt-BR exporta, não vira unidade", () => {
+    // Coluna formatada com separador de milhar e sem casas: "1.200" era lido 1,2.
+    const csv = 'id;categoria;descricao;unidade;preco_atual;PRECO_NOVO\n"a";"x";"y";"un";"1,00";"1.200"\n"b";"x";"y";"un";"1,00";"R$ 2.500"\n"c";"x";"y";"un";"1,00";"0.125"\n"d";"x";"y";"un";"1,00";"1234.5"';
+    expect(lerCsv(csv).precos.map((p) => [p.id, p.preco])).toEqual([
+      ["a", 1200],
+      ["b", 2500],
+      ["c", 0.125],
+      ["d", 1234.5],
+    ]);
+  });
+
+  it("só \"R$\", sem número, é problema, e não preço zero", () => {
+    const r = lerCsv('id;categoria;descricao;unidade;preco_atual;PRECO_NOVO\n"a";"x";"y";"un";"1,00";"R$"');
+    expect(r.precos).toEqual([]);
+    expect(r.problemas).toHaveLength(1);
+    expect(r.problemas[0].motivo).toMatch(/não é um número/);
+  });
+
   it("valor inválido vira problema apontando a linha", () => {
     const csv = 'id;categoria;descricao;unidade;preco_atual;PRECO_NOVO\n"a";"x";"y";"un";"1,00";"abc"\n"b";"x";"y";"un";"1,00";"-5"';
     const r = lerCsv(csv);

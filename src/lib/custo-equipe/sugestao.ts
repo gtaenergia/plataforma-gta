@@ -1,6 +1,7 @@
 import type { ConfigCapacidade, TipoDemanda } from "@/lib/capacidade/types";
 import { acharTipo } from "@/lib/capacidade/motor";
 import type { LinhaEquipe } from "@/lib/mao-de-obra/types";
+import { parseBR } from "@/lib/format";
 
 /**
  * Do catálogo de demandas para as linhas de custo do orçamento.
@@ -93,24 +94,21 @@ function acharPorIdOuNome(
  * total, porque é o que o catálogo fornece e o que o custo usa. Aceitar a
  * multiplicação escrita evita obrigar quem pensa em dias a fazer a conta de
  * cabeça — e evita o erro de digitação que essa conta convida.
+ *
+ * Cada número é lido por `parseBR`: "1.200" é 1200 (a quantidade de material
+ * da Mão de obra também passa por aqui), e "4.8" segue 4,8.
  */
 export function lerHoras(texto: string): number {
-  const t = String(texto ?? "").trim().replace(/,/g, ".");
+  const t = String(texto ?? "").trim();
   if (!t) return 0;
 
-  const mult = t.split(/[x*×]/i);
-  if (mult.length > 1) {
-    let produto = 1;
-    for (const parte of mult) {
-      const n = Number(parte.trim());
-      if (!Number.isFinite(n) || n < 0) return 0;
-      produto *= n;
-    }
-    return arredondar(produto);
+  let produto = 1;
+  for (const parte of t.split(/[x*×]/i)) {
+    const n = parseBR(parte);
+    if (!Number.isFinite(n) || n < 0) return 0;
+    produto *= n;
   }
-
-  const n = Number(t);
-  return Number.isFinite(n) && n >= 0 ? arredondar(n) : 0;
+  return arredondar(produto);
 }
 
 /** Uma casa decimal basta para horas, e evita 211,20000000000002. */

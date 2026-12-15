@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { Alert, Loading } from "@/components/ui";
 import { Campo } from "@/components/Campo";
 import { useEdicaoPendente } from "@/components/useAvisoNaoSalvo";
+import { lerParametro } from "@/lib/format";
 /**
  * Formulário dos parâmetros do Solar (custos/imposto/comissão/eficiência).
  * Valores em % são exibidos como porcentagem (7,01) e salvos como fração (0,0701).
@@ -23,25 +24,25 @@ interface CampoDef {
   key: ParamKey;
   label: string;
   help: string;
-  kind: "dec" | "int" | "pct";
+  kind: "quantia" | "fator" | "int" | "pct";
 }
 
 const CAMPOS: { titulo: string; campos: CampoDef[] }[] = [
   {
     titulo: "Preço",
     campos: [
-      { key: "fator", label: "Fator multiplicador", help: "Valor total = (kit + execução civil) × fator", kind: "dec" },
+      { key: "fator", label: "Fator multiplicador", help: "Valor total = (kit + execução civil) × fator", kind: "fator" },
     ],
   },
   {
     titulo: "Custos da obra",
     campos: [
-      { key: "instalacaoPorPainel", label: "Instalação por painel (R$)", help: "Mão de obra de instalação, por módulo", kind: "dec" },
-      { key: "materialCaPorWp", label: "Material CA por Wp (R$)", help: "Cabos/proteções CA, por Wp instalado", kind: "dec" },
-      { key: "deslocamentoUnit", label: "Custo por viagem (R$)", help: "Deslocamento até a obra, por viagem", kind: "dec" },
+      { key: "instalacaoPorPainel", label: "Instalação por painel (R$)", help: "Mão de obra de instalação, por módulo", kind: "quantia" },
+      { key: "materialCaPorWp", label: "Material CA por Wp (R$)", help: "Cabos/proteções CA, por Wp instalado", kind: "quantia" },
+      { key: "deslocamentoUnit", label: "Custo por viagem (R$)", help: "Deslocamento até a obra, por viagem", kind: "quantia" },
       { key: "viagens", label: "Viagens padrão", help: "Nº de viagens típico (ajustável por proposta)", kind: "int" },
-      { key: "art", label: "ART (R$)", help: "Anotação de Responsabilidade Técnica", kind: "dec" },
-      { key: "cartorio", label: "Cartório/taxas (R$)", help: "Outras taxas fixas, se houver", kind: "dec" },
+      { key: "art", label: "ART (R$)", help: "Anotação de Responsabilidade Técnica", kind: "quantia" },
+      { key: "cartorio", label: "Cartório/taxas (R$)", help: "Outras taxas fixas, se houver", kind: "quantia" },
     ],
   },
   {
@@ -62,21 +63,14 @@ const CAMPOS: { titulo: string; campos: CampoDef[] }[] = [
     titulo: "Economia e payback",
     campos: [
       { key: "simultaneidade", label: "Consumo simultâneo (%)", help: "Parte gerada e consumida na hora; o resto é injetado e paga Fio B (padrão 70%)", kind: "pct" },
-      { key: "iluminacaoPublica", label: "Iluminação pública (R$)", help: "Custo fixo mensal na conta", kind: "dec" },
+      { key: "iluminacaoPublica", label: "Iluminação pública (R$)", help: "Custo fixo mensal na conta", kind: "quantia" },
       { key: "inflacaoTarifa", label: "Inflação da tarifa (% a.a.)", help: "Reajuste anual estimado da energia (padrão 10%)", kind: "pct" },
       { key: "degradacao", label: "Degradação dos módulos (% a.a.)", help: "Perda de geração por ano (padrão 0,5%)", kind: "pct" },
     ],
   },
 ];
 
-/** "1,5" → 1.5 · "1.234,56" → 1234.56 · "0.2" → 0.2 */
-function parseDec(s: string): number {
-  const t = String(s).trim();
-  if (!t) return NaN;
-  return t.includes(",") ? Number(t.replace(/\./g, "").replace(",", ".")) : Number(t);
-}
-
-// useGrouping:false: valores ≥ 1000 não podem virar "2.500" e serem relidos como 2,5.
+// useGrouping:false: o campo mostra "2500", sem ponto de milhar, como o número é salvo.
 const fmt = (v: number) => v.toLocaleString("pt-BR", { maximumFractionDigits: 4, useGrouping: false });
 
 function paraTexto(p: Params): Record<ParamKey, string> {
@@ -117,7 +111,7 @@ export function SolarParamsForm({ onSaved }: { onSaved?: (p: Params) => void }) 
     const valores = {} as Params;
     for (const g of CAMPOS) {
       for (const c of g.campos) {
-        const n = parseDec(texto[c.key]);
+        const n = lerParametro(texto[c.key], c.kind);
         if (!Number.isFinite(n)) {
           setErro(`Valor inválido em "${c.label}".`);
           return;

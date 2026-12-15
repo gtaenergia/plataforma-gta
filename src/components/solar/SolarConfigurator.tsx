@@ -19,7 +19,7 @@ import { BaixarPlanilhaButton } from "@/components/BaixarPlanilhaButton";
 import { TelhadoSimulador, type EstudoTelhadoSalvo } from "./TelhadoSimulador";
 import { Combobox } from "@/components/Combobox";
 import { Alert, Kpi } from "@/components/ui";
-import { parseNumber } from "@/lib/format";
+import { parseFatorBR, parseNumber } from "@/lib/format";
 import { fraseDoErroDeCalculo, sanearFormSolar } from "@/services/solar/saneamento";
 import { TIPOS_TELHADO } from "@/services/solar/opcoes";
 import { Campo } from "@/components/Campo";
@@ -1204,7 +1204,7 @@ export function SolarConfigurator({ propostaId, criadoPor }: { propostaId?: stri
               value={textoFator ?? String(form.fator).replace(".", ",")}
               onChange={(e) => {
                 setTextoFator(e.target.value);
-                const n = Number(e.target.value.trim().replace(",", "."));
+                const n = parseFatorBR(e.target.value);
                 if (Number.isFinite(n) && n > 0) set("fator", n);
               }}
             />

@@ -6,6 +6,7 @@ import { useAvisoNaoSalvo } from "@/components/useAvisoNaoSalvo";
 import { Paginacao, usePaginacao } from "@/components/Paginacao";
 import { Alert, Loading, SectionCard } from "@/components/ui";
 import { DIAS_PARA_REVISAO, diasRestantes, type MaterialPreco } from "@/lib/precos/catalogo";
+import { parseBRObrigatorio } from "@/lib/format";
 
 /**
  * Revisão dos preços de materiais.
@@ -34,11 +35,6 @@ function Restam({ dias }: { dias: number }) {
 }
 
 const nf = (v: number) => v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const parseBR = (s: string) => {
-  const t = String(s ?? "").trim().replace(/^R\$\s*/i, "");
-  if (!t) return Number.NaN;
-  return Number(t.includes(",") ? t.replace(/\./g, "").replace(",", ".") : t);
-};
 
 interface Tabela {
   itens: MaterialPreco[];
@@ -81,12 +77,12 @@ export function PrecosEditor({ podeEditar }: { podeEditar: boolean }) {
   const alterados = useMemo(() => {
     if (!tabela) return [];
     return tabela.itens
-      .map((i) => ({ id: i.id, preco: parseBR(rascunho[i.id] ?? "") }))
+      .map((i) => ({ id: i.id, preco: parseBRObrigatorio(rascunho[i.id] ?? "") }))
       .filter((x, idx) => Number.isFinite(x.preco) && x.preco >= 0 && Math.abs(x.preco - tabela.itens[idx].preco) > 0.001);
   }, [tabela, rascunho]);
 
   const invalidos = useMemo(
-    () => Object.entries(rascunho).filter(([, v]) => v.trim() !== "" && !Number.isFinite(parseBR(v))).map(([id]) => id),
+    () => Object.entries(rascunho).filter(([, v]) => v.trim() !== "" && !Number.isFinite(parseBRObrigatorio(v))).map(([id]) => id),
     [rascunho],
   );
 

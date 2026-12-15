@@ -10,18 +10,30 @@ const MESES_PT = [
   "julho", "agosto", "setembro", "outubro", "novembro", "dezembro",
 ];
 
-/** Converte string/number possivelmente em formato pt-BR ("1.234,56") para number. */
+/**
+ * Quantia que chega ao servidor como number ou como texto pt-BR
+ * ("R$ 1.234,56", "21.058", "0.125"). Number passa direto; texto é lido por
+ * `parseBR`, sem "R$" e sem espaços. Vazio ou inválido vale 0.
+ *
+ * Antes, todo ponto seguido de três dígitos era milhar: "0.125" virava 125 e
+ * a tarifa "0.925" R$/kWh virava 925.
+ */
 export function parseNumber(value: unknown): number {
   if (typeof value === "number") return value;
   if (value == null) return 0;
-  const s = String(value).trim();
-  if (!s) return 0;
-  // Remove separador de milhar "." e troca vírgula decimal por ponto
-  const normalized = s
-    .replace(/[R$\s]/g, "")
-    .replace(/\.(?=\d{3}(\D|$))/g, "")
-    .replace(",", ".");
-  const n = Number(normalized);
+  const n = parseBR(String(value).replace(/[R$\s]/g, ""));
+  return Number.isFinite(n) ? n : 0;
+}
+
+/**
+ * Como `parseNumber`, para fator, percentual ou tarifa (número pequeno): sem
+ * vírgula, o ponto é sempre decimal, então a parcela "33.333" % é 33,333 e a
+ * tarifa "1.140" R$/kWh é 1,14. Lido por `parseFatorBR`.
+ */
+export function parseFatorNumber(value: unknown): number {
+  if (typeof value === "number") return value;
+  if (value == null) return 0;
+  const n = parseFatorBR(String(value).replace(/[R$\s]/g, ""));
   return Number.isFinite(n) ? n : 0;
 }
 
@@ -58,6 +70,41 @@ export function parseFatorBR(s: string): number {
   const t = String(s ?? "").trim();
   if (!t) return 0;
   return Number(t.includes(",") ? t.replace(/\./g, "").replace(",", ".") : t);
+}
+
+/**
+ * Quantia de campo obrigatório: lida como em `parseBR`, mas vazio vale NaN, e
+ * não 0, para a tela acusar o campo em branco. Aceita "R$" na frente.
+ */
+export function parseBRObrigatorio(s: string): number {
+  const t = String(s ?? "").trim().replace(/^R\$\s*/i, "");
+  return t ? parseBR(t) : NaN;
+}
+
+/** Fator ou percentual de campo obrigatório: lido como em `parseFatorBR`, mas vazio vale NaN. */
+export function parseFatorBRObrigatorio(s: string): number {
+  const t = String(s ?? "").trim();
+  return t ? parseFatorBR(t) : NaN;
+}
+
+/**
+ * Parâmetro de preço digitado nas telas de parâmetros do admin. Fator K,
+ * multiplicador e percentual são números pequenos: o ponto é decimal ("1.588"
+ * é 1,588; "12.500" % é 12,5 %). Quantia (R$, horas) e contagem leem o ponto
+ * de milhar ("2.500" é 2500). Campo vazio vale NaN, para a tela acusar.
+ */
+export function lerParametro(texto: string, tipo: "quantia" | "int" | "fator" | "pct"): number {
+  return tipo === "fator" || tipo === "pct" ? parseFatorBRObrigatorio(texto) : parseBRObrigatorio(texto);
+}
+
+/**
+ * Número de campo com teto (`max`). Se o teto é menor que 1000, nenhum valor
+ * aceito tem a forma de milhar, então o ponto só pode ser decimal: num campo
+ * de 0 a 1,5, "1.050" é 1,05, e não 1050 cortado para 1,5. Sem teto, ou com
+ * teto de 1000 para cima, vale a leitura de quantia ("1.500" W é 1500).
+ */
+export function parseBRComTeto(s: string, max?: number): number {
+  return max != null && max < 1000 ? parseFatorBR(s) : parseBR(s);
 }
 
 /** Formata number como moeda pt-BR sem o símbolo (ex.: 18510.74 -> "18.510,74"). */

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Alert, Badge, EmptyState, SectionCard } from "@/components/ui";
+import { parseBR } from "@/lib/format";
 import { precisaRevisao, type ConfigCustoEquipe } from "@/lib/custo-equipe/types";
 
 /**
@@ -38,8 +39,9 @@ function semearTextos(config: ConfigCustoEquipe): Record<string, string> {
   for (const [email, p] of Object.entries(config.pessoas ?? {})) t[email] = paraTexto(p.custoHora);
   return t;
 }
+/** Custo por hora em R$: "1.234,5" é 1234,5 e "1.200" é 1200. Inválido ou negativo vale 0. */
 function paraNumero(txt: string): number {
-  const n = Number(txt.trim().replace(",", "."));
+  const n = parseBR(txt);
   return Number.isFinite(n) && n >= 0 ? n : 0;
 }
 

@@ -7,6 +7,7 @@ import { Campo } from "@/components/Campo";
 import { useEdicaoPendente } from "@/components/useAvisoNaoSalvo";
 import { ClienteInput } from "@/components/clientes/ClienteInput";
 import { SERVICO_OUTRO, SERVICO_OUTRO_LABEL } from "@/lib/propostas/types";
+import { parseBR } from "@/lib/format";
 import { ANEXO_MAX_BYTES } from "@/lib/orcamentos/types";
 
 /**
@@ -78,7 +79,8 @@ export function RegistrarPropostaForm() {
     setSalvando(true);
     setErro(null);
     try {
-      const numero = Number(valor.replace(/\./g, "").replace(",", "."));
+      // "32.700,00", "32.700" e "32700.50": antes todo ponto saía, e "32700.50" virava 3270050.
+      const numero = parseBR(valor);
       const res = await fetch("/api/propostas", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

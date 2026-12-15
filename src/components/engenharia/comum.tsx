@@ -6,6 +6,7 @@ import { AlertTriangle, ArrowLeft, Check, CircleAlert, Cloud, CloudOff, Loader2,
 import type { Parametro } from "@/lib/engenharia/risco/tabelas";
 import type { DadosProjeto } from "@/lib/engenharia/tipos";
 import { fmtData, fmtParam } from "@/lib/engenharia/formato";
+import { parseBRComTeto } from "@/lib/format";
 
 // ------------------------------------------------------------------ toasts
 
@@ -112,7 +113,9 @@ export function NumInput({
         const t = e.target.value.replace(/[^\d,.\-eE]/g, "");
         setTexto(t);
         if (!t.trim()) return onChange(null);
-        const n = Number(t.replace(/\./g, (m, off, s: string) => (s.includes(",") ? "" : m)).replace(",", "."));
+        // "1.500" W é 1500; num campo com teto abaixo de 1000 (cos φ, k1,
+        // fator de demanda) o ponto só pode ser decimal: "1.050" é 1,05.
+        const n = parseBRComTeto(t, max);
         if (!Number.isFinite(n)) return;
         let v = n;
         if (min != null && v < min) v = min;

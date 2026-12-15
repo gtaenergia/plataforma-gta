@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Download, Plus, Trash2 } from "lucide-react";
 import { Alert, Badge, Kpi, KpiGrid } from "@/components/ui";
+import { parseFatorBR } from "@/lib/format";
 import { Campo } from "@/components/Campo";
 import { CatalogoFuncoes } from "@/components/mao-de-obra/CatalogoFuncoes";
 import { useEdicaoPendente } from "@/components/useAvisoNaoSalvo";
@@ -363,8 +364,9 @@ export function CalculadoraMaoDeObra({ podeConfigurar }: { podeConfigurar: boole
   );
 }
 
+/** Percentual é número pequeno: o ponto é decimal ("12.5" e "12,5" são 12,5 %). */
 function pctParaFracao(txt: string): number {
-  const n = Number(String(txt ?? "").trim().replace(",", "."));
+  const n = parseFatorBR(txt);
   return Number.isFinite(n) && n >= 0 ? n / 100 : 0;
 }
 

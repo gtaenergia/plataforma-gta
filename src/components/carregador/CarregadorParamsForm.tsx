@@ -5,22 +5,18 @@ import { useEffect, useState } from "react";
 import { Alert, Loading } from "@/components/ui";
 import { Campo } from "@/components/Campo";
 import { useEdicaoPendente } from "@/components/useAvisoNaoSalvo";
+import { lerParametro } from "@/lib/format";
 type ParamKey = "maoObraPorPonto" | "fatorK" | "aliqImpostos";
 type Params = Record<ParamKey, number>;
-interface CampoDef { key: ParamKey; label: string; help: string; kind: "dec" | "pct" }
+interface CampoDef { key: ParamKey; label: string; help: string; kind: "quantia" | "fator" | "pct" }
 
 const CAMPOS: CampoDef[] = [
-  { key: "maoObraPorPonto", label: "Mão de obra / ponto (R$)", help: "Serviço e despesas por carregador", kind: "dec" },
-  { key: "fatorK", label: "Fator K (markup)", help: "Multiplica o custo p/ chegar ao faturamento. 1,65 = padrão GTA (planilha revisada)", kind: "dec" },
+  { key: "maoObraPorPonto", label: "Mão de obra / ponto (R$)", help: "Serviço e despesas por carregador", kind: "quantia" },
+  { key: "fatorK", label: "Fator K (markup)", help: "Multiplica o custo p/ chegar ao faturamento. 1,65 = padrão GTA (planilha revisada)", kind: "fator" },
   { key: "aliqImpostos", label: "Impostos (%)", help: "Alíquota sobre o faturamento (padrão 7,01% = 5% + 2,01%)", kind: "pct" },
 ];
 
-function parseDec(s: string): number {
-  const t = String(s).trim();
-  if (!t) return NaN;
-  return t.includes(",") ? Number(t.replace(/\./g, "").replace(",", ".")) : Number(t);
-}
-// useGrouping:false: valores ≥ 1000 não podem virar "2.500" e serem relidos como 2,5.
+// useGrouping:false: o campo mostra "2500", sem ponto de milhar, como o número é salvo.
 const fmt = (v: number) => v.toLocaleString("pt-BR", { maximumFractionDigits: 4, useGrouping: false });
 function paraTexto(p: Params): Record<ParamKey, string> {
   const out = {} as Record<ParamKey, string>;
@@ -50,7 +46,7 @@ export function CarregadorParamsForm({ onSaved }: { onSaved?: (p: Params) => voi
     setErro(null); setStatus(null);
     const valores = {} as Params;
     for (const c of CAMPOS) {
-      const n = parseDec(texto[c.key]);
+      const n = lerParametro(texto[c.key], c.kind);
       if (!Number.isFinite(n)) { setErro(`Valor inválido em "${c.label}".`); return; }
       valores[c.key] = c.kind === "pct" ? n / 100 : n;
     }

@@ -90,6 +90,14 @@ describe("lerHoras", () => {
     }
   });
 
+  it("lê o ponto de milhar: a quantidade de material da Mão de obra passa por aqui", () => {
+    expect(lerHoras("1.200")).toBe(1200); // antes: 1,2
+    expect(lerHoras("1.234,5")).toBe(1234.5); // antes: 0
+    expect(lerHoras("2 x 1.500")).toBe(3000);
+    expect(lerHoras("4.8")).toBe(4.8);
+    expect(lerHoras("0.5")).toBe(0.5);
+  });
+
   it("aguenta mais de um fator", () => {
     // 2 pessoas × 5 dias × 8 h — alguém vai escrever assim.
     expect(lerHoras("2 x 5 x 8")).toBe(80);

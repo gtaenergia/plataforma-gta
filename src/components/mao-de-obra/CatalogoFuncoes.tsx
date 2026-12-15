@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { ChevronRight, Plus, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui";
+import { parseBR } from "@/lib/format";
 import { useEdicaoPendente } from "@/components/useAvisoNaoSalvo";
 import type { Funcao } from "@/lib/mao-de-obra/types";
 
@@ -169,7 +170,8 @@ export function CatalogoFuncoes({ funcoes, onFuncoes, padroesEmpresa, abertoInic
   );
 }
 
+/** Custo por hora em R$: "1.234,5" é 1234,5 e "1.200" é 1200. Inválido ou negativo vale 0. */
 function paraNumero(txt: string): number {
-  const n = Number(String(txt ?? "").trim().replace(",", "."));
+  const n = parseBR(txt);
   return Number.isFinite(n) && n >= 0 ? n : 0;
 }

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { CONFIG_CAPACIDADE_PADRAO, type ConfigCapacidade } from "@/lib/capacidade/types";
 import { fimJanelaCurta, fimJanelaLonga, ymd, type Ymd } from "@/lib/capacidade/datas";
+import { parseFatorBR } from "@/lib/format";
 
 /** Ponte entre a tela e o motor de capacidade (que é puro e não faz fetch). */
 
@@ -103,11 +104,11 @@ export function janelasDe(hoje: Ymd) {
   return { fimSemana: fimJanelaCurta(hoje), fimMes: fimJanelaLonga(hoje) };
 }
 
-/** Texto em horas → minutos. Vazio = 0 (não informado). */
+/** Texto em horas → minutos. Vazio = 0 (não informado). Horas de uma tarefa são número pequeno: "1.5" e "1,5" são 1,5 h. */
 export function horasParaMin(txt: string): number {
-  const t = txt.trim().replace(",", ".");
+  const t = txt.trim();
   if (t === "") return 0;
-  const n = Number(t);
+  const n = parseFatorBR(t);
   if (!Number.isFinite(n) || n < 0) return 0;
   return Math.round(n * 60);
 }

@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { Alert, Loading } from "@/components/ui";
 import { Campo } from "@/components/Campo";
 import { useEdicaoPendente } from "@/components/useAvisoNaoSalvo";
+import { lerParametro } from "@/lib/format";
 /**
  * Parâmetros de preço do Projeto de Subestação (modelo por custo).
  * A margem é exibida em % (50) e salva como fração (0,5). Disponível a todos.
@@ -16,24 +17,19 @@ type ParamKey =
 
 type Params = Record<ParamKey, number>;
 
-interface CampoDef { key: ParamKey; label: string; help: string; kind: "dec" | "pct" }
+interface CampoDef { key: ParamKey; label: string; help: string; kind: "quantia" | "pct" }
 
 const CAMPOS: CampoDef[] = [
-  { key: "valorHora", label: "Valor da hora (R$/h)", help: "Hora de engenharia", kind: "dec" },
-  { key: "horasAerea", label: "Horas — subestação aérea", help: "Projeto de SE aérea", kind: "dec" },
-  { key: "horasAbrigada", label: "Horas — abrigada/cubículo", help: "Projeto de SE abrigada", kind: "dec" },
-  { key: "horasPedestal", label: "Horas — pedestal", help: "Projeto de SE pedestal", kind: "dec" },
-  { key: "horasPorCemKva", label: "Horas por 100 kVA", help: "Acréscimo de horas por complexidade", kind: "dec" },
-  { key: "artProjeto", label: "ART / taxas fixas (R$)", help: "Anotação de responsabilidade técnica", kind: "dec" },
+  { key: "valorHora", label: "Valor da hora (R$/h)", help: "Hora de engenharia", kind: "quantia" },
+  { key: "horasAerea", label: "Horas — subestação aérea", help: "Projeto de SE aérea", kind: "quantia" },
+  { key: "horasAbrigada", label: "Horas — abrigada/cubículo", help: "Projeto de SE abrigada", kind: "quantia" },
+  { key: "horasPedestal", label: "Horas — pedestal", help: "Projeto de SE pedestal", kind: "quantia" },
+  { key: "horasPorCemKva", label: "Horas por 100 kVA", help: "Acréscimo de horas por complexidade", kind: "quantia" },
+  { key: "artProjeto", label: "ART / taxas fixas (R$)", help: "Anotação de responsabilidade técnica", kind: "quantia" },
   { key: "margemProjeto", label: "Margem (%)", help: "Aplicada sobre o custo", kind: "pct" },
 ];
 
-function parseDec(s: string): number {
-  const t = String(s).trim();
-  if (!t) return NaN;
-  return t.includes(",") ? Number(t.replace(/\./g, "").replace(",", ".")) : Number(t);
-}
-// useGrouping:false: valores ≥ 1000 não podem virar "2.500" e serem relidos como 2,5.
+// useGrouping:false: o campo mostra "2500", sem ponto de milhar, como o número é salvo.
 const fmt = (v: number) => v.toLocaleString("pt-BR", { maximumFractionDigits: 4, useGrouping: false });
 
 function paraTexto(p: Params): Record<ParamKey, string> {
@@ -64,7 +60,7 @@ export function SubestacaoParamsForm({ onSaved }: { onSaved?: (p: Params) => voi
     setErro(null); setStatus(null);
     const valores = {} as Params;
     for (const c of CAMPOS) {
-      const n = parseDec(texto[c.key]);
+      const n = lerParametro(texto[c.key], c.kind);
       if (!Number.isFinite(n)) { setErro(`Valor inválido em "${c.label}".`); return; }
       valores[c.key] = c.kind === "pct" ? n / 100 : n;
     }

@@ -1,4 +1,4 @@
-import { formatBRL, parseNumber } from "@/lib/format";
+import { formatBRL, parseFatorNumber } from "@/lib/format";
 
 /**
  * As condições de pagamento de uma proposta: o estado que a seção
@@ -9,6 +9,7 @@ import { formatBRL, parseNumber } from "@/lib/format";
  * da proposta com IA).
  */
 
+/** `pct` é o percentual digitado: o ponto é decimal ("33.333" é 33,333 %). */
 export type Parcela = { pct: string; texto: string };
 export type CondPag = { modo: "parcelas" | "combinar"; parcelas: Parcela[] };
 
@@ -29,7 +30,7 @@ function juntarPt(itens: string[]): string {
 export function montarFormaPagamento(cond: CondPag | undefined, total: number): string {
   if (!cond || cond.modo === "combinar") return "A combinar";
   const linhas = cond.parcelas
-    .filter((p) => parseNumber(p.pct) > 0 || p.texto.trim())
-    .map((p) => `${String(p.pct).trim()}% (${formatBRL((parseNumber(p.pct) / 100) * total)}) ${p.texto.trim()}`.replace(/\s+/g, " ").trim());
+    .filter((p) => parseFatorNumber(p.pct) > 0 || p.texto.trim())
+    .map((p) => `${String(p.pct).trim()}% (${formatBRL((parseFatorNumber(p.pct) / 100) * total)}) ${p.texto.trim()}`.replace(/\s+/g, " ").trim());
   return linhas.length ? juntarPt(linhas) + "." : "A combinar";
 }

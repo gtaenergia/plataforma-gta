@@ -1,5 +1,7 @@
 /** Formatos de dinheiro do Financeiro (os mesmos do artefato). */
 
+import { parseBR } from "@/lib/format";
+
 const n2 = { minimumFractionDigits: 2, maximumFractionDigits: 2 } as const;
 
 /** R$ 1.234,56 — com "−" de verdade para negativo. */
@@ -17,14 +19,16 @@ export function kfmt(v: number): string {
 export const pct = (f: number) => (isFinite(f) ? Math.round(f * 1000) / 10 : 0).toLocaleString("pt-BR") + "%";
 
 /**
- * "1.500,00", "1500", "1500.5", "R$ 2.000" → número. Positivo por padrão;
- * `aceitaNegativo` para o saldo do banco, que pode estar no vermelho.
+ * "1.500,00", "1500", "1500.5", "R$ 2.000" → número (2.000 é dois mil: a
+ * leitura é a de `parseBR`). Positivo por padrão; `aceitaNegativo` para o
+ * saldo do banco, que pode estar no vermelho ("−7.068,80" ou "-7.068,80").
+ * Vazio ou inválido vale NaN.
  */
 export function lerDinheiro(s: string, aceitaNegativo = false): number {
-  let t = String(s).trim().replace(/[R$\s]/g, "").replace("−", "-");
-  if (t.includes(",")) t = t.replace(/\./g, "").replace(",", ".");
-  const v = Number(t);
-  if (!isFinite(v) || t === "" || t === "-") return NaN;
+  const t = String(s ?? "").trim().replace(/[R$\s]/g, "").replace("−", "-");
+  if (t === "" || t === "-") return NaN;
+  const v = parseBR(t);
+  if (!isFinite(v)) return NaN;
   if (!aceitaNegativo && !(v > 0)) return NaN;
   return Math.round(v * 100) / 100;
 }

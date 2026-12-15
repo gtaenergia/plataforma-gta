@@ -1,7 +1,7 @@
 "use client";
 
 import { X } from "lucide-react";
-import { parseNumber, formatBRL, formatDecimal } from "@/lib/format";
+import { parseFatorNumber, formatBRL, formatDecimal } from "@/lib/format";
 import { Segmented } from "@/components/ui";
 
 /**
@@ -23,7 +23,7 @@ import { COND_PADRAO, type CondPag, type Parcela } from "@/lib/condicoes-pagamen
 export function CondicoesPagamento({ total, value, onChange }: { total: number; value: CondPag; onChange: (c: CondPag) => void }) {
   const cond = value ?? COND_PADRAO;
   const { modo, parcelas } = cond;
-  const somaPct = parcelas.reduce((s, p) => s + parseNumber(p.pct), 0);
+  const somaPct = parcelas.reduce((s, p) => s + parseFatorNumber(p.pct), 0);
   const pctOk = Math.abs(somaPct - 100) < 0.01;
   const setModo = (m: CondPag["modo"]) => onChange({ ...cond, modo: m });
   const setParcela = (i: number, campo: keyof Parcela, v: string) => onChange({ ...cond, parcelas: parcelas.map((p, idx) => (idx === i ? { ...p, [campo]: v } : p)) });
@@ -75,7 +75,7 @@ export function CondicoesPagamento({ total, value, onChange }: { total: number; 
                   onChange={(e) => setParcela(i, "texto", e.target.value)}
                   placeholder="Ex.: na assinatura do contrato"
                 />
-                <div className="w-28 shrink-0 text-right text-sm font-medium text-slate-600 dark:text-slate-300">{formatBRL((parseNumber(p.pct) / 100) * total)}</div>
+                <div className="w-28 shrink-0 text-right text-sm font-medium text-slate-600 dark:text-slate-300">{formatBRL((parseFatorNumber(p.pct) / 100) * total)}</div>
                 <button type="button" className="icon-btn" onClick={() => removeParcela(i)} aria-label={`Remover a ${i + 1}ª parcela`}><X className="h-4 w-4" /></button>
               </div>
             ))}
