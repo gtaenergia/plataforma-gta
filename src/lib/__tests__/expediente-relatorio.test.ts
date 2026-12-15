@@ -281,6 +281,30 @@ describe("montarRelatorioSemana", () => {
     expect(e.situacao[0].celulas.map((c) => c.texto)).toEqual(["1 de 2", "2 de 2", "Não encerrado", "Em andamento", "1 planejada"]);
   });
 
+  it("horas do fim de semana sem meta: o sábado vira coluna e entra no total de quem trabalhou", () => {
+    // Bruno completou a semana no sábado, sem meta lançada. Gerado na segunda seguinte.
+    const SABADO = "2026-11-28";
+    const r2 = montarRelatorioSemana({
+      ...entrada_,
+      hoje: "2026-11-30",
+      agora: new Date("2026-11-30T15:00:00.000Z"),
+      // Sem o cronômetro aberto desde quinta: na segunda seguinte ele já cobriria o fim de semana inteiro.
+      entradas: [...entrada_.entradas.filter((x) => x.fim), entrada("e9", "", "2026-11-28T12:00:00.000Z", "2026-11-28T16:00:00.000Z", BRUNO)],
+    });
+    const e = r2.equipe!;
+    expect(e.dias.map((d) => d.dia)).toEqual(["2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27", SABADO]);
+    const sabado = e.dias.findIndex((d) => d.dia === SABADO);
+    const bruno = e.situacao.find((x) => x.nome === "Bruno Lima")!;
+    expect(bruno.celulas[sabado]).toEqual({ tom: null, texto: "", detalhe: "4h" });
+    // A segunda encerrada (8h enviadas) mais as 4h do sábado.
+    expect(e.linhas.find((l) => l.nome === "Bruno Lima")!.horas).toBe("12h");
+    // O domingo, sem nada, continua fora.
+    expect(e.dias.some((d) => d.dia === "2026-11-29")).toBe(false);
+    // Na seção do Bruno, o sábado aparece com as horas.
+    const secao = r2.pessoas.find((p) => p.nome === "Bruno Lima")!;
+    expect(secao.dias.find((d) => d.rotulo.startsWith("Sábado"))).toMatchObject({ horas: "4h" });
+  });
+
   it("hoje, sem metas e sem horas, a célula fica vazia como no painel (o dia ainda está em curso)", () => {
     const CAIO = "caio@gta.com";
     const comCaio = montarRelatorioSemana({

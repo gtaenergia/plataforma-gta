@@ -3,14 +3,16 @@
 import { useMemo } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Alert, Badge, EmptyState, Kpi, KpiGrid, Loading, Marca, SectionCard, type Tone } from "@/components/ui";
-import { diaDaSemana, fmtDiaMes, somarDias } from "@/lib/capacidade/datas";
+import { fmtDiaMes, somarDias } from "@/lib/capacidade/datas";
 import {
   alteracoesEmOutrosDias,
   antecedencia,
   contagem,
   cumprimentoDoPlanejado,
   diaPlanejado,
+  diasVisiveisDaSemana,
   intervalosDoDia,
+  minutosDaSemana,
   resumirMetas,
 } from "@/lib/expediente/regras";
 import {
@@ -79,13 +81,6 @@ export function PainelEquipe({
 
   const pessoas = dados.participantes;
   const todosDias = Array.from({ length: 7 }, (_, i) => somarDias(desde, i));
-  // Sábado e domingo só viram coluna quando alguém tem meta ou registro neles.
-  const diasVisiveis = todosDias.filter(
-    (d) =>
-      (diaDaSemana(d) >= 1 && diaDaSemana(d) <= 5) ||
-      dados.metas.some((m) => metaNoDia(m, d)) ||
-      dados.dias.some((x) => x.dia === d),
-  );
   /** Minutos apontados de cada pessoa em cada dia da semana: e-mail|dia → minutos. */
   const minutosDoDia = useMemo(() => {
     const mapa = new Map<string, number>();
@@ -97,6 +92,26 @@ export function PainelEquipe({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entradasDe, desde]);
   const minutosDe = (email: string, dia: string) => minutosDoDia.get(`${email}|${dia}`) ?? 0;
+  // Sábado e domingo viram coluna quando alguém tem meta, encerramento ou horas
+  // neles: o horário é flexível, e quem completa as horas no fim de semana
+  // precisa que elas apareçam (ver `diasVisiveisDaSemana`).
+  const diasVisiveis = diasVisiveisDaSemana(
+    desde,
+    (d) => dados.metas.some((m) => metaNoDia(m, d)) || dados.dias.some((x) => x.dia === d) || pessoas.some((p) => minutosDe(p, d) > 0),
+  );
+  /**
+   * As horas de cada pessoa na semana inteira, de segunda a domingo — a conta
+   * que mostra a semana completada no fim de semana. A mesma do PDF: o dia
+   * encerrado vale pelo que foi enviado no encerramento.
+   */
+  const totalDaSemana = useMemo(() => {
+    const mapa = new Map<string, number>();
+    for (const p of pessoas) {
+      mapa.set(p, minutosDaSemana(dados.dias.filter((x) => x.usuarioEmail === p), entradasDe.get(p) ?? [], desde));
+    }
+    return mapa;
+  }, [pessoas, dados.dias, entradasDe, desde]);
+  const totalDe = (email: string) => totalDaSemana.get(email) ?? 0;
 
   const planoDe = (email: string) => dados.semanas.find((s) => s.usuarioEmail === email && s.semana === desde);
   /** Só os registros feitos com a meta no planejamento fixo: o ajuste da montagem é livre. */
@@ -178,7 +193,8 @@ export function PainelEquipe({
   const pendentes = dados.metas
     .filter((m) => m.status === "pendente" && fimDaMeta(m) < hoje && fimDaMeta(m) >= desde && fimDaMeta(m) < ate)
     .sort((a, b) => (fimDaMeta(a) < fimDaMeta(b) ? -1 : fimDaMeta(a) > fimDaMeta(b) ? 1 : 0));
-  const totalMinutos = [...minutosDoDia.values()].reduce((s, n) => s + n, 0);
+  // A soma da coluna Total: o indicador e as linhas dizem o mesmo número.
+  const totalMinutos = [...totalDaSemana.values()].reduce((s, n) => s + n, 0);
 
   return (
     <div className="space-y-6">
@@ -239,6 +255,7 @@ export function PainelEquipe({
                         {DIA_SEMANA_CURTO[new Date(`${d}T12:00:00`).getDay()]} {fmtDiaMes(d)}
                       </th>
                     ))}
+                    <th className="pb-2 text-right" title="Horas apontadas de segunda a domingo">Total</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -253,6 +270,9 @@ export function PainelEquipe({
                           <CelulaDia c={celula(p, d)} onClick={() => onVerPessoa(p, d)} rotuloAcessivel={`${nomeDe(p)}, ${fmtDiaMes(d)}`} />
                         </td>
                       ))}
+                      <td className="whitespace-nowrap py-1.5 text-right text-sm font-medium tabular-nums text-gta-navy dark:text-slate-100">
+                        {totalDe(p) > 0 ? formatarDuracao(totalDe(p)) : <span className="sem-valor">—</span>}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -276,6 +296,12 @@ export function PainelEquipe({
                       <CelulaDia c={celula(p, d)} onClick={() => onVerPessoa(p, d)} rotuloAcessivel={`${nomeDe(p)}, ${fmtDiaMes(d)}`} />
                     </li>
                   ))}
+                  <li className="flex items-center justify-between gap-2 py-1">
+                    <span className="text-sm font-medium text-gta-navy dark:text-slate-100">Total da semana</span>
+                    <span className="text-sm font-medium tabular-nums text-gta-navy dark:text-slate-100">
+                      {totalDe(p) > 0 ? formatarDuracao(totalDe(p)) : "—"}
+                    </span>
+                  </li>
                 </ul>
               </SectionCard>
             ))}

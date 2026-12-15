@@ -9,8 +9,10 @@ import {
   cumprimentoDoPlanejado,
   desfechosDoPlanejado,
   diaPlanejado,
+  diasVisiveisDaSemana,
   fimDaMontagem,
   intervalosDoDia,
+  minutosDaSemana,
   minutosPorMeta,
   ordenarMetas,
   referenciaFixa,
@@ -550,22 +552,6 @@ function secaoPessoa(e: EntradaRelatorio, pessoa: { email: string; nome: string 
   };
 }
 
-/** Os minutos da semana como na grade: o dia encerrado vale o que foi fotografado no encerramento. */
-function minutosDaSemana(
-  dias: DiaExpediente[],
-  entradas: TimeEntry[],
-  segunda: Ymd,
-  agora: Date,
-): number {
-  let total = 0;
-  for (let i = 0; i < 7; i++) {
-    const dia = somarDias(segunda, i);
-    const registro = dias.find((d) => d.dia === dia);
-    total += estaEncerrado(registro) ? registro!.minutosApontados : intervalosDoDia(entradas, dia, agora).minutos;
-  }
-  return total;
-}
-
 // ------------------------------------------------------------------ a equipe
 
 function resumoEquipe(e: EntradaRelatorio, secoes: SecaoPessoa[]): ResumoEquipe {
@@ -579,9 +565,10 @@ function resumoEquipe(e: EntradaRelatorio, secoes: SecaoPessoa[]): ResumoEquipe 
 
   const minutosNoDia = (email: string, dia: Ymd) => intervalosDoDia(entradasDe(email), dia, agora).minutos;
 
-  // Sábado e domingo só viram coluna quando alguém tem meta ou registro neles.
-  const diasVisiveis = todosDias.filter(
-    (d) => !fimDeSemana(d) || metas.some((m) => metaNoDia(m, d)) || dias.some((x) => x.dia === d),
+  // Sábado e domingo viram coluna quando alguém tem meta, registro ou horas neles (ver `diasVisiveisDaSemana`).
+  const diasVisiveis = diasVisiveisDaSemana(
+    segunda,
+    (d) => metas.some((m) => metaNoDia(m, d)) || dias.some((x) => x.dia === d) || emails.some((p) => minutosNoDia(p, d) > 0),
   );
 
   function celula(email: string, dia: Ymd): CelulaEquipe {

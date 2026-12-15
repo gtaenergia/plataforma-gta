@@ -434,3 +434,37 @@ describe("resumo e textos", () => {
     expect(ordem.map((m) => m.id)).toEqual(["herdada", "nova", "segunda"]);
   });
 });
+
+describe("fim de semana na visão da equipe (horário flexível)", () => {
+  // Semana de segunda 07/12 a domingo 13/12/2026.
+  const SEGUNDA = "2026-12-07";
+
+  it("diasVisiveisDaSemana: segunda a sexta sempre; sábado e domingo só com atividade", async () => {
+    const { diasVisiveisDaSemana } = await import("@/lib/expediente/regras");
+    expect(diasVisiveisDaSemana(SEGUNDA, () => false)).toEqual(["2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11"]);
+    expect(diasVisiveisDaSemana(SEGUNDA, (d) => d === "2026-12-12")).toEqual([
+      "2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11", "2026-12-12",
+    ]);
+    expect(diasVisiveisDaSemana(SEGUNDA, () => true)).toHaveLength(7);
+  });
+
+  it("minutosDaSemana: as horas do sábado e do domingo entram no total; o dia encerrado vale pelo que foi enviado", async () => {
+    const { minutosDaSemana } = await import("@/lib/expediente/regras");
+    const lanc = (id: string, inicio: string, fim: string) =>
+      ({ id, usuarioEmail: "ana@gta.com", descricao: "", cliente: "", categoria: "", tags: [], inicio, fim, criadoEm: inicio, atualizadoEm: fim });
+    const entradas = [
+      lanc("seg", "2026-12-07T11:00:00.000Z", "2026-12-07T19:00:00.000Z"), // 8h na segunda
+      lanc("sab", "2026-12-12T12:00:00.000Z", "2026-12-12T16:00:00.000Z"), // 4h no sábado
+      lanc("dom", "2026-12-13T13:00:00.000Z", "2026-12-13T15:30:00.000Z"), // 2h30 no domingo
+    ];
+    expect(minutosDaSemana([], entradas, SEGUNDA, new Date("2026-12-15T12:00:00.000Z"))).toBe(8 * 60 + 4 * 60 + 150);
+    // Segunda encerrada com 7h30 enviadas: vale a fotografia, não o lançamento.
+    const encerrada = {
+      usuarioEmail: "ana@gta.com", dia: "2026-12-07", encerradoEm: "2026-12-07T21:00:00.000Z", encerramentos: 1, justificativaHorario: "",
+      minutosApontados: 450, minutosJornada: 0, atualizadoEm: "2026-12-07T21:00:00.000Z",
+    };
+    expect(minutosDaSemana([encerrada], entradas, SEGUNDA, new Date("2026-12-15T12:00:00.000Z"))).toBe(450 + 4 * 60 + 150);
+    // Lançamento de outra semana não entra.
+    expect(minutosDaSemana([], [lanc("fora", "2026-12-14T11:00:00.000Z", "2026-12-14T13:00:00.000Z")], SEGUNDA)).toBe(0);
+  });
+});

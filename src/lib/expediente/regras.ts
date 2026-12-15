@@ -3,12 +3,14 @@ import { fatiarPorDia, minutosNoIntervalo } from "@/lib/tracker/dias";
 import { duracaoMin, formatarDuracao, type TimeEntry } from "@/lib/tracker/types";
 import {
   MOTIVO_ENGANO,
+  estaEncerrado,
   exigePlano,
   fimDaMeta,
   motivoAlteracaoLabel,
   motivoExterno,
   statusMetaLabel,
   type AlteracaoPlano,
+  type DiaExpediente,
   type ItemPlano,
   type Meta,
   type MotivoAlteracao,
@@ -466,6 +468,39 @@ export function textoResumo(opts: {
 export function segundaDe(dia: Ymd): Ymd {
   const dow = diaDaSemana(dia); // 0 = domingo
   return somarDias(dia, dow === 0 ? -6 : 1 - dow);
+}
+
+/**
+ * Os dias que viram coluna na visão da equipe (o painel e o resumo do PDF): de
+ * segunda a sexta, sempre; sábado e domingo, quando alguém tem neles meta,
+ * encerramento ou horas apontadas — quem decide é `temAtividade`.
+ *
+ * Os horários na GTA são flexíveis: quem não completou as horas durante a
+ * semana pode completá-las no fim de semana. Até 15/12/2026 só a meta e o
+ * encerramento abriam a coluna do sábado ou do domingo: as horas lançadas sem
+ * meta entravam no total, mas não apareciam em dia nenhum da grade.
+ */
+export function diasVisiveisDaSemana(segunda: Ymd, temAtividade: (dia: Ymd) => boolean): Ymd[] {
+  return Array.from({ length: 7 }, (_, i) => somarDias(segunda, i)).filter((d) => {
+    const dow = diaDaSemana(d);
+    return (dow >= 1 && dow <= 5) || temAtividade(d);
+  });
+}
+
+/**
+ * As horas de uma pessoa na semana inteira, de segunda a domingo. O dia
+ * encerrado vale pela fotografia do encerramento (é o número que foi enviado);
+ * o dia aberto, pelos lançamentos até `agora`. Recebe só os registros e os
+ * lançamentos DA PESSOA.
+ */
+export function minutosDaSemana(dias: DiaExpediente[], entradas: TimeEntry[], segunda: Ymd, agora: Date = new Date()): number {
+  let total = 0;
+  for (let i = 0; i < 7; i++) {
+    const dia = somarDias(segunda, i);
+    const registro = dias.find((d) => d.dia === dia);
+    total += estaEncerrado(registro) ? registro!.minutosApontados : intervalosDoDia(entradas, dia, agora).minutos;
+  }
+  return total;
 }
 
 /**

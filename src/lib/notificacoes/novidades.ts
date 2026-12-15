@@ -27,6 +27,13 @@ export interface Novidade {
 
 export const NOVIDADES: Novidade[] = [
   {
+    slug: "expediente-fim-de-semana-2026-12",
+    titulo: "Corrigido: horas do fim de semana no painel da equipe",
+    mensagem:
+      "Como os horários são flexíveis, as horas que faltaram na semana podem ser completadas no sábado ou no domingo. As horas lançadas no fim de semana sem meta entravam no total, mas não apareciam em nenhum dia do painel Toda a equipe nem do relatório da semana em PDF. Agora sábado e domingo aparecem sempre que alguém tiver horas neles, e o painel ganhou a coluna Total, com as horas de cada pessoa de segunda a domingo.",
+    link: "/expediente",
+  },
+  {
     slug: "assistente-2026-12",
     titulo: "Novidade: assistente da plataforma",
     mensagem:
