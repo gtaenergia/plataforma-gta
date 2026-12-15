@@ -4,6 +4,7 @@ import { createPool, type VercelPool } from "@vercel/postgres";
 import { getDbUrl } from "../tasks/postgres-store";
 import { notificar } from "./store";
 import { users } from "../users/store";
+import { assistenteHabilitado } from "../assistente/config";
 
 /**
  * Anúncio de novidade da plataforma: cada feature entregue ganha uma entrada
@@ -16,9 +17,23 @@ export interface Novidade {
   titulo: string;
   mensagem: string;
   link: string;
+  /**
+   * Para o que entra desligado e depende de configuração: enquanto devolver
+   * `false`, a novidade espera — e sai na primeira vez em que o recurso estiver
+   * de fato na tela. Anunciar antes seria avisar de um botão que ninguém vê.
+   */
+  disponivel?: () => boolean;
 }
 
 export const NOVIDADES: Novidade[] = [
+  {
+    slug: "assistente-2026-12",
+    titulo: "Novidade: assistente da plataforma",
+    mensagem:
+      "A plataforma ganhou um assistente. O botão redondo no canto inferior direito de qualquer tela abre uma conversa em que é possível perguntar, em linguagem comum, sobre o que está registrado: tarefas atrasadas, metas e horas do Expediente, negociações, clientes, propostas, fornecedores e preços de materiais. Ele também explica como usar a plataforma e onde fica cada coisa. O assistente só consulta: não cria nem altera nada, e respeita o que cada pessoa pode ver. Como toda resposta automática, pode errar: confira o que for importante na tela correspondente.",
+    link: "/",
+    disponivel: assistenteHabilitado,
+  },
   {
     slug: "fornecedores-cadastro-2026-12",
     titulo: "Novidade: cadastro de fornecedores",
@@ -403,6 +418,8 @@ export async function processarNovidades(): Promise<void> {
   try {
     const store = getNovidadeStore();
     for (const novidade of NOVIDADES) {
+      // Antes de reservar: a novidade que ainda espera não pode ser dada por enviada.
+      if (novidade.disponivel && !novidade.disponivel()) continue;
       const minhaVez = await store.reservar(novidade.slug);
       if (!minhaVez) continue;
       const ativos = (await (await users()).list()).filter((u) => u.active);

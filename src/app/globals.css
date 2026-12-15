@@ -378,3 +378,13 @@ select.field-input::-ms-expand,
 .table-compacta thead { @apply text-left text-xs text-slate-500 dark:text-slate-400; }
 .table-compacta thead th { @apply font-medium; }
 .table-compacta tbody tr { @apply border-t border-slate-100 dark:border-slate-700; }
+
+/* ---- Assistente ----------------------------------------------------------- */
+/* O botão do assistente flutua no canto inferior direito. Com ele na tela, o
+   fim de cada página ganha espaço para o conteúdo rolar acima dele — sem isso,
+   o último botão da página (Encerrar expediente, Gravar…) ficaria por baixo.
+   O espaço vai no <main>, e não no <body>: página curta não ganha barra de
+   rolagem à toa. */
+body.com-assistente main {
+  padding-bottom: 6rem;
+}

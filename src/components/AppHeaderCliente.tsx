@@ -72,6 +72,12 @@ export function AppHeaderCliente({
 
   async function logout() {
     await fetch("/api/logout", { method: "POST" });
+    // A conversa com o assistente fica só nesta aba, e sai junto com a sessão.
+    try {
+      for (const chave of Object.keys(sessionStorage)) if (chave.startsWith("gta-assistente")) sessionStorage.removeItem(chave);
+    } catch {
+      // Armazenamento indisponível: não há o que limpar.
+    }
     router.replace("/login");
     router.refresh();
   }

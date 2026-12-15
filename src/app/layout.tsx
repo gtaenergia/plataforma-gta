@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { AmbienteBanner } from "@/components/AmbienteBanner";
+import { Assistente } from "@/components/assistente/Assistente";
 
 export const metadata: Metadata = {
   title: "Plataforma GTA",
@@ -26,6 +27,8 @@ export default function RootLayout({
       <body className="min-h-screen antialiased">
         <AmbienteBanner />
         {children}
+        {/* O assistente flutua sobre qualquer tela; só existe com sessão e com a chave da API configurada. */}
+        <Assistente />
       </body>
     </html>
   );

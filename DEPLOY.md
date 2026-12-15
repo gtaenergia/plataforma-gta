@@ -156,6 +156,38 @@ num domingo, passa para a segunda).
 passa a responder 404) ou rode o passo 1 de novo e salve o hash novo. Nos dois
 casos, faça um novo deploy. O token antigo deixa de funcionar na hora.
 
+## Assistente da plataforma (opcional)
+
+O assistente é o botão redondo no canto inferior direito: um chat que responde
+perguntas sobre o que está na plataforma (tarefas, expediente, negociações,
+clientes, propostas, fornecedores, preços de materiais) e sobre como usá-la. Ele
+só consulta, e cada pessoa só recebe o que já pode ver nas telas. O Financeiro
+fica de fora.
+
+Fica **desligado** até existir a chave da API da Anthropic no ambiente: sem ela o
+botão não aparece e nada mais muda.
+
+1. No Console da Anthropic (`platform.claude.com`), crie uma chave em **API
+   keys** — de preferência num workspace só da plataforma, com **limite de
+   gasto** definido.  **[você]**
+2. Na Vercel, em **Settings → Environment Variables**, crie `ANTHROPIC_API_KEY`
+   com a chave (ambiente Production) e faça um novo deploy.  **[você]**
+
+A chave **nunca** vai para o código nem para mensagens: o repositório é público.
+
+- **Modelo:** Claude Sonnet 5.5 (`src/lib/assistente/config.ts`).
+- **Custo:** cada pergunta consome créditos da API. O administrador vê, no
+  rodapé do painel, quantas perguntas foram feitas no mês e uma estimativa do
+  gasto; a conta de verdade é a do Console.
+- **Limites:** 30 perguntas por pessoa por hora. Quando os créditos acabam, o
+  assistente avisa e volta a responder quando forem renovados.
+- **Privacidade:** as perguntas e os dados consultados para respondê-las passam
+  pela API da Anthropic. A plataforma não guarda o texto das conversas — só a
+  contagem de uso.
+- **Para desligar:** remova a variável e faça um novo deploy.
+
+---
+
 ## Domínio próprio (opcional)
 
 Em **Settings → Domains** você pode ligar um domínio (ex.: `app.gtaenergia.com`)
