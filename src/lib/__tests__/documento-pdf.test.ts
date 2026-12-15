@@ -26,6 +26,9 @@ describe("gráfico de colunas do .docx", () => {
     expect(g.series.map((s) => s.nome)).toEqual(["Geração", "Consumo"]);
     // Os meses ficam no próprio molde (a planilha de origem é externa); já vieram metade em inglês.
     expect(g.categorias).toEqual(["JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "OUT", "NOV", "DEZ"]);
+    // Sem mínimo fixo, o Word começava o eixo perto do menor valor (780 kWh) e
+    // exagerava a diferença entre geração e consumo; o PDF já começa em zero.
+    expect(grafico).toMatch(/<c:valAx>[\s\S]*?<c:scaling><c:orientation val="minMax"\/><c:min val="0"\/><\/c:scaling>/);
     expect(g.series.every((s) => s.valores.length === 12)).toBe(true);
     // accent1 e accent2 do tema do documento.
     const cores = coresDoTema(tema);
