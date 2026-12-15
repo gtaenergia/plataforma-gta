@@ -42,7 +42,6 @@ export function QgbtParamsForm({ onSaved }: { onSaved?: (p: Params) => void }) {
   async function salvar() {
     if (!texto) return;
     setErro(null); setStatusMsg(null);
-      edicao.marcarSalvo();
     const valores = {} as Params;
     for (const c of CAMPOS) {
       const n = lerParametro(texto[c.key], c.kind);
@@ -57,6 +56,7 @@ export function QgbtParamsForm({ onSaved }: { onSaved?: (p: Params) => void }) {
       setTexto(paraTexto(d.params));
       setStatusMsg("Parâmetros salvos. Novos cálculos já usam estes valores.");
       onSaved?.(d.params as Params);
+      edicao.marcarSalvo();
     } catch (e) {
       setErro(e instanceof Error ? e.message : "Erro ao salvar.");
     } finally {
@@ -78,7 +78,7 @@ export function QgbtParamsForm({ onSaved }: { onSaved?: (p: Params) => void }) {
       {erro && <Alert tone="red">{erro}</Alert>}
       <div className="flex flex-wrap items-center gap-3">
         <button className="btn-primary" onClick={salvar} disabled={salvando}>{salvando ? "Salvando…" : "Salvar parâmetros"}</button>
-        {defaults && <button type="button" className="btn-secondary" onClick={() => { setTexto(paraTexto(defaults)); setStatusMsg("Padrões restaurados — clique em Salvar."); }}>Restaurar padrões</button>}
+        {defaults && <button type="button" className="btn-secondary" onClick={() => { edicao.marcarEditado(); setTexto(paraTexto(defaults)); setStatusMsg("Padrões restaurados — clique em Salvar."); }}>Restaurar padrões</button>}
         {statusMsg && <span className="text-sm text-green-600 dark:text-green-400">{statusMsg}</span>}
       </div>
     </div>

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { ValoresCampos } from "./campos";
+import { parseFatorNumber, parseNumber } from "@/lib/format";
 
 /**
  * Modelo do CRM — as entidades no desenho do RD Station CRM (ver plano da
@@ -125,6 +126,14 @@ export interface Negociacao {
   criadoPorNome?: string;
   criadoEm: string;
   atualizadoEm: string;
+}
+
+/**
+ * Desconto digitado num item. Em R$ é quantia ("1.200" é 1200); em % é número
+ * pequeno, e o ponto é decimal ("12.500" é 12,5 %, e não 12.500 %).
+ */
+export function lerDesconto(texto: string, tipo: TipoDesconto): number {
+  return tipo === "percentual" ? parseFatorNumber(texto) : parseNumber(texto);
 }
 
 /** Preço de um item já com o desconto aplicado, nunca negativo. */

@@ -176,7 +176,7 @@ export function SolarParamsForm({ onSaved }: { onSaved?: (p: Params) => void }) 
           <button
             type="button"
             className="btn-secondary"
-            onClick={() => { setTexto(paraTexto(defaults)); setStatus("Padrões da planilha restaurados — clique em Salvar para aplicar."); }}
+            onClick={() => { edicao.marcarEditado(); setTexto(paraTexto(defaults)); setStatus("Padrões da planilha restaurados — clique em Salvar para aplicar."); }}
           >
             Restaurar padrões
           </button>

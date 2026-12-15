@@ -99,7 +99,7 @@ export function SubestacaoParamsForm({ onSaved }: { onSaved?: (p: Params) => voi
       <div className="flex flex-wrap items-center gap-3">
         <button className="btn-primary" onClick={salvar} disabled={salvando}>{salvando ? "Salvando…" : "Salvar parâmetros"}</button>
         {defaults && (
-          <button type="button" className="btn-secondary" onClick={() => { setTexto(paraTexto(defaults)); setStatus("Padrões restaurados — clique em Salvar para aplicar."); }}>
+          <button type="button" className="btn-secondary" onClick={() => { edicao.marcarEditado(); setTexto(paraTexto(defaults)); setStatus("Padrões restaurados — clique em Salvar para aplicar."); }}>
             Restaurar padrões
           </button>
         )}

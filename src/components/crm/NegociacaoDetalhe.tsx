@@ -11,6 +11,7 @@ import { acoesDisponiveis, type AcaoNegociacao } from "@/lib/crm/machine";
 import {
   SITUACAO_LABEL,
   SITUACAO_TONE,
+  lerDesconto,
   valorDaNegociacao,
   valoresDaNegociacao,
   type Contato,
@@ -764,7 +765,7 @@ function ProdutosDaNegociacao({ n, catalogo, aberta, novoProduto, setNovoProduto
                   defaultValue={String(p.desconto).replace(".", ",")}
                   disabled={!aberta}
                   onBlur={(e) => {
-                    const v = parseNumber(e.target.value);
+                    const v = lerDesconto(e.target.value, p.tipoDesconto);
                     if (v !== p.desconto) void mudar(i, { desconto: v });
                   }}
                 />

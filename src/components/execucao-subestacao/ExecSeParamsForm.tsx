@@ -78,7 +78,7 @@ export function ExecSeParamsForm({ onSaved }: { onSaved?: (p: Params) => void })
       {erro && <Alert tone="red">{erro}</Alert>}
       <div className="flex flex-wrap items-center gap-3">
         <button className="btn-primary" onClick={salvar} disabled={salvando}>{salvando ? "Salvando…" : "Salvar parâmetros"}</button>
-        {defaults && <button type="button" className="btn-secondary" onClick={() => { setTexto(paraTexto(defaults)); setStatus("Padrões restaurados — clique em Salvar."); }}>Restaurar padrões</button>}
+        {defaults && <button type="button" className="btn-secondary" onClick={() => { edicao.marcarEditado(); setTexto(paraTexto(defaults)); setStatus("Padrões restaurados — clique em Salvar."); }}>Restaurar padrões</button>}
         {status && <span className="text-sm text-green-600 dark:text-green-400">{status}</span>}
       </div>
     </div>

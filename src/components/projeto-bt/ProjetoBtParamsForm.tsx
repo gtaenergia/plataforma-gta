@@ -95,12 +95,12 @@ export function ProjetoBtParamsForm({ onSaved }: { onSaved?: (p: Params) => void
         ))}
       </div>
       <Campo className="sm:w-1/2" label={<>{CAMPO_MULT.label}</>} hint={<><p className="mt-1 hint">{CAMPO_MULT.help}</p></>}>
-        <input className="field-input" inputMode="decimal" value={texto.multIndustrial} onChange={(e) => setTexto({ ...texto, multIndustrial: e.target.value })} />
+        <input className="field-input" inputMode="decimal" value={texto.multIndustrial} onChange={(e) => { edicao.marcarEditado(); setTexto({ ...texto, multIndustrial: e.target.value }); }} />
       </Campo>
       {erro && <Alert tone="red">{erro}</Alert>}
       <div className="flex flex-wrap items-center gap-3">
         <button className="btn-primary" onClick={salvar} disabled={salvando}>{salvando ? "Salvando…" : "Salvar parâmetros"}</button>
-        {defaults && <button type="button" className="btn-secondary" onClick={() => { setTexto(paraTexto(defaults)); setStatus("Padrões restaurados — clique em Salvar."); }}>Restaurar padrões</button>}
+        {defaults && <button type="button" className="btn-secondary" onClick={() => { edicao.marcarEditado(); setTexto(paraTexto(defaults)); setStatus("Padrões restaurados — clique em Salvar."); }}>Restaurar padrões</button>}
         {status && <span className="text-sm text-green-600 dark:text-green-400">{status}</span>}
       </div>
     </div>
