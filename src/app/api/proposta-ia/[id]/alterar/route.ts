@@ -5,8 +5,17 @@ import { getUsoStore } from "@/lib/assistente/uso-store";
 import type { UsoDeTokens } from "@/lib/assistente/config";
 import { getPropostaStore } from "@/lib/propostas/store";
 import { configuradorDoTipo } from "@/lib/proposta-ia/catalogo";
-import { MAX_ALTERACOES, MAX_CARACTERES_PEDIDO, ORIGEM_USO, propostaIaHabilitada } from "@/lib/proposta-ia/config";
-import { brl, formularioSchema, lerDados, totalDosItens, type DadosPropostaIa, type MensagemConversa } from "@/lib/proposta-ia/estado";
+import { ANEXO_MAX_QTD, MAX_ALTERACOES, MAX_CARACTERES_PEDIDO, ORIGEM_USO, propostaIaHabilitada } from "@/lib/proposta-ia/config";
+import {
+  anexoSchema,
+  brl,
+  formularioSchema,
+  lerDados,
+  todosOsAnexos,
+  totalDosItens,
+  type DadosPropostaIa,
+  type MensagemConversa,
+} from "@/lib/proposta-ia/estado";
 import { redigir } from "@/lib/proposta-ia/redacao";
 import {
   carregarPropostaIa,
@@ -27,6 +36,8 @@ type Ctx = { params: Promise<{ id: string }> };
 
 const corpoSchema = z.object({
   pedido: z.string().trim().min(3, "Escreva o que precisa mudar.").max(MAX_CARACTERES_PEDIDO, `O pedido passa de ${MAX_CARACTERES_PEDIDO} caracteres.`),
+  /** Arquivos enviados junto com o pedido (já carregados por /api/proposta-ia/anexos). */
+  anexos: z.array(anexoSchema).max(ANEXO_MAX_QTD).default([]),
 });
 
 /**
@@ -49,7 +60,7 @@ export async function POST(req: Request, ctx: Ctx) {
   }
   const corpo = corpoSchema.safeParse(body);
   if (!corpo.success) return NextResponse.json({ error: corpo.error.issues[0]?.message ?? "Dados inválidos." }, { status: 422 });
-  const { pedido } = corpo.data;
+  const { pedido, anexos } = corpo.data;
 
   const proposta = await carregarPropostaIa(id);
   if (!proposta) return NextResponse.json({ error: "Proposta não encontrada." }, { status: 404 });
@@ -67,6 +78,15 @@ export async function POST(req: Request, ctx: Ctx) {
     );
   }
 
+  const anteriores = todosOsAnexos(dados);
+  if (anexos.length && anteriores.length + anexos.length > ANEXO_MAX_QTD) {
+    const restam = Math.max(0, ANEXO_MAX_QTD - anteriores.length);
+    return NextResponse.json(
+      { error: `No máximo ${ANEXO_MAX_QTD} anexos por proposta. ${restam ? `Ainda cabe${restam === 1 ? "" : "m"} ${restam}.` : "Esta proposta já chegou ao limite."}` },
+      { status: 422 },
+    );
+  }
+
   if (await passouDoLimite(me.email)) return NextResponse.json({ error: MENSAGEM_LIMITE }, { status: 429 });
 
   const uso = getUsoStore(ORIGEM_USO);
@@ -75,7 +95,7 @@ export async function POST(req: Request, ctx: Ctx) {
   let rodadas = 0;
   try {
     const pedirAlteracao = (semArquivos: boolean) =>
-      redigir({ cliente: criarCliente(), formulario: form.data, conversa: dados.conversa, pedido, semArquivos, sinal: req.signal });
+      redigir({ cliente: criarCliente(), formulario: form.data, conversa: dados.conversa, pedido, anexosDoPedido: anexos, semArquivos, sinal: req.signal });
     let r: Awaited<ReturnType<typeof redigir>>;
     try {
       r = await pedirAlteracao(false);
@@ -83,7 +103,7 @@ export async function POST(req: Request, ctx: Ctx) {
       // Os anexos ficam 90 dias no serviço. Vencidos, a alteração segue sem os
       // arquivos: o texto atual já incorpora o que foi tirado deles, e refazer
       // a redação do zero perderia as alterações já pedidas.
-      if (!(e instanceof Anthropic.NotFoundError) || !form.data.anexos.length || req.signal.aborted) throw e;
+      if (!(e instanceof Anthropic.NotFoundError) || !anteriores.length || req.signal.aborted) throw e;
       r = await pedirAlteracao(true);
     }
     consumo = r.uso;
@@ -96,7 +116,7 @@ export async function POST(req: Request, ctx: Ctx) {
     const agora = new Date().toISOString();
     const conversa: MensagemConversa[] = [
       ...dados.conversa,
-      { papel: "pessoa", texto: pedido, em: agora },
+      { papel: "pessoa", texto: pedido, em: agora, ...(anexos.length ? { anexos } : {}) },
       { papel: "plataforma", texto: r.mensagem + aviso, em: agora, rascunho: r.rascunho },
     ];
     const novos: DadosPropostaIa = { ...(dados as DadosPropostaIa), ...form.data, rascunho: r.rascunho, conversa, etapa: "alteracoes" };

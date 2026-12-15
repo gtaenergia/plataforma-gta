@@ -89,6 +89,13 @@ export interface MensagemConversa {
   em: string;
   /** Na resposta da plataforma: o texto da proposta naquele momento — é o que volta ao modelo como histórico. */
   rascunho?: Rascunho;
+  /** No pedido da pessoa: arquivos enviados junto com ele (voltam ao modelo a cada pedido seguinte). */
+  anexos?: AnexoProposta[];
+}
+
+/** Todos os arquivos da proposta: os do formulário e os enviados nos pedidos de alteração. */
+export function todosOsAnexos(d: { anexos?: AnexoProposta[]; conversa?: MensagemConversa[] }): AnexoProposta[] {
+  return [...(d.anexos ?? []), ...(d.conversa ?? []).flatMap((m) => m.anexos ?? [])];
 }
 
 export type EtapaPropostaIa = "revisao" | "alteracoes";

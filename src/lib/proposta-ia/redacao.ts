@@ -51,20 +51,27 @@ export function montarMensagens(
   conversa: MensagemConversa[],
   pedido?: string,
   semArquivos = false,
+  anexosDoPedido: AnexoProposta[] = [],
 ): MensagemDaApi[] {
   const arquivos = semArquivos ? [] : blocosDosAnexos(f);
   const mensagens: MensagemDaApi[] = [{ role: "user", content: [...arquivos, { type: "text", text: mensagemInicial(f) }] }];
+  // Pedido sem arquivo continua texto puro: o histórico fica igual ao de antes e segue lido do cache.
+  const doPedido = (texto: string, total: number, anexos: AnexoProposta[], comArquivos: boolean): string | BlocoDaApi[] => {
+    const t = mensagemDeAlteracao(texto, total, anexos.map((a) => a.nome));
+    return anexos.length && comArquivos ? [...blocosDosAnexos({ anexos }), { type: "text", text: t }] : t;
+  };
   let ultimo: Rascunho | undefined;
   for (const m of conversa) {
     if (m.papel === "plataforma" && m.rascunho) {
       mensagens.push({ role: "assistant", content: respostaParaHistorico(m.texto, m.rascunho) });
       ultimo = m.rascunho;
     } else if (m.papel === "pessoa") {
-      mensagens.push({ role: "user", content: mensagemDeAlteracao(m.texto, ultimo ? totalDosItens(ultimo.itens) : f.valorTotal) });
+      mensagens.push({ role: "user", content: doPedido(m.texto, ultimo ? totalDosItens(ultimo.itens) : f.valorTotal, m.anexos ?? [], !semArquivos) });
     }
   }
   if (pedido !== undefined) {
-    mensagens.push({ role: "user", content: mensagemDeAlteracao(pedido, ultimo ? totalDosItens(ultimo.itens) : f.valorTotal) });
+    // Os arquivos deste pedido acabaram de subir: vão sempre, mesmo quando os antigos já expiraram.
+    mensagens.push({ role: "user", content: doPedido(pedido, ultimo ? totalDosItens(ultimo.itens) : f.valorTotal, anexosDoPedido, true) });
   }
   return mensagens;
 }
@@ -88,15 +95,17 @@ export async function redigir(opcoes: {
   /** Ausente = primeiro texto. */
   pedido?: string;
   /**
-   * Não manda os arquivos anexados (os nomes continuam no formulário). Para
+   * Não manda os arquivos já anexados (os nomes continuam no texto). Para
    * quando eles já expiraram no serviço: numa alteração, o texto vigente já
    * traz o que se tirou deles.
    */
   semArquivos?: boolean;
+  /** Arquivos enviados junto com o pedido de alteração. */
+  anexosDoPedido?: AnexoProposta[];
   sinal?: AbortSignal;
 }): Promise<ResultadoDaRedacao> {
   const { formulario: f, pedido } = opcoes;
-  const mensagens = montarMensagens(f, opcoes.conversa, pedido, opcoes.semArquivos);
+  const mensagens = montarMensagens(f, opcoes.conversa, pedido, opcoes.semArquivos, opcoes.anexosDoPedido);
   const uso: UsoDeTokens = { entrada: 0, saida: 0, cacheLeitura: 0, cacheEscrita: 0 };
   let rodadas = 0;
 

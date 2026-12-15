@@ -244,6 +244,52 @@ describe("Proposta com IA — rotas", () => {
     expect(primeira[0].text).toContain("planta-baixa.pdf");
   });
 
+  it("pedido de alteração com arquivo: o arquivo vai junto e volta no histórico dos pedidos seguintes", async () => {
+    const foto = { fileId: "file_quadro", nome: "foto-quadro.jpg", tipo: "imagem", mediaType: "image/jpeg", tamanho: 90000, enviadoEm: "2026-12-15T10:00:00.000Z" };
+    proximas = [resposta(RASCUNHO)];
+    const { proposta } = await (await redigir.POST(json("/api/proposta-ia/redigir", { formulario: FORMULARIO }))).json();
+
+    proximas = [resposta({ ...RASCUNHO, observacoes: [...RASCUNHO.observacoes, "Inclui o quadro QD-3."] })];
+    const r1 = await alterar.POST(json(`/api/proposta-ia/${proposta.id}/alterar`, { pedido: "Inclua o quadro da foto.", anexos: [foto] }), ctx(proposta.id));
+    expect(r1.status).toBe(200);
+    const ultimo = pedidos.at(-1)!.messages.at(-1);
+    expect(ultimo.content[0]).toMatchObject({ type: "image", source: { type: "file", file_id: "file_quadro" } });
+    expect(ultimo.content.at(-1).text).toContain("foto-quadro.jpg");
+    const { proposta: alterada } = await r1.json();
+    expect(alterada.dados.conversa[1]).toMatchObject({ papel: "pessoa", anexos: [{ fileId: "file_quadro" }] });
+
+    // No pedido seguinte, o arquivo continua no histórico; o pedido novo, sem arquivo, vai como texto.
+    proximas = [resposta(RASCUNHO)];
+    await alterar.POST(json(`/api/proposta-ia/${proposta.id}/alterar`, { pedido: "Tire a última observação." }), ctx(proposta.id));
+    const msgs = pedidos.at(-1)!.messages;
+    expect(msgs[2].content[0]).toMatchObject({ type: "image", source: { file_id: "file_quadro" } });
+    expect(typeof msgs.at(-1).content).toBe("string");
+  });
+
+  it("anexo vencido com arquivo novo no pedido: os antigos saem, o novo vai", async () => {
+    const antigo = { fileId: "file_antigo", nome: "planta.pdf", tipo: "pdf", mediaType: "application/pdf", tamanho: 1000, enviadoEm: "2026-09-01T10:00:00.000Z" };
+    const novo = { fileId: "file_novo", nome: "planta-revisada.pdf", tipo: "pdf", mediaType: "application/pdf", tamanho: 1000, enviadoEm: "2026-12-15T10:00:00.000Z" };
+    proximas = [resposta(RASCUNHO)];
+    const { proposta } = await (await redigir.POST(json("/api/proposta-ia/redigir", { formulario: { ...FORMULARIO, anexos: [antigo] } }))).json();
+    proximas = [erroDaApi(404, "not_found_error", "File not found"), resposta(RASCUNHO)];
+    const r = await alterar.POST(json(`/api/proposta-ia/${proposta.id}/alterar`, { pedido: "Use a planta revisada.", anexos: [novo] }), ctx(proposta.id));
+    expect(r.status).toBe(200);
+    const msgs = pedidos.at(-1)!.messages;
+    expect(msgs[0].content.map((b: { type: string }) => b.type)).toEqual(["text"]);
+    expect(msgs.at(-1).content[0]).toMatchObject({ type: "document", source: { file_id: "file_novo" } });
+  });
+
+  it("anexos acima do limite da proposta são recusados antes de chamar a API", async () => {
+    const arquivo = (i: number) => ({ fileId: `file_${i}`, nome: `foto-${i}.jpg`, tipo: "imagem", mediaType: "image/jpeg", tamanho: 1000, enviadoEm: "2026-12-15T10:00:00.000Z" });
+    proximas = [resposta(RASCUNHO)];
+    const { proposta } = await (await redigir.POST(json("/api/proposta-ia/redigir", { formulario: { ...FORMULARIO, anexos: [1, 2, 3, 4, 5, 6, 7, 8].map(arquivo) } }))).json();
+    const antes = pedidos.length;
+    const r = await alterar.POST(json(`/api/proposta-ia/${proposta.id}/alterar`, { pedido: "Veja as fotos novas.", anexos: [9, 10, 11].map(arquivo) }), ctx(proposta.id));
+    expect(r.status).toBe(422);
+    expect((await r.json()).error).toMatch(/Ainda cabem 2/);
+    expect(pedidos.length).toBe(antes);
+  });
+
   it("alteração em proposta de outro serviço ou inexistente dá 404", async () => {
     const res = await alterar.POST(json("/api/proposta-ia/nao-existe/alterar", { pedido: "Mudar o prazo." }), ctx("nao-existe"));
     expect(res.status).toBe(404);

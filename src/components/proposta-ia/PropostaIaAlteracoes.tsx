@@ -3,16 +3,17 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Loader2, Send } from "lucide-react";
+import { FileText, ImageIcon, Loader2, Paperclip, Send, X } from "lucide-react";
 import { Alert } from "@/components/ui";
 import { useEdicaoPendente } from "@/components/useAvisoNaoSalvo";
 import { formatBRL } from "@/lib/format";
 import { SERVICO_IA, type Proposta } from "@/lib/propostas/types";
 import { configuradorDoTipo } from "@/lib/proposta-ia/catalogo";
-import { MAX_CARACTERES_PEDIDO } from "@/lib/proposta-ia/config";
-import { lerDados, totalDosItens, type MensagemConversa } from "@/lib/proposta-ia/estado";
+import { ACCEPT } from "@/lib/proposta-ia/anexos";
+import { ANEXO_MAX_BYTES, ANEXO_MAX_QTD, MAX_CARACTERES_PEDIDO } from "@/lib/proposta-ia/config";
+import { lerDados, todosOsAnexos, totalDosItens, type AnexoProposta, type MensagemConversa } from "@/lib/proposta-ia/estado";
 import { LeitorDocx } from "./LeitorDocx";
-import { buscarProposta, gerarPropostaFinal, urlPrevia } from "./acoes";
+import { buscarProposta, enviarAnexo, gerarPropostaFinal, urlPrevia } from "./acoes";
 
 const hora = (iso: string) => new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 
@@ -26,6 +27,10 @@ export function PropostaIaAlteracoes({ propostaId }: { propostaId: string }) {
   const [proposta, setProposta] = useState<Proposta | null>(null);
   const [conversa, setConversa] = useState<MensagemConversa[]>([]);
   const [pedido, setPedido] = useState("");
+  /** Arquivos já enviados, que vão junto com o próximo pedido. */
+  const [anexos, setAnexos] = useState<AnexoProposta[]>([]);
+  const [enviandoAnexo, setEnviandoAnexo] = useState<string | null>(null);
+  const campoArquivo = useRef<HTMLInputElement>(null);
   const [enviando, setEnviando] = useState(false);
   const [versao, setVersao] = useState(0);
   const [erro, setErro] = useState<string | null>(null);
@@ -64,9 +69,32 @@ export function PropostaIaAlteracoes({ propostaId }: { propostaId: string }) {
     fimDaConversa.current?.scrollIntoView({ block: "nearest" });
   }, [conversa.length, enviando]);
 
+  async function anexar(arquivos: FileList | null) {
+    if (!arquivos?.length || !proposta) return;
+    setErro(null);
+    let cabem = ANEXO_MAX_QTD - todosOsAnexos(lerDados(proposta.dados)).length - anexos.length;
+    for (const arquivo of Array.from(arquivos)) {
+      if (cabem <= 0) {
+        setErro(`No máximo ${ANEXO_MAX_QTD} anexos por proposta, somando os do formulário e os das alterações.`);
+        break;
+      }
+      setEnviandoAnexo(arquivo.name);
+      try {
+        const anexo = await enviarAnexo(arquivo);
+        edicao.marcarEditado();
+        setAnexos((a) => [...a, anexo]);
+        cabem--;
+      } catch (e) {
+        setErro(e instanceof Error ? `${arquivo.name}: ${e.message}` : "Falha ao enviar o anexo.");
+      }
+    }
+    setEnviandoAnexo(null);
+    if (campoArquivo.current) campoArquivo.current.value = "";
+  }
+
   async function enviar() {
     const texto = pedido.trim();
-    if (texto.length < 3 || !proposta) return;
+    if (texto.length < 3 || !proposta || enviandoAnexo) return;
     setErro(null);
     setEnviando(true);
     const c = new AbortController();
@@ -75,7 +103,7 @@ export function PropostaIaAlteracoes({ propostaId }: { propostaId: string }) {
       const res = await fetch(`/api/proposta-ia/${proposta.id}/alterar`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ pedido: texto }),
+        body: JSON.stringify({ pedido: texto, anexos }),
         signal: c.signal,
       });
       const d = await res.json().catch(() => ({}));
@@ -84,6 +112,7 @@ export function PropostaIaAlteracoes({ propostaId }: { propostaId: string }) {
       setProposta(p);
       setConversa(lerDados(p.dados).conversa);
       setPedido("");
+      setAnexos([]);
       edicao.marcarSalvo();
       setGerada(false);
       setVersao((v) => v + 1);
@@ -165,6 +194,16 @@ export function PropostaIaAlteracoes({ propostaId }: { propostaId: string }) {
                 }`}
               >
                 {m.texto}
+                {m.anexos && m.anexos.length > 0 && (
+                  <ul className="mt-1.5 space-y-0.5">
+                    {m.anexos.map((a) => (
+                      <li key={a.fileId} className="flex items-center gap-1.5 text-xs">
+                        <Paperclip className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                        <span className="min-w-0 truncate">{a.nome}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
                 <div className={`mt-1 text-[11px] ${m.papel === "pessoa" ? "text-indigo-100" : "text-slate-500 dark:text-slate-300"}`}>{hora(m.em)}</div>
               </div>
             </div>
@@ -212,18 +251,47 @@ export function PropostaIaAlteracoes({ propostaId }: { propostaId: string }) {
             }}
             placeholder="Ex.: Inclua a emissão de ART no escopo e deixe o prazo em 20 dias úteis."
           />
+          {anexos.length > 0 && (
+            <ul className="mt-2 space-y-1.5" aria-label="Arquivos que vão com o pedido">
+              {anexos.map((a) => (
+                <li key={a.fileId} className="flex items-center gap-2 rounded-md border border-slate-200 px-2.5 py-1.5 text-sm dark:border-slate-700">
+                  {a.tipo === "pdf" ? <FileText className="h-4 w-4 shrink-0 text-slate-500" aria-hidden /> : <ImageIcon className="h-4 w-4 shrink-0 text-slate-500" aria-hidden />}
+                  <span className="min-w-0 flex-1 truncate">{a.nome}</span>
+                  <button
+                    type="button"
+                    className="shrink-0 rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-red-600 dark:hover:bg-slate-800"
+                    aria-label={`Remover ${a.nome}`}
+                    disabled={enviando}
+                    onClick={() => setAnexos((lista) => lista.filter((x) => x.fileId !== a.fileId))}
+                  >
+                    <X className="h-4 w-4" aria-hidden />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <input ref={campoArquivo} type="file" accept={ACCEPT} multiple className="sr-only" id="anexos-alteracao" onChange={(e) => anexar(e.target.files)} />
           <div className="mt-2 flex flex-wrap items-center gap-3">
             {enviando ? (
               <button type="button" className="btn-secondary" onClick={() => controle.current?.abort()}>
                 Cancelar
               </button>
             ) : (
-              <button type="submit" className="btn-primary" disabled={pedido.trim().length < 3}>
+              <button type="submit" className="btn-primary" disabled={pedido.trim().length < 3 || !!enviandoAnexo}>
                 <Send className="h-4 w-4" aria-hidden />
                 Enviar pedido
               </button>
             )}
-            <span className="hint">Ctrl+Enter também envia.</span>
+            <label
+              htmlFor="anexos-alteracao"
+              className={`btn-secondary inline-flex cursor-pointer ${enviando || enviandoAnexo ? "pointer-events-none opacity-60" : ""}`}
+            >
+              {enviandoAnexo ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Paperclip className="h-4 w-4" aria-hidden />}
+              {enviandoAnexo ? `Enviando ${enviandoAnexo}…` : "Anexar arquivo"}
+            </label>
+            <span className="hint">
+              Fotos, plantas ou PDFs, até {ANEXO_MAX_BYTES / 1024 / 1024} MB cada. Ctrl+Enter também envia.
+            </span>
           </div>
         </form>
       </section>

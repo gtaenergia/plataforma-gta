@@ -222,7 +222,8 @@ os dois ligam juntos.
   administrador vê, no rodapé do formulário, quantos pedidos houve no mês e uma
   estimativa do gasto.
 - **Limites:** 20 redações/alterações por pessoa por hora; 40 alterações por
-  proposta; anexos em PDF ou imagem, até 4 MB cada e 10 por proposta.
+  proposta; anexos em PDF ou imagem, até 4 MB cada e 10 por proposta, somando
+  os do formulário e os enviados junto com os pedidos de alteração.
 - **Anexos:** vão para a Files API da Anthropic e expiram em 90 dias. Depois
   disso, as alterações seguem sem os arquivos (o texto já traz o que se tirou
   deles) e a leitura da fatura usa só a descrição, com um aviso; para usar os

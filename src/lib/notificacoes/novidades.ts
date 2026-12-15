@@ -28,6 +28,14 @@ export interface Novidade {
 
 export const NOVIDADES: Novidade[] = [
   {
+    slug: "proposta-ia-anexo-na-alteracao-2026-12",
+    titulo: "Proposta com IA: arquivos no pedido de alteração",
+    mensagem:
+      "Na tela de alterações da Proposta com IA, o pedido agora pode levar arquivos: use o botão Anexar arquivo para enviar fotos, plantas ou PDFs junto com o que precisa mudar. O arquivo é considerado nessa alteração e nas seguintes, e aparece na conversa ao lado do pedido. O limite continua de 10 anexos por proposta, somando os do formulário.",
+    link: "/nova/proposta-ia",
+    disponivel: propostaIaHabilitada,
+  },
+  {
     slug: "proposta-ia-configurador-2026-12",
     titulo: "Proposta com IA: serviços com configurador",
     mensagem:

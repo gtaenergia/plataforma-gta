@@ -19,7 +19,7 @@ import { ANEXO_MAX_BYTES, ANEXO_MAX_QTD, MAX_CARACTERES_DESCRICAO } from "@/lib/
 import { formularioSchema, lerDados, preparoSchema, type AnexoProposta } from "@/lib/proposta-ia/estado";
 import { LeitorDocx } from "./LeitorDocx";
 import { ResumoDoPreparo } from "./ResumoDoPreparo";
-import { buscarProposta, gerarPropostaFinal, urlPrevia } from "./acoes";
+import { buscarProposta, enviarAnexo, gerarPropostaFinal, urlPrevia } from "./acoes";
 
 /** O engenheiro que o molde já trazia fixo: continua sendo o padrão. */
 const ENGENHEIRO_PADRAO = "Tito Alves Pereira";
@@ -165,19 +165,11 @@ export function PropostaIaFormulario({ propostaId }: { propostaId?: string }) {
         setErro(`No máximo ${ANEXO_MAX_QTD} anexos por proposta.`);
         break;
       }
-      if (arquivo.size > ANEXO_MAX_BYTES) {
-        setErro(`“${arquivo.name}” passa de ${ANEXO_MAX_BYTES / 1024 / 1024} MB. Reduza o tamanho e tente de novo.`);
-        continue;
-      }
       setEnviandoAnexo(arquivo.name);
       try {
-        const corpo = new FormData();
-        corpo.append("arquivo", arquivo);
-        const res = await fetch("/api/proposta-ia/anexos", { method: "POST", body: corpo });
-        const d = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(d.error ?? "Falha ao enviar o anexo.");
+        const anexo = await enviarAnexo(arquivo);
         edicao.marcarEditado();
-        setAnexos((a) => [...a, d.anexo as AnexoProposta]);
+        setAnexos((a) => [...a, anexo]);
       } catch (e) {
         setErro(e instanceof Error ? `${arquivo.name}: ${e.message}` : "Falha ao enviar o anexo.");
       }

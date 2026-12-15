@@ -1,7 +1,19 @@
 "use client";
 
 import { SERVICO_IA, type Proposta } from "@/lib/propostas/types";
-import { montarFormData, type DadosPropostaIa } from "@/lib/proposta-ia/estado";
+import { ANEXO_MAX_BYTES } from "@/lib/proposta-ia/config";
+import { montarFormData, type AnexoProposta, type DadosPropostaIa } from "@/lib/proposta-ia/estado";
+
+/** Envia um arquivo (PDF ou imagem) para a leitura e devolve o anexo, pronto para ir no pedido. */
+export async function enviarAnexo(arquivo: File): Promise<AnexoProposta> {
+  if (arquivo.size > ANEXO_MAX_BYTES) throw new Error(`passa de ${ANEXO_MAX_BYTES / 1024 / 1024} MB. Reduza o tamanho e tente de novo.`);
+  const corpo = new FormData();
+  corpo.append("arquivo", arquivo);
+  const res = await fetch("/api/proposta-ia/anexos", { method: "POST", body: corpo });
+  const d = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(d.error ?? "Falha ao enviar o anexo.");
+  return d.anexo as AnexoProposta;
+}
 
 /** Lê a proposta do histórico. */
 export async function buscarProposta(id: string): Promise<Proposta> {

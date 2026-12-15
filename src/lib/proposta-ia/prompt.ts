@@ -66,8 +66,9 @@ export function mensagemInicial(f: FormularioProposta): string {
 }
 
 /** Um pedido de alteração, com o total vigente para o modelo não perder a referência. */
-export function mensagemDeAlteracao(pedido: string, totalVigente: number): string {
-  return `Valor total vigente: ${formatBRL(totalVigente)}.\n\n<pedido>\n${pedido}\n</pedido>`;
+export function mensagemDeAlteracao(pedido: string, totalVigente: number, anexos: string[] = []): string {
+  const arquivos = anexos.length ? `\nArquivos enviados com este pedido: ${anexos.join("; ")}.` : "";
+  return `Valor total vigente: ${formatBRL(totalVigente)}.${arquivos}\n\n<pedido>\n${pedido}\n</pedido>`;
 }
 
 /** O texto da proposta como volta ao modelo no histórico (a resposta dele, sem o raciocínio). */
