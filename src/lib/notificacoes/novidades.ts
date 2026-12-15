@@ -28,6 +28,14 @@ export interface Novidade {
 
 export const NOVIDADES: Novidade[] = [
   {
+    slug: "assistente-acesso-e-tarefas-2026-12",
+    titulo: "Assistente: mais dados e criação de tarefas",
+    mensagem:
+      "O assistente passou a consultar o histórico do Expediente sem o limite de um mês (por exemplo, as horas do semestre), o detalhe de cada tarefa (comentários, metas e horas gastas), as tarefas e os contatos do CRM, os orçamentos em Aprovações e a equipe. Cada pessoa continua vendo pelo assistente só o que vê nas telas; o Financeiro segue de fora. Ele também prepara tarefas: peça, por exemplo, \"crie uma tarefa para revisar o memorial até sexta\", confira o cartão e clique em Criar tarefa. A tarefa só é criada com esse clique.",
+    link: "/tarefas",
+    disponivel: assistenteHabilitado,
+  },
+  {
     slug: "proposta-em-pdf-2026-12",
     titulo: "Proposta em PDF",
     mensagem:

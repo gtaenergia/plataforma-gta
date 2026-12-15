@@ -103,7 +103,13 @@ export async function POST(req: Request) {
     );
   }
 
-  const quem = { email: me.email, nome: me.name, admin: me.role === "admin", podeVerEquipe: await temPermissao(me, "tracker.ver_equipe") };
+  const quem = {
+    email: me.email,
+    nome: me.name,
+    admin: me.role === "admin",
+    podeVerEquipe: await temPermissao(me, "tracker.ver_equipe"),
+    verFinanceiro: await temPermissao(me, "financeiro.ver"),
+  };
   const registro = await uso.iniciar(me.email);
   const codificador = new TextEncoder();
 

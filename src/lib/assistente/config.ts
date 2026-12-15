@@ -1,7 +1,8 @@
 /**
  * O assistente da plataforma: um chat que responde perguntas sobre o que está
- * dentro dela (tarefas, expediente, CRM, propostas, fornecedores, preços) e
- * sobre como usar cada parte. Só consulta — não grava nada.
+ * dentro dela (tarefas, expediente, CRM, propostas, aprovações, equipe,
+ * fornecedores, preços) e sobre como usar cada parte. Não grava nada sozinho:
+ * a única ação, criar tarefa, vira um cartão que a pessoa confirma na tela.
  *
  * Fica DORMENTE até existir a chave da API da Anthropic no ambiente
  * (`ANTHROPIC_API_KEY`): sem ela o botão nem aparece. A chave mora só no

@@ -15,7 +15,7 @@ import { INSTRUCOES } from "@/lib/assistente/prompt";
  * temporário.
  */
 
-const PAULO = { email: "paulo@gta.com", nome: "Paulo Souza", admin: false, podeVerEquipe: false };
+const PAULO = { email: "paulo@gta.com", nome: "Paulo Souza", admin: false, podeVerEquipe: false, verFinanceiro: false };
 const AGORA = new Date("2026-10-08T15:00:00.000Z");
 const USO = { input_tokens: 100, output_tokens: 20, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
 
@@ -96,12 +96,14 @@ describe("responder", () => {
     expect(p.system[0]).toEqual({ type: "text", text: INSTRUCOES, cache_control: { type: "ephemeral" } });
     expect(p.system[1].text).toContain("Hoje é quinta-feira, 08/10/2026");
     expect(p.system[1].text).toContain("Paulo Souza");
+    expect(p.system[1].text).toContain("não vê custo, fator nem margem");
     expect(p.system[1]).not.toHaveProperty("cache_control");
     expect(INSTRUCOES).not.toMatch(/2026|Paulo/);
 
     expect(p.tools.map((t: { name: string }) => t.name)).toEqual([
-      "consultar_tarefas", "consultar_expediente", "consultar_negociacoes", "consultar_clientes", "consultar_propostas",
-      "consultar_fornecedores", "consultar_precos_de_materiais",
+      "consultar_tarefas", "consultar_tarefa", "consultar_expediente", "consultar_negociacoes", "consultar_tarefas_do_crm", "consultar_clientes",
+      "consultar_contatos", "consultar_propostas", "consultar_aprovacoes", "consultar_equipe", "consultar_fornecedores", "consultar_precos_de_materiais",
+      "criar_tarefa",
     ]);
     expect(p.tools.every((t: { eager_input_streaming?: boolean }) => t.eager_input_streaming === true)).toBe(true);
     expect(p.messages).toEqual([{ role: "user", content: "Bom dia" }]);
@@ -169,6 +171,27 @@ describe("responder", () => {
     // Paulo não acompanha a equipe: as metas dos outros não saem, nem pedindo "todos".
     expect(await erroDe("consultar_expediente", { pessoa: "todos" })).toMatch(/^Sem permissão/);
     expect(await erroDe("consultar_tarefas", { responsavel: "Fulano Inexistente" })).toMatch(/Não há ninguém chamado "Fulano Inexistente".*Paulo Souza/);
+  });
+
+  it("criar_tarefa: a tela recebe o cartão, o modelo lê que nada foi gravado, e nenhuma tarefa nasce", async () => {
+    const { getTaskStore } = await import("@/lib/tasks/store");
+    const antes = (await getTaskStore().list()).length;
+    const { cliente, pedidos } = clienteCom([
+      consulta("criar_tarefa", { titulo: "Revisar o memorial", prazo: "2026-10-09" }),
+      texto("Preparei a tarefa: confira e clique em Criar tarefa."),
+    ]);
+    const { eventos, escrito } = await rodar(cliente, "Crie uma tarefa para eu revisar o memorial até sexta");
+    expect(eventos.map((e) => e.tipo)).toEqual(["consulta", "cartao", "texto", "fim"]);
+    expect(eventos[0]).toEqual({ tipo: "consulta", rotulo: "Preparando a tarefa…" });
+    const { cartao } = eventos[1] as Extract<Evento, { tipo: "cartao" }>;
+    expect(cartao).toMatchObject({ tipo: "tarefa", titulo: "Revisar o memorial", dados: { responsavel: PAULO.email, prazoOperacional: "2026-10-09" } });
+    expect(escrito).toBe("Preparei a tarefa: confira e clique em Criar tarefa.");
+
+    const [r] = pedidos[1].messages[2].content;
+    expect(r.is_error).toBeUndefined();
+    // O modelo não recebe o cartão em JSON: recebe o aviso, com todas as letras, de que a tarefa ainda não existe.
+    expect(r.content).toMatch(/^O cartão da tarefa "Revisar o memorial" está na tela.*AINDA NÃO EXISTE/);
+    expect((await getTaskStore().list()).length).toBe(antes);
   });
 
   it("o nome da ferramenta com a caixa trocada é aceito", async () => {

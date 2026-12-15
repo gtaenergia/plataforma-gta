@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { MessageCircle, RotateCcw, SendHorizontal, Square, X } from "lucide-react";
+import { CheckCircle2, ListPlus, MessageCircle, RotateCcw, SendHorizontal, Square, X } from "lucide-react";
+import type { CartaoDeTarefa } from "@/lib/assistente/ferramentas";
 import { segmentar, type Trecho } from "@/lib/assistente/formato";
 
 /**
@@ -13,26 +14,58 @@ import { segmentar, type Trecho } from "@/lib/assistente/formato";
  * A resposta chega aos pedaços — um evento JSON por linha — e é escrita
  * conforme chega. O texto do assistente nunca entra como HTML: passa por
  * `segmentar`, que só reconhece parágrafo, lista, negrito e link interno.
+ *
+ * A tarefa que o assistente prepara chega como um cartão. Ele não grava nada:
+ * quem cria é o botão Criar tarefa, pelo mesmo `POST /api/tarefas` do
+ * formulário, com a sessão de quem clica.
  */
+
+type EstadoDoCartao = "pendente" | "criando" | "criada" | "cancelada";
+interface CartaoNaTela extends CartaoDeTarefa {
+  estado: EstadoDoCartao;
+  /** A página da tarefa, depois de criada. */
+  link?: string;
+  erro?: string;
+}
 
 interface Mensagem {
   papel: "usuario" | "assistente";
   texto: string;
+  cartoes?: CartaoNaTela[];
 }
 
 type EventoDoServidor =
   | { tipo: "texto"; texto: string }
   | { tipo: "consulta"; rotulo: string }
+  | { tipo: "cartao"; cartao: CartaoDeTarefa }
   | { tipo: "descartar"; caracteres: number }
   | { tipo: "erro"; mensagem: string }
   | { tipo: "fim" };
 
 const SUGESTOES = [
   "Quais tarefas estão atrasadas?",
-  "Quanto apontei de horas esta semana?",
+  "Quanto apontei de horas este mês?",
+  "Quais orçamentos aguardam aprovação?",
   "Como lanço horas em um dia anterior?",
-  "Quais negociações estão em aberto?",
 ];
+
+/**
+ * O que vai ao servidor: só texto. O que a pessoa fez em cada cartão entra como
+ * uma linha entre colchetes, para o assistente saber, na pergunta seguinte, se
+ * a tarefa foi criada ou cancelada.
+ */
+function paraEnvio(mensagens: Mensagem[]): { papel: Mensagem["papel"]; texto: string }[] {
+  return mensagens.map((m) => {
+    const notas = (m.cartoes ?? []).map((c) =>
+      c.estado === "criada"
+        ? `[Tarefa criada pela pessoa: "${c.titulo}" — ${c.link ?? "/tarefas"}]`
+        : c.estado === "cancelada"
+          ? `[Tarefa cancelada pela pessoa: "${c.titulo}"]`
+          : `[Tarefa preparada, ainda não confirmada pela pessoa: "${c.titulo}"]`,
+    );
+    return { papel: m.papel, texto: [m.texto, ...notas].filter(Boolean).join("\n\n") };
+  });
+}
 
 const PREFIXO = "gta-assistente";
 const telaLarga = () => typeof window !== "undefined" && window.matchMedia("(min-width: 640px)").matches;
@@ -58,7 +91,14 @@ export function AssistenteChat({ chave, primeiroNome }: { chave: string; primeir
   useEffect(() => {
     try {
       const salvo = JSON.parse(sessionStorage.getItem(armazenamento) ?? "null") as { aberto?: boolean; mensagens?: Mensagem[] } | null;
-      if (Array.isArray(salvo?.mensagens)) setMensagens(salvo.mensagens.filter((m) => m && typeof m.texto === "string" && m.texto));
+      if (Array.isArray(salvo?.mensagens)) {
+        setMensagens(
+          salvo.mensagens
+            .filter((m) => m && typeof m.texto === "string" && (m.texto || m.cartoes?.length))
+            // Um "Criando…" interrompido por recarregamento volta a esperar o clique: a tela não sabe se chegou ao servidor.
+            .map((m) => (m.cartoes ? { ...m, cartoes: m.cartoes.map((c) => (c.estado === "criando" ? { ...c, estado: "pendente" as const } : c)) } : m)),
+        );
+      }
       if (salvo?.aberto) setAberto(true);
     } catch {
       // Armazenamento indisponível ou corrompido: começa do zero.
@@ -96,7 +136,9 @@ export function AssistenteChat({ chave, primeiroNome }: { chave: string; primeir
     if (!pergunta || respondendo) return;
     const historico: Mensagem[] = [...base, { papel: "usuario", texto: pergunta }];
     let resposta = "";
-    const desenhar = () => setMensagens(resposta ? [...historico, { papel: "assistente", texto: resposta }] : historico);
+    const cartoes: CartaoNaTela[] = [];
+    const desenhar = () =>
+      setMensagens(resposta || cartoes.length ? [...historico, { papel: "assistente", texto: resposta, ...(cartoes.length ? { cartoes: [...cartoes] } : {}) }] : historico);
 
     setMensagens(historico);
     setRascunho("");
@@ -110,7 +152,7 @@ export function AssistenteChat({ chave, primeiroNome }: { chave: string; primeir
       const res = await fetch("/api/assistente", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mensagens: historico }),
+        body: JSON.stringify({ mensagens: paraEnvio(historico) }),
         signal: controle.signal,
       });
       if (!res.ok || !res.body) {
@@ -135,6 +177,9 @@ export function AssistenteChat({ chave, primeiroNome }: { chave: string; primeir
             desenhar();
           } else if (evento.tipo === "consulta") {
             setSituacao(evento.rotulo);
+          } else if (evento.tipo === "cartao") {
+            cartoes.push({ ...evento.cartao, estado: "pendente" });
+            desenhar();
           } else if (evento.tipo === "descartar") {
             resposta = evento.caracteres > 0 ? resposta.slice(0, -evento.caracteres) : resposta;
             desenhar();
@@ -152,6 +197,29 @@ export function AssistenteChat({ chave, primeiroNome }: { chave: string; primeir
       cancelar.current = null;
       setRespondendo(false);
       setSituacao(null);
+    }
+  }
+
+  function mudarCartao(chave: string, mudanca: Partial<CartaoNaTela>) {
+    setMensagens((atual) =>
+      atual.map((m) => (m.cartoes?.some((c) => c.chave === chave) ? { ...m, cartoes: m.cartoes.map((c) => (c.chave === chave ? { ...c, ...mudanca } : c)) } : m)),
+    );
+  }
+
+  async function criarTarefa(cartao: CartaoNaTela) {
+    if (cartao.estado !== "pendente") return;
+    mudarCartao(cartao.chave, { estado: "criando", erro: undefined });
+    try {
+      const res = await fetch("/api/tarefas", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(cartao.dados),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.task?.id) throw new Error(data.error ?? "Não foi possível criar a tarefa. Tente de novo.");
+      mudarCartao(cartao.chave, { estado: "criada", link: `/tarefas/${data.task.id}` });
+    } catch (e) {
+      mudarCartao(cartao.chave, { estado: "pendente", erro: e instanceof Error ? e.message : "Não foi possível criar a tarefa. Tente de novo." });
     }
   }
 
@@ -208,8 +276,9 @@ export function AssistenteChat({ chave, primeiroNome }: { chave: string; primeir
             {mensagens.length === 0 ? (
               <div className="space-y-3">
                 <p className="text-sm text-slate-700 dark:text-slate-300">
-                  Olá{primeiroNome ? `, ${primeiroNome}` : ""}. Posso consultar tarefas, metas e horas do Expediente, negociações, clientes,
-                  propostas, fornecedores e preços de materiais, e explicar como usar a plataforma.
+                  Olá{primeiroNome ? `, ${primeiroNome}` : ""}. Posso consultar tarefas, metas e horas do Expediente, o CRM, propostas,
+                  aprovações, a equipe, fornecedores e preços de materiais, preparar tarefas para você confirmar e explicar como usar a
+                  plataforma.
                 </p>
                 <ul className="space-y-2">
                   {SUGESTOES.map((s) => (
@@ -233,10 +302,23 @@ export function AssistenteChat({ chave, primeiroNome }: { chave: string; primeir
                     <p className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-sm bg-gta-indigo px-3 py-2 text-sm text-white">{m.texto}</p>
                   </div>
                 ) : (
-                  <div key={i} className="flex justify-start">
-                    <div className="max-w-[92%] break-words rounded-2xl rounded-bl-sm bg-slate-100 px-3 py-2 text-sm text-slate-800 dark:bg-slate-800 dark:text-slate-100">
-                      <Resposta texto={m.texto} aoSeguirLink={() => !telaLarga() && setAberto(false)} />
-                    </div>
+                  <div key={i} className="flex flex-col items-start gap-2">
+                    {m.texto && (
+                      <div className="max-w-[92%] break-words rounded-2xl rounded-bl-sm bg-slate-100 px-3 py-2 text-sm text-slate-800 dark:bg-slate-800 dark:text-slate-100">
+                        <Resposta texto={m.texto} aoSeguirLink={() => !telaLarga() && setAberto(false)} />
+                      </div>
+                    )}
+                    {m.cartoes?.map((c) => (
+                      <CartaoTarefa
+                        key={c.chave}
+                        cartao={c}
+                        // Enquanto a resposta chega, a conversa é redesenhada a partir de uma cópia: um clique agora se perderia.
+                        bloqueado={respondendo}
+                        aoCriar={() => criarTarefa(c)}
+                        aoCancelar={() => mudarCartao(c.chave, { estado: "cancelada", erro: undefined })}
+                        aoSeguirLink={() => !telaLarga() && setAberto(false)}
+                      />
+                    ))}
                   </div>
                 ),
               )
@@ -303,7 +385,7 @@ export function AssistenteChat({ chave, primeiroNome }: { chave: string; primeir
               )}
             </div>
             <p className="mt-2 text-xs text-slate-600 dark:text-slate-400">
-              O assistente só consulta e pode errar: confira o que for importante na tela correspondente.
+              O assistente pode errar: confira o que for importante na tela correspondente.
             </p>
           </form>
         </section>
@@ -321,6 +403,71 @@ export function AssistenteChat({ chave, primeiroNome }: { chave: string; primeir
       >
         {aberto ? <X className="h-6 w-6" aria-hidden /> : <MessageCircle className="h-6 w-6" aria-hidden />}
       </button>
+    </div>
+  );
+}
+
+/** A tarefa preparada pelo assistente: só existe depois do clique em Criar tarefa. */
+function CartaoTarefa({
+  cartao,
+  bloqueado,
+  aoCriar,
+  aoCancelar,
+  aoSeguirLink,
+}: {
+  cartao: CartaoNaTela;
+  bloqueado: boolean;
+  aoCriar: () => void;
+  aoCancelar: () => void;
+  aoSeguirLink: () => void;
+}) {
+  const { estado } = cartao;
+  return (
+    <div
+      className={`w-[92%] rounded-xl border bg-white p-3 text-sm shadow-sm dark:bg-slate-900 ${
+        estado === "criada" ? "border-green-300 dark:border-green-800" : "border-slate-200 dark:border-slate-700"
+      } ${estado === "cancelada" ? "opacity-60" : ""}`}
+    >
+      <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400">
+        <ListPlus className="h-3.5 w-3.5" aria-hidden /> Nova tarefa
+      </p>
+      <p className="mt-1 font-semibold text-slate-900 dark:text-slate-100">{cartao.titulo}</p>
+      <dl className="mt-2 space-y-1">
+        {cartao.linhas.map((l) => (
+          <div key={l.rotulo} className="flex gap-2">
+            <dt className="w-28 shrink-0 text-slate-600 dark:text-slate-400">{l.rotulo}</dt>
+            <dd className="min-w-0 whitespace-pre-wrap break-words text-slate-800 dark:text-slate-200">{l.valor}</dd>
+          </div>
+        ))}
+      </dl>
+
+      {cartao.erro && (
+        <p role="alert" className="mt-2 text-xs text-red-700 dark:text-red-300">
+          {cartao.erro}
+        </p>
+      )}
+
+      {estado === "criada" ? (
+        <p className="mt-3 flex items-center gap-1.5 text-sm font-medium text-green-700 dark:text-green-400">
+          <CheckCircle2 className="h-4 w-4" aria-hidden /> Tarefa criada.
+          {cartao.link && (
+            <Link href={cartao.link} onClick={aoSeguirLink} className="ml-1 text-gta-indigo underline underline-offset-2 hover:no-underline dark:text-indigo-300">
+              Abrir a tarefa
+            </Link>
+          )}
+        </p>
+      ) : estado === "cancelada" ? (
+        <p className="mt-3 text-sm text-slate-600 dark:text-slate-400">Cancelada.</p>
+      ) : (
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button type="button" className="btn-primary h-9 !px-3 text-sm" onClick={aoCriar} disabled={bloqueado || estado === "criando"}>
+            {estado === "criando" ? "Criando…" : "Criar tarefa"}
+          </button>
+          <button type="button" className="btn-secondary h-9 !px-3 text-sm" onClick={aoCancelar} disabled={bloqueado || estado === "criando"}>
+            Cancelar
+          </button>
+        </div>
+      )}
     </div>
   );
 }

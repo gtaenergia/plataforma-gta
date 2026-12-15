@@ -1,37 +1,59 @@
+import { randomUUID } from "node:crypto";
 import type Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
-import { fmtDiaMes, somarDias } from "@/lib/capacidade/datas";
+import { diasEntre, fmtDiaMes, somarDias } from "@/lib/capacidade/datas";
+import { cargos } from "@/lib/cargos/store";
 import { getClienteStore } from "@/lib/clientes/store";
+import { getContatoStore } from "@/lib/crm/contatos-store";
+import { clienteDaTarefa } from "@/lib/crm/followups";
 import { cidadeUf } from "@/lib/clientes/types";
 import { getFunilStore } from "@/lib/crm/funis-store";
 import { getNegociacaoStore } from "@/lib/crm/negociacoes-store";
-import { SITUACAO_LABEL, valorDaNegociacao } from "@/lib/crm/types";
+import { getTarefaCrmStore } from "@/lib/crm/tarefas-store";
+import { SITUACAO_LABEL, TIPO_TAREFA_LABEL, valorDaNegociacao, type Negociacao } from "@/lib/crm/types";
+import { historicoDeMetasDaTarefa } from "@/lib/expediente/historico-tarefa";
 import { diaEmSaoPaulo, limitesDoDia, segundaDe } from "@/lib/expediente/regras";
 import { getExpedienteStore } from "@/lib/expediente/store";
 import { ehYmdReal, estaEncerrado, fimDaMeta, statusMetaLabel } from "@/lib/expediente/types";
 import { formatBRL } from "@/lib/format";
 import { getFornecedorStore } from "@/lib/fornecedores/store";
+import { getOrcamentoStore, redigirOrcamento } from "@/lib/orcamentos/store";
+import { estacaoLabel, type Estacao } from "@/lib/orcamentos/types";
 import { getPrecos } from "@/lib/precos/store";
 import { getPropostaStore } from "@/lib/propostas/store";
 import { rotuloDoServico, statusPropostaLabel } from "@/lib/propostas/types";
 import { getTaskStore } from "@/lib/tasks/store";
-import { prioridadeLabel, statusLabel, trabalhoEntregue, type Task } from "@/lib/tasks/types";
+import { CATEGORIAS_PADRAO_TAREFA, createTaskSchema, prioridadeLabel, statusLabel, trabalhoEntregue, type Task } from "@/lib/tasks/types";
 import { statusAberto } from "@/lib/tasks/verificacao";
 import { getTrackerStore } from "@/lib/tracker/store";
 import { duracaoMin, formatarDuracao } from "@/lib/tracker/types";
 import { equipeComDesativados, nomesDaEquipe } from "@/lib/users/diretorio";
+import { users } from "@/lib/users/store";
 import { getService } from "@/services/registry";
 
 /**
- * As consultas que o assistente pode fazer. Todas só LEEM, e cada uma aplica a
+ * O que o assistente pode fazer. As consultas só LEEM, e cada uma aplica a
  * mesma regra de acesso da tela correspondente: o que a pessoa não vê na
- * plataforma, o assistente também não vê por ela.
+ * plataforma, o assistente também não vê por ela. O administrador tem todas as
+ * permissões, então vê tudo o que as consultas oferecem.
  *
- * - Tarefas, negociações, clientes, propostas, fornecedores e preços são abertos
- *   a quem está autenticado, como as telas.
+ * - Tarefas, CRM (negociações, tarefas, contatos, clientes), propostas,
+ *   aprovações, equipe, fornecedores e preços são abertos a quem está
+ *   autenticado, como as telas.
  * - Expediente: as próprias metas e horas, sempre; as de outra pessoa, só com
- *   `tracker.ver_equipe` (a régua de `GET /api/expediente`).
- * - O Financeiro fica de fora: não há ferramenta para ele.
+ *   `tracker.ver_equipe` (a régua de `GET /api/expediente`). Vale também para
+ *   as metas que aparecem no detalhe de uma tarefa.
+ * - Aprovações: custo, fator e margem do orçamento externo só com
+ *   `financeiro.ver` (a régua de `GET /api/orcamentos`).
+ * - Ficam de fora o Financeiro (caixa, lançamentos, DRE — ele tem cadeado
+ *   próprio, que nem o administrador abre sem a marca no cadastro) e o custo
+ *   por hora das pessoas: não há ferramenta para eles.
+ *
+ * A única ação é `criar_tarefa`, e ela NÃO grava: devolve um cartão que a tela
+ * mostra para a pessoa conferir. A tarefa só nasce quando ela clica em Criar
+ * tarefa — pelo mesmo `POST /api/tarefas` do formulário, com a sessão dela.
+ * Assim um texto lido nos dados (um título, uma observação) nunca cria nada
+ * sozinho.
  *
  * O resultado é enxuto de propósito — só o que responde à pergunta, com um teto
  * de linhas: cada linha devolvida é texto que o modelo lê, e paga-se por ele.
@@ -42,6 +64,36 @@ export interface Quem {
   nome: string;
   admin: boolean;
   podeVerEquipe: boolean;
+  /** `financeiro.ver`: custo, markup e margem dos orçamentos. */
+  verFinanceiro: boolean;
+}
+
+/** Uma linha do cartão de confirmação: "Responsável — Tiago Mendes". */
+export interface LinhaDoCartao {
+  rotulo: string;
+  valor: string;
+}
+
+/** A tarefa preparada pelo assistente, à espera do clique da pessoa. */
+export interface CartaoDeTarefa {
+  tipo: "tarefa";
+  /** Identifica o cartão na conversa. */
+  chave: string;
+  titulo: string;
+  linhas: LinhaDoCartao[];
+  /** O corpo que a tela manda a `POST /api/tarefas` quando a pessoa confirma. */
+  dados: z.infer<typeof createTaskSchema>;
+}
+
+/**
+ * O resultado de uma ação: o cartão vai para a tela, e o modelo lê só
+ * `paraOModelo` — que diz, com todas as letras, que nada foi gravado ainda.
+ */
+export class CartaoParaConfirmar {
+  constructor(
+    readonly cartao: CartaoDeTarefa,
+    readonly paraOModelo: string,
+  ) {}
 }
 
 /** Recusa que o modelo deve ler e explicar à pessoa (permissão, filtro que não bate). */
@@ -53,6 +105,13 @@ export interface Ferramenta {
   rotulo: string;
   esquema: z.ZodTypeAny;
   executar(entrada: never, quem: Quem, agora: Date): Promise<unknown>;
+}
+
+/** Corta texto livre longo: cada caractere devolvido é lido (e pago) pelo modelo. */
+function resumir(t: string | undefined, max = 400): string | undefined {
+  const limpo = (t ?? "").trim();
+  if (!limpo) return undefined;
+  return limpo.length > max ? `${limpo.slice(0, max)}…` : limpo;
 }
 
 // ------------------------------------------------------------------ comuns
@@ -211,7 +270,31 @@ const tarefas: Ferramenta = {
 
 const ymd = z.string().refine(ehYmdReal, "Use o formato aaaa-mm-dd").optional();
 const entradaExpediente = z.object({ pessoa: texto, desde: ymd, ate: ymd });
-const MAX_DIAS = 31;
+/**
+ * Teto do período: três anos. Não é regra de acesso — é só para um pedido
+ * descuidado não varrer a base inteira. Até um mês as horas vêm dia a dia;
+ * até três meses, semana a semana; acima disso, mês a mês (ver `agrupar`).
+ */
+const MAX_DIAS = 3 * 366;
+const ATE_UM_MES = 31;
+const ATE_TRES_MESES = 92;
+/** Metas listadas por pessoa num período longo; as demais entram só na contagem. */
+const METAS_POR_PESSOA = 40;
+const METAS_POR_PESSOA_NA_EQUIPE = 15;
+
+const MES_CURTO = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
+/** A que fatia do período o dia pertence: o próprio dia, a semana (pela segunda-feira) ou o mês. */
+function fatiaDoDia(dia: string, por: "dia" | "semana" | "mes"): string {
+  return por === "dia" ? dia : por === "semana" ? segundaDe(dia) : dia.slice(0, 7);
+}
+function rotuloDaFatia(chave: string, por: "dia" | "semana" | "mes", desde: string, ate: string, ano: string): string {
+  if (por === "dia") return rotuloDia(chave);
+  if (por === "mes") return `${MES_CURTO[Number(chave.slice(5, 7)) - 1]}/${chave.slice(0, 4)}`;
+  // A primeira e a última semana podem estar cortadas pelo período pedido.
+  const inicio = chave < desde ? desde : chave;
+  const domingo = somarDias(chave, 6);
+  return `${dataBr(inicio, ano)} a ${dataBr(domingo > ate ? ate : domingo, ano)}`;
+}
 
 const expediente: Ferramenta = {
   rotulo: "Consultando o expediente…",
@@ -219,14 +302,14 @@ const expediente: Ferramenta = {
   definicao: {
     name: "consultar_expediente",
     description:
-      "Metas do dia e horas apontadas no Expediente, por pessoa, num período: o resultado de cada meta (Completo, Parcial, Não realizado, Pendente), as horas por dia, por tarefa e por cliente, e se o expediente de cada dia foi encerrado. Use para \"quanto apontei esta semana\", \"o que a equipe fez ontem\", \"quais metas ficaram pendentes\". As metas e horas de outras pessoas só aparecem para quem acompanha a equipe.",
+      "Metas do dia e horas apontadas no Expediente, por pessoa, num período: o resultado de cada meta (Completo, Parcial, Não realizado, Pendente), as horas por dia, por tarefa e por cliente, e se o expediente de cada dia foi encerrado. Use para \"quanto apontei esta semana\", \"o que a equipe fez ontem\", \"quais metas ficaram pendentes\", \"quantas horas o Fulano trabalhou no semestre\". As metas e horas de outras pessoas só aparecem para quem acompanha a equipe.",
     eager_input_streaming: true,
     input_schema: {
       type: "object",
       properties: {
         pessoa: { type: "string", description: "\"eu\" (padrão), o nome de uma pessoa, ou \"todos\" para a equipe inteira." },
         desde: { type: "string", description: "Primeiro dia, aaaa-mm-dd. Padrão: a segunda-feira da semana corrente." },
-        ate: { type: "string", description: `Último dia (inclusive), aaaa-mm-dd. Padrão: o domingo da mesma semana. No máximo ${MAX_DIAS} dias.` },
+        ate: { type: "string", description: "Último dia (inclusive), aaaa-mm-dd. Padrão: o domingo da mesma semana. O período pode ser longo (meses ou anos): até um mês as horas vêm por dia; até três meses, por semana; acima disso, por mês." },
       },
     },
   },
@@ -243,7 +326,10 @@ const expediente: Ferramenta = {
     const desde = e.desde ?? segundaDe(e.ate ?? hoje);
     const ate = e.ate ?? somarDias(desde, 6);
     if (ate < desde) throw new ErroDeConsulta("O último dia do período vem antes do primeiro.");
-    if (somarDias(desde, MAX_DIAS - 1) < ate) throw new ErroDeConsulta(`O período passa de ${MAX_DIAS} dias. Consulte um intervalo menor.`);
+    if (somarDias(desde, MAX_DIAS - 1) < ate) throw new ErroDeConsulta("O período passa de três anos. Consulte um intervalo menor.");
+    const extensao = diasEntre(desde, ate) + 1;
+    const por = extensao <= ATE_UM_MES ? "dia" : extensao <= ATE_TRES_MESES ? "semana" : "mes";
+    const tetoDeMetas = alvo === "todos" ? METAS_POR_PESSOA_NA_EQUIPE : METAS_POR_PESSOA;
 
     const usuarioEmail = alvo === "todos" ? undefined : alvo.email;
     const fimExclusivo = somarDias(ate, 1);
@@ -277,27 +363,49 @@ const expediente: Ferramenta = {
           for (const l of meus) mapa.set(chave(l), (mapa.get(chave(l)) ?? 0) + duracaoMin(l, agora));
           return [...mapa.entries()].filter(([, min]) => min > 0).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([k, min]) => ({ nome: k, horas: formatarDuracao(min) }));
         };
-        const diasComDado = [...new Set([...meus.map((l) => diaEmSaoPaulo(l.inicio)), ...dias.filter((d) => mesmoEmail(d.usuarioEmail, email)).map((d) => d.dia)])].sort();
+        const meusDias = dias.filter((d) => mesmoEmail(d.usuarioEmail, email));
+        const diasComDado = [...new Set([...meus.map((l) => diaEmSaoPaulo(l.inicio)), ...meusDias.map((d) => d.dia)])].sort();
         const total = minutosDe(() => true);
+
+        // Em ordem de data; num período longo, só as mais recentes — a contagem por resultado cobre todas.
+        const minhasMetas = metas.filter((m) => mesmoEmail(m.usuarioEmail, email)).sort((a, b) => (a.dia < b.dia ? -1 : a.dia > b.dia ? 1 : 0));
+        const listadas = minhasMetas.slice(-tetoDeMetas);
+        const resumo = new Map<string, number>();
+        for (const m of minhasMetas) resumo.set(statusMetaLabel(m.status), (resumo.get(statusMetaLabel(m.status)) ?? 0) + 1);
+
+        const fatias = [...new Set(diasComDado.map((d) => fatiaDoDia(d, por)))];
+        const porFatia = fatias.map((chave) => {
+          const doDia = (dia: string) => fatiaDoDia(dia, por) === chave;
+          const horas = formatarDuracao(minutosDe((l) => doDia(diaEmSaoPaulo(l.inicio))));
+          if (por === "dia") return { dia: rotuloDia(chave), horas, expediente_encerrado: estaEncerrado(meusDias.find((d) => d.dia === chave)) };
+          return {
+            periodo: rotuloDaFatia(chave, por, desde, ate, ano),
+            horas,
+            dias_com_registro: diasComDado.filter(doDia).length,
+            expedientes_encerrados: meusDias.filter((d) => doDia(d.dia) && estaEncerrado(d)).length,
+          };
+        });
+
         return {
           pessoa: nome(email) ?? email,
           total_de_horas: formatarDuracao(total),
           minutos: total,
-          metas: metas
-            .filter((m) => mesmoEmail(m.usuarioEmail, email))
-            .map((m) => ({
-              descricao: m.descricao,
-              quando: fimDaMeta(m) > m.dia ? `${dataBr(m.dia, ano)} a ${dataBr(fimDaMeta(m), ano)}` : dataBr(m.dia, ano),
-              resultado: statusMetaLabel(m.status),
-              tarefa: (m.tarefaId && tituloDaTarefa.get(m.tarefaId)) || undefined,
-              horas_apontadas: formatarDuracao(minutosDe((l) => l.metaId === m.id)),
-              observacao: m.observacao || undefined,
-            })),
-          dias: diasComDado.map((dia) => ({
-            dia: rotuloDia(dia),
-            horas: formatarDuracao(minutosDe((l) => diaEmSaoPaulo(l.inicio) === dia)),
-            expediente_encerrado: estaEncerrado(dias.find((d) => d.dia === dia && mesmoEmail(d.usuarioEmail, email))),
+          ...(listadas.length < minhasMetas.length
+            ? {
+                metas_no_periodo: minhasMetas.length,
+                metas_por_resultado: Object.fromEntries(resumo),
+                observacao_das_metas: `Listadas só as ${listadas.length} mais recentes; a contagem por resultado cobre todas.`,
+              }
+            : {}),
+          metas: listadas.map((m) => ({
+            descricao: m.descricao,
+            quando: fimDaMeta(m) > m.dia ? `${dataBr(m.dia, ano)} a ${dataBr(fimDaMeta(m), ano)}` : dataBr(m.dia, ano),
+            resultado: statusMetaLabel(m.status),
+            tarefa: (m.tarefaId && tituloDaTarefa.get(m.tarefaId)) || undefined,
+            horas_apontadas: formatarDuracao(minutosDe((l) => l.metaId === m.id)),
+            observacao: m.observacao || undefined,
           })),
+          [por === "dia" ? "dias" : por === "semana" ? "por_semana" : "por_mes"]: porFatia,
           horas_fora_de_metas: formatarDuracao(minutosDe((l) => !l.metaId)),
           horas_por_tarefa: somar((l) => (l.tarefaId && tituloDaTarefa.get(l.tarefaId)) || "Sem tarefa"),
           horas_por_cliente: somar((l) => l.cliente || "Sem cliente"),
@@ -557,8 +665,461 @@ const precos: Ferramenta = {
   },
 };
 
+
+// ------------------------------------------------------- detalhe da tarefa
+
+const entradaTarefa = z.object({ tarefa: z.string().trim().min(1).max(300) });
+
+/** Acha UMA tarefa pelo link, pelo id ou por um trecho do título; mais de uma vira recusa com a lista. */
+function acharTarefa(todas: Task[], pedido: string): Task {
+  const id = pedido.replace(/^.*\/tarefas\//, "").replace(/[/?#].*$/, "");
+  const peloId = todas.find((t) => t.id === id);
+  if (peloId) return peloId;
+  const achadas = todas.filter((t) => contem(t.titulo, pedido));
+  const exata = achadas.filter((t) => semAcento(t.titulo) === semAcento(pedido));
+  if (achadas.length === 1) return achadas[0];
+  if (exata.length === 1) return exata[0];
+  if (achadas.length === 0) throw new ErroDeConsulta(`Nenhuma tarefa corresponde a "${pedido}". Use consultar_tarefas para procurar.`);
+  const lista = achadas.slice(0, 10).map((t) => `"${t.titulo}" (${statusLabel(t.status)}, /tarefas/${t.id})`).join("; ");
+  throw new ErroDeConsulta(`Mais de uma tarefa corresponde a "${pedido}": ${lista}${achadas.length > 10 ? "; e outras" : ""}. Pergunte qual delas, ou consulte pelo link.`);
+}
+
+const tarefa: Ferramenta = {
+  rotulo: "Abrindo a tarefa…",
+  esquema: entradaTarefa,
+  definicao: {
+    name: "consultar_tarefa",
+    description:
+      "Detalhe de UMA tarefa de Operações: descrição, comentários, prazos, estimativa, quem criou, entregou e verificou, a negociação do CRM de onde veio e as metas do Expediente vinculadas a ela, com as horas apontadas. Use para \"o que falta na tarefa X\", \"quantas horas já foram gastas na tarefa Y\", \"o que comentaram na tarefa Z\".",
+    eager_input_streaming: true,
+    input_schema: {
+      type: "object",
+      properties: {
+        tarefa: { type: "string", description: "O link devolvido por consultar_tarefas (/tarefas/...) ou um trecho do título." },
+      },
+      required: ["tarefa"],
+    },
+  },
+  async executar(e: z.infer<typeof entradaTarefa>, quem, agora) {
+    const t = acharTarefa(await getTaskStore().list(), e.tarefa);
+    const [nome, historico, negociacao] = await Promise.all([
+      nomesDaEquipe(),
+      historicoDeMetasDaTarefa(t.id, { email: quem.email, podeVerEquipe: quem.podeVerEquipe }, agora),
+      t.negociacaoId ? getNegociacaoStore().get(t.negociacaoId) : Promise.resolve(null),
+    ]);
+    const agoraSp = agoraEmSaoPaulo(agora);
+    const ano = agoraSp.slice(0, 4);
+    const quando = (iso: string) => (iso ? dataBr(diaEmSaoPaulo(iso), ano) : undefined);
+    const prazo = (data: string, hora: string) => (data ? `${dataBr(data, ano)}${hora ? `, ${hora}` : ""}` : undefined);
+    return {
+      titulo: t.titulo,
+      status: statusLabel(t.status),
+      prioridade: prioridadeLabel(t.prioridade),
+      responsavel: nome(t.responsavel) ?? (t.responsavel || "sem responsável"),
+      cliente: t.cliente || undefined,
+      categoria: t.categoria || undefined,
+      tipo_de_demanda: t.tipoDemanda || undefined,
+      demandante: t.demandante === "comercial" ? "Comercial" : t.demandante === "operacional" ? "Operacional" : undefined,
+      prazo_operacional: prazo(prazoOperacional(t), t.horaOperacional),
+      prazo_comercial: prazo(t.prazoComercial, t.horaComercial),
+      atrasada: atrasada(t, agoraSp) || undefined,
+      estimativa: t.estimativaMin ? formatarDuracao(t.estimativaMin) : undefined,
+      descricao: resumir(t.descricao, 1500),
+      criada_por: nome(t.criadoPor) ?? undefined,
+      criada_em: quando(t.criadoEm),
+      entregue: t.entregueEm ? `${quando(t.entregueEm)}${t.entreguePor ? ` por ${nome(t.entreguePor) ?? t.entreguePor}` : ""}` : undefined,
+      verificada: t.verificadaEm ? `${quando(t.verificadaEm)}${t.verificadaPor ? ` por ${nome(t.verificadaPor) ?? t.verificadaPor}` : ""}` : undefined,
+      negociacao_do_crm: negociacao ? { nome: negociacao.nome, link: `/crm/negociacoes/${negociacao.id}` } : undefined,
+      comentarios: t.comentarios.length
+        ? t.comentarios.slice(-10).map((c) => ({ autor: c.autor, em: quando(c.em), texto: resumir(c.texto, 600) }))
+        : undefined,
+      comentarios_anteriores_omitidos: t.comentarios.length > 10 ? t.comentarios.length - 10 : undefined,
+      metas_do_expediente: historico.metas.slice(0, 20).map((m) => ({
+        pessoa: m.usuarioNome,
+        quando: m.fim > m.dia ? `${dataBr(m.dia, ano)} a ${dataBr(m.fim, ano)}` : dataBr(m.dia, ano),
+        descricao: m.descricao,
+        resultado: statusMetaLabel(m.status),
+        horas: formatarDuracao(m.minutos),
+        observacao: resumir(m.observacao, 300),
+      })),
+      horas_apontadas_nas_metas: formatarDuracao(historico.totalMin),
+      metas_de_outras_pessoas_sem_acesso: historico.ocultas || undefined,
+      link: `/tarefas/${t.id}`,
+    };
+  },
+};
+
+// ------------------------------------------------------------ tarefas do CRM
+
+const entradaTarefasCrm = z.object({
+  situacao: z.enum(["abertas", "atrasadas", "hoje", "concluidas", "todas"]).optional(),
+  responsavel: texto,
+  busca: texto,
+  desde: z.string().refine(ehYmdReal, "Use o formato aaaa-mm-dd").optional(),
+  ate: z.string().refine(ehYmdReal, "Use o formato aaaa-mm-dd").optional(),
+  limite,
+});
+
+const tarefasDoCrm: Ferramenta = {
+  rotulo: "Consultando as tarefas do CRM…",
+  esquema: entradaTarefasCrm,
+  definicao: {
+    name: "consultar_tarefas_do_crm",
+    description:
+      "Compromissos comerciais do CRM (ligação, e-mail, visita, reunião, WhatsApp, follow-up): assunto, cliente, negociação, data e hora, responsável e, nos concluídos, quem fez e o que aconteceu. Use para \"quais ligações tenho hoje\", \"follow-ups atrasados\", \"o que foi combinado com o cliente X\". Não inclui as tarefas de Operações.",
+    eager_input_streaming: true,
+    input_schema: {
+      type: "object",
+      properties: {
+        situacao: {
+          type: "string",
+          enum: ["abertas", "atrasadas", "hoje", "concluidas", "todas"],
+          description: "abertas (padrão): ainda não concluídas. atrasadas: data e hora já passaram. hoje: marcadas para hoje.",
+        },
+        responsavel: { type: "string", description: "\"eu\", o nome de uma pessoa, ou \"todos\" (padrão)." },
+        busca: { type: "string", description: "Trecho do assunto, do cliente ou da negociação." },
+        desde: { type: "string", description: "Primeira data do compromisso, aaaa-mm-dd (opcional)." },
+        ate: { type: "string", description: "Última data do compromisso, aaaa-mm-dd (opcional)." },
+        limite: { type: "integer", description: `Quantas linhas devolver (padrão ${LIMITE_PADRAO}, máximo ${LIMITE_MAXIMO}).` },
+      },
+    },
+  },
+  async executar(e: z.infer<typeof entradaTarefasCrm>, quem, agora) {
+    const [todas, negociacoes, equipe] = await Promise.all([getTarefaCrmStore().list(), getNegociacaoStore().list(), pessoas()]);
+    const alvo = resolverPessoa(e.responsavel, quem, equipe, "todos");
+    const porId = new Map<string, Negociacao>(negociacoes.map((n) => [n.id, n]));
+    const agoraSp = agoraEmSaoPaulo(agora);
+    const hoje = agoraSp.slice(0, 10);
+    const ano = hoje.slice(0, 4);
+    const situacao = e.situacao ?? "abertas";
+    const vencida = (t: (typeof todas)[number]) => !t.concluida && (t.hora ? `${t.data} ${t.hora}` < agoraSp : t.data < hoje);
+
+    const filtradas = todas
+      .filter((t) =>
+        situacao === "todas" ? true
+        : situacao === "concluidas" ? t.concluida
+        : situacao === "atrasadas" ? vencida(t)
+        : situacao === "hoje" ? !t.concluida && t.data === hoje
+        : !t.concluida,
+      )
+      .filter((t) => alvo === "todos" || mesmoEmail(t.responsavel, alvo.email))
+      .filter((t) => (!e.desde || t.data >= e.desde) && (!e.ate || t.data <= e.ate))
+      .filter((t) => !e.busca || contem(t.assunto, e.busca) || contem(clienteDaTarefa(t, porId).nome, e.busca) || contem(t.negociacaoNome, e.busca))
+      // Concluídas: a mais recente primeiro. As demais: pela data, a mais antiga (a mais atrasada) primeiro.
+      .sort((a, b) => {
+        const [x, y] = situacao === "concluidas" ? [b.concluidaEm, a.concluidaEm] : [`${a.data} ${a.hora}`, `${b.data} ${b.hora}`];
+        return x < y ? -1 : x > y ? 1 : 0;
+      });
+
+    const r = recorte(filtradas, e.limite);
+    return {
+      filtro: { situacao, responsavel: alvo === "todos" ? "todos" : alvo.nome },
+      hoje: rotuloDia(hoje),
+      total: r.total,
+      exibindo: r.exibindo,
+      onde_ver: "/crm/tarefas",
+      tarefas: r.itens.map((t) => {
+        const cliente = clienteDaTarefa(t, porId);
+        return {
+          tipo: TIPO_TAREFA_LABEL[t.tipo] ?? t.tipo,
+          assunto: t.assunto,
+          cliente: cliente.nome || undefined,
+          negociacao: t.negociacaoNome || undefined,
+          quando: `${rotuloDia(t.data)}${t.data.slice(0, 4) !== ano ? `/${t.data.slice(0, 4)}` : ""}${t.hora ? `, ${t.hora}` : ""}`,
+          responsavel: t.responsavelNome || undefined,
+          atrasada: vencida(t) || undefined,
+          repete: t.repetirCada ? `a cada ${t.repetirCada} ${t.repetirUnidade}` : undefined,
+          notas: resumir(t.notas, 300),
+          concluida: t.concluida
+            ? { em: t.concluidaEm ? dataBr(diaEmSaoPaulo(t.concluidaEm), ano) : undefined, por: t.concluidaPorNome || undefined, o_que_aconteceu: resumir(t.comentario, 400) }
+            : undefined,
+          link: t.negociacaoId ? `/crm/negociacoes/${t.negociacaoId}` : cliente.id ? `/crm/clientes/${cliente.id}` : undefined,
+        };
+      }),
+    };
+  },
+};
+
+// ------------------------------------------------------------------ contatos
+
+const entradaContatos = z.object({ busca: z.string().trim().min(1).max(200), limite });
+
+const contatos: Ferramenta = {
+  rotulo: "Consultando os contatos…",
+  esquema: entradaContatos,
+  definicao: {
+    name: "consultar_contatos",
+    description:
+      "Pessoas de contato dos clientes, cadastradas no CRM: nome, cargo, empresa, telefone, e-mail e observações. Use para \"qual o telefone do Fulano\", \"quem é o contato da empresa X\", \"quem é o engenheiro da obra Y\".",
+    eager_input_streaming: true,
+    input_schema: {
+      type: "object",
+      properties: {
+        busca: { type: "string", description: "Trecho do nome, da empresa, do cargo, do e-mail ou do telefone." },
+        limite: { type: "integer", description: `Quantas linhas devolver (padrão ${LIMITE_PADRAO}, máximo ${LIMITE_MAXIMO}).` },
+      },
+      required: ["busca"],
+    },
+  },
+  async executar(e: z.infer<typeof entradaContatos>) {
+    const todos = await getContatoStore().list();
+    const digitos = e.busca.replace(/\D/g, "");
+    const achados = todos.filter(
+      (c) =>
+        contem(c.nome, e.busca) || contem(c.empresaNome, e.busca) || contem(c.cargo, e.busca) || contem(c.email, e.busca) ||
+        (digitos.length >= 4 && c.telefone.replace(/\D/g, "").includes(digitos)),
+    );
+    const r = recorte(achados, e.limite);
+    return {
+      total: r.total,
+      exibindo: r.exibindo,
+      onde_ver: "/crm/contatos",
+      contatos: r.itens.map((c) => ({
+        nome: c.nome,
+        cargo: c.cargo || undefined,
+        empresa: c.empresaNome || undefined,
+        telefone: c.telefone || undefined,
+        email: c.email || undefined,
+        observacoes: resumir(c.observacoes, 300),
+        link: c.empresaId ? `/crm/clientes/${c.empresaId}` : undefined,
+      })),
+    };
+  },
+};
+
+// ---------------------------------------------------------------- aprovações
+
+const SITUACAO_DA_APROVACAO = { em_revisao: "em_revisao", aprovados: "aprovado", rascunhos: "rascunho", cancelados: "cancelado" } as const satisfies Record<string, Estacao>;
+const entradaAprovacoes = z.object({
+  situacao: z.enum(["em_revisao", "aprovados", "rascunhos", "cancelados", "todos"]).optional(),
+  busca: texto,
+  limite,
+});
+const pct = (v: number) => `${(v * 100).toLocaleString("pt-BR", { maximumFractionDigits: 2 })}%`;
+
+const aprovacoes: Ferramenta = {
+  rotulo: "Consultando as aprovações…",
+  esquema: entradaAprovacoes,
+  definicao: {
+    name: "consultar_aprovacoes",
+    description:
+      "Orçamentos da tela Aprovações: referência, cliente, serviço, situação (Rascunho, Em revisão, Aprovado, Cancelado), valor, quem enviou, o parecer e quem decidiu. Para quem tem acesso ao financeiro dos orçamentos, traz também custo, fator e margem dos orçamentos externos. Use para \"o que está aguardando aprovação\", \"o orçamento do cliente X foi aprovado\", \"qual foi o parecer\".",
+    eager_input_streaming: true,
+    input_schema: {
+      type: "object",
+      properties: {
+        situacao: {
+          type: "string",
+          enum: ["em_revisao", "aprovados", "rascunhos", "cancelados", "todos"],
+          description: "em_revisao (padrão): aguardando revisão e aprovação.",
+        },
+        busca: { type: "string", description: "Trecho do cliente, da referência ou da descrição." },
+        limite: { type: "integer", description: `Quantas linhas devolver (padrão ${LIMITE_PADRAO}, máximo ${LIMITE_MAXIMO}).` },
+      },
+    },
+  },
+  async executar(e: z.infer<typeof entradaAprovacoes>, quem, agora) {
+    const [todos, nome] = await Promise.all([getOrcamentoStore().list(), nomesDaEquipe()]);
+    const ano = diaEmSaoPaulo(agora.toISOString()).slice(0, 4);
+    const situacao = e.situacao ?? "em_revisao";
+    const achados = todos
+      .filter((o) => situacao === "todos" || o.estacao === SITUACAO_DA_APROVACAO[situacao])
+      .filter((o) => !e.busca || contem(o.cliente, e.busca) || contem(o.referencia, e.busca) || contem(o.descricao, e.busca))
+      .sort((a, b) => (a.atualizadoEm < b.atualizadoEm ? 1 : a.atualizadoEm > b.atualizadoEm ? -1 : 0));
+    const r = recorte(achados, e.limite);
+    return {
+      filtro: { situacao },
+      total: r.total,
+      exibindo: r.exibindo,
+      onde_ver: "/aprovacoes",
+      orcamentos: r.itens.map((bruto) => {
+        // A mesma redação da tela: sem `financeiro.ver`, a ficha (custo, fator, margem) não sai daqui.
+        const o = redigirOrcamento(bruto, quem.verFinanceiro)!;
+        const ultimo = o.comentarios[o.comentarios.length - 1];
+        return {
+          referencia: o.referencia,
+          cliente: o.cliente,
+          servico: o.fonte === "externo" ? "Orçamento externo" : rotuloDoServico(o.serviceKey, undefined, getService(o.serviceKey)?.label),
+          situacao: estacaoLabel(o.estacao),
+          valor: typeof o.valor === "number" ? formatBRL(o.valor) : undefined,
+          descricao: resumir(o.descricao, 300),
+          enviado_por: o.criadoPorNome || nome(o.criadoPor) || undefined,
+          criado_em: dataBr(diaEmSaoPaulo(o.criadoEm), ano),
+          parecer: resumir(o.parecer, 600),
+          decidido: o.decididoEm ? `${dataBr(diaEmSaoPaulo(o.decididoEm), ano)}${o.decididoPor ? ` por ${nome(o.decididoPor) ?? o.decididoPor}` : ""}` : undefined,
+          comentarios: o.comentarios.length || undefined,
+          ultimo_comentario: ultimo ? { autor: ultimo.autor, texto: resumir(ultimo.texto, 300) } : undefined,
+          ficha_financeira: o.ficha
+            ? {
+                custo_base: formatBRL(o.ficha.custoBase),
+                fator: o.ficha.fator.toLocaleString("pt-BR", { maximumFractionDigits: 4 }),
+                faturamento: formatBRL(o.ficha.faturamento),
+                impostos: pct(o.ficha.impostosPct),
+                margem_liquida: pct(o.ficha.margemLiquida),
+              }
+            : undefined,
+          link: `/aprovacoes/${o.id}`,
+        };
+      }),
+    };
+  },
+};
+
+// -------------------------------------------------------------------- equipe
+
+const entradaEquipe = z.object({ busca: texto });
+
+const equipe: Ferramenta = {
+  rotulo: "Consultando a equipe…",
+  esquema: entradaEquipe,
+  definicao: {
+    name: "consultar_equipe",
+    description:
+      "Quem está na equipe: nome, cargo, se é administrador e se faz parte do time comercial. Use para \"quem é do comercial\", \"qual o cargo da Fulana\", \"quem são os administradores\".",
+    eager_input_streaming: true,
+    input_schema: {
+      type: "object",
+      properties: {
+        busca: { type: "string", description: "Trecho do nome ou do cargo (opcional)." },
+      },
+    },
+  },
+  async executar(e: z.infer<typeof entradaEquipe>, quem) {
+    const [todos, listaDeCargos] = await Promise.all([(await users()).list(), (await cargos()).list()]);
+    const cargo = new Map(listaDeCargos.map((c) => [c.id, c.nome]));
+    const ativos = todos
+      .filter((u) => u.active)
+      .map((u) => ({ u, cargo: (u.cargoId && cargo.get(u.cargoId)) || undefined }))
+      .filter(({ u, cargo: c }) => !e.busca || contem(u.name, e.busca) || contem(c, e.busca))
+      .sort((a, b) => a.u.name.localeCompare(b.u.name, "pt-BR"));
+    return {
+      total: ativos.length,
+      pessoas: ativos.map(({ u, cargo: c }) => ({
+        nome: u.name,
+        cargo: c,
+        perfil: u.role === "admin" ? "Administrador" : "Membro",
+        comercial: u.comercial || undefined,
+        // O e-mail dos colegas só sai para o administrador, que o vê em Gerenciar usuários.
+        email: quem.admin ? u.email : undefined,
+      })),
+      contas_desativadas: quem.admin ? todos.filter((u) => !u.active).map((u) => u.name) : undefined,
+    };
+  },
+};
+
+// ------------------------------------------------------------- criar tarefa
+
+const ymdObrigatorio = z.string().refine(ehYmdReal, "Use o formato aaaa-mm-dd");
+const hora = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use o formato HH:mm");
+const entradaCriarTarefa = z.object({
+  titulo: z.string().trim().min(1).max(300),
+  descricao: z.string().trim().max(4000).optional(),
+  responsavel: texto,
+  cliente: texto,
+  categoria: z.string().trim().max(60).optional(),
+  prioridade: z.enum(["baixa", "media", "alta"]).optional(),
+  prazo: ymdObrigatorio.optional(),
+  hora: hora.optional(),
+  prazo_comercial: ymdObrigatorio.optional(),
+  hora_comercial: hora.optional(),
+  estimativa_horas: z.number().min(0).max(400).optional(),
+  demandante: z.enum(["operacional", "comercial"]).optional(),
+});
+
+const criarTarefa: Ferramenta = {
+  rotulo: "Preparando a tarefa…",
+  esquema: entradaCriarTarefa,
+  definicao: {
+    name: "criar_tarefa",
+    description:
+      "Prepara uma tarefa de Operações para a pessoa confirmar. NÃO grava nada: mostra na conversa um cartão com os dados e os botões Criar tarefa e Cancelar, e a tarefa só passa a existir quando a pessoa clica em Criar tarefa. Use quando ela pedir para criar, abrir ou registrar uma tarefa ou demanda. Uma chamada por tarefa. Se ela quiser mudar algo depois de ver o cartão, chame de novo com os dados corrigidos.",
+    eager_input_streaming: true,
+    input_schema: {
+      type: "object",
+      properties: {
+        titulo: { type: "string", description: "Curto e no infinitivo, como na lista de tarefas: \"Elaborar o memorial do SPDA\"." },
+        descricao: { type: "string", description: "Detalhes que a pessoa deu: o que fazer, contexto, materiais. Não invente." },
+        responsavel: { type: "string", description: "\"eu\" (padrão: quem pede) ou o nome de uma pessoa da equipe." },
+        cliente: { type: "string", description: "Cliente ou obra, se a pessoa disser." },
+        categoria: { type: "string", description: `Uma de: ${CATEGORIAS_PADRAO_TAREFA.join(", ")}. Deixe vazio se não estiver claro.` },
+        prioridade: { type: "string", enum: ["baixa", "media", "alta"], description: "Padrão: media." },
+        prazo: { type: "string", description: "Prazo operacional (a entrega do trabalho), aaaa-mm-dd. Converta \"sexta\", \"dia 20\" pela data de hoje." },
+        hora: { type: "string", description: "Hora do prazo operacional, HH:mm (opcional)." },
+        prazo_comercial: { type: "string", description: "Prazo combinado com o cliente, aaaa-mm-dd, só se a pessoa disser." },
+        hora_comercial: { type: "string", description: "Hora do prazo comercial, HH:mm (opcional)." },
+        estimativa_horas: { type: "number", description: "Esforço estimado em horas, só se a pessoa disser." },
+        demandante: { type: "string", enum: ["operacional", "comercial"], description: "De onde veio a demanda. Padrão: operacional." },
+      },
+      required: ["titulo"],
+    },
+  },
+  async executar(e: z.infer<typeof entradaCriarTarefa>, quem, agora) {
+    const alvo = resolverPessoa(e.responsavel, quem, await pessoas(), "eu");
+    if (alvo === "todos") throw new ErroDeConsulta("Uma tarefa tem um responsável só. Pergunte a quem ela deve ser atribuída.");
+    const hoje = diaEmSaoPaulo(agora.toISOString());
+    for (const [rotulo, data] of [["operacional", e.prazo], ["comercial", e.prazo_comercial]] as const) {
+      if (data && data < hoje) throw new ErroDeConsulta(`O prazo ${rotulo} (${data}) já passou. Confirme a data com a pessoa.`);
+    }
+    if (e.hora && !e.prazo) throw new ErroDeConsulta("A hora do prazo precisa da data do prazo.");
+    if (e.hora_comercial && !e.prazo_comercial) throw new ErroDeConsulta("A hora do prazo comercial precisa da data do prazo comercial.");
+
+    const dados = createTaskSchema.safeParse({
+      titulo: e.titulo,
+      descricao: e.descricao ?? "",
+      cliente: e.cliente ?? "",
+      categoria: e.categoria ?? "",
+      demandante: e.demandante ?? "operacional",
+      responsavel: alvo.email,
+      prioridade: e.prioridade ?? "media",
+      prazoOperacional: e.prazo ?? "",
+      horaOperacional: e.hora ?? "",
+      prazoComercial: e.prazo_comercial ?? "",
+      horaComercial: e.hora_comercial ?? "",
+      estimativaMin: Math.round((e.estimativa_horas ?? 0) * 60),
+    });
+    if (!dados.success) {
+      throw new ErroDeConsulta(`Os dados da tarefa não passaram na conferência: ${dados.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}.`);
+    }
+
+    const ano = hoje.slice(0, 4);
+    const prazo = (data: string, h: string) => `${rotuloDia(data)}${data.slice(0, 4) !== ano ? `/${data.slice(0, 4)}` : ""}${h ? `, ${h}` : ""}`;
+    const d = dados.data;
+    const linhas: LinhaDoCartao[] = [
+      { rotulo: "Responsável", valor: mesmoEmail(alvo.email, quem.email) ? `${alvo.nome} (você)` : alvo.nome },
+      ...(d.cliente ? [{ rotulo: "Cliente", valor: d.cliente }] : []),
+      ...(d.categoria ? [{ rotulo: "Categoria", valor: d.categoria }] : []),
+      { rotulo: "Prioridade", valor: prioridadeLabel(d.prioridade) },
+      { rotulo: "Prazo", valor: d.prazoOperacional ? prazo(d.prazoOperacional, d.horaOperacional) : "Sem prazo" },
+      ...(d.prazoComercial ? [{ rotulo: "Prazo comercial", valor: prazo(d.prazoComercial, d.horaComercial) }] : []),
+      ...(d.estimativaMin ? [{ rotulo: "Estimativa", valor: formatarDuracao(d.estimativaMin) }] : []),
+      ...(d.demandante === "comercial" ? [{ rotulo: "Demandante", valor: "Comercial" }] : []),
+      ...(d.descricao ? [{ rotulo: "Descrição", valor: d.descricao }] : []),
+    ];
+    const cartao: CartaoDeTarefa = { tipo: "tarefa", chave: randomUUID(), titulo: d.titulo, linhas, dados: d };
+    return new CartaoParaConfirmar(
+      cartao,
+      `O cartão da tarefa "${d.titulo}" está na tela, com ${linhas.map((l) => `${l.rotulo.toLowerCase()}: ${l.valor}`).join("; ")}. ` +
+        "A tarefa AINDA NÃO EXISTE: ela só é criada quando a pessoa clicar em Criar tarefa no cartão. Diga isso em uma frase, sem repetir os campos e sem dizer que a tarefa foi criada.",
+    );
+  },
+};
+
 /** A ordem é fixa: a lista de ferramentas entra no prefixo que a API guarda em cache. */
-export const FERRAMENTAS: Ferramenta[] = [tarefas, expediente, negociacoes, clientes, propostas, fornecedores, precos];
+export const FERRAMENTAS: Ferramenta[] = [
+  tarefas,
+  tarefa,
+  expediente,
+  negociacoes,
+  tarefasDoCrm,
+  clientes,
+  contatos,
+  propostas,
+  aprovacoes,
+  equipe,
+  fornecedores,
+  precos,
+  criarTarefa,
+];
 
 /** O modelo às vezes troca a caixa do nome: aceita-se o que bate sem ambiguidade. */
 export function acharFerramenta(nome: string): Ferramenta | undefined {

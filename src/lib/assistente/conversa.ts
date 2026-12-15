@@ -2,7 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { diaEmSaoPaulo } from "@/lib/expediente/regras";
 import type { ClienteDoAssistente } from "./cliente";
 import { ESFORCO, MAX_RODADAS, MAX_TOKENS, MODELO, type UsoDeTokens } from "./config";
-import { ErroDeConsulta, FERRAMENTAS, acharFerramenta, type Quem } from "./ferramentas";
+import { CartaoParaConfirmar, ErroDeConsulta, FERRAMENTAS, acharFerramenta, type CartaoDeTarefa, type Quem } from "./ferramentas";
 import { INSTRUCOES, contextoDoPedido } from "./prompt";
 
 type MensagemApi = Anthropic.Beta.Messages.BetaMessageParam;
@@ -34,6 +34,8 @@ export type Evento =
   | { tipo: "texto"; texto: string }
   /** Uma consulta começou: a tela mostra o rótulo enquanto espera. */
   | { tipo: "consulta"; rotulo: string }
+  /** Uma tarefa preparada para a pessoa confirmar: a tela desenha o cartão. Nada foi gravado. */
+  | { tipo: "cartao"; cartao: CartaoDeTarefa }
   /** Os últimos `caracteres` da resposta não valem: a rodada foi refeita. */
   | { tipo: "descartar"; caracteres: number }
   | { tipo: "fim"; uso: UsoDeTokens; rodadas: number };
@@ -56,8 +58,8 @@ function paraApi(historico: MensagemDoChat[]): MensagemApi[] {
   return historico.map((m) => ({ role: m.papel === "usuario" ? ("user" as const) : ("assistant" as const), content: m.texto }));
 }
 
-async function executar(bloco: PedidoDeConsulta, quem: Quem, agora: Date): Promise<ResultadoDeConsulta> {
-  const erro = (content: string): ResultadoDeConsulta => ({ type: "tool_result", tool_use_id: bloco.id, is_error: true, content });
+async function executar(bloco: PedidoDeConsulta, quem: Quem, agora: Date): Promise<{ resultado: ResultadoDeConsulta; cartao?: CartaoDeTarefa }> {
+  const erro = (content: string) => ({ resultado: { type: "tool_result", tool_use_id: bloco.id, is_error: true, content } as ResultadoDeConsulta });
   const ferramenta = acharFerramenta(bloco.name);
   if (!ferramenta) {
     return erro(`Não existe a ferramenta "${bloco.name}". As disponíveis são: ${FERRAMENTAS.map((f) => f.definicao.name).join(", ")}.`);
@@ -69,7 +71,11 @@ async function executar(bloco: PedidoDeConsulta, quem: Quem, agora: Date): Promi
   }
   try {
     const resultado = await ferramenta.executar(entrada.data as never, quem, agora);
-    return { type: "tool_result", tool_use_id: bloco.id, content: JSON.stringify(resultado) };
+    // Uma ação devolve um cartão para a tela; o modelo lê só o aviso de que nada foi gravado.
+    if (resultado instanceof CartaoParaConfirmar) {
+      return { resultado: { type: "tool_result", tool_use_id: bloco.id, content: resultado.paraOModelo }, cartao: resultado.cartao };
+    }
+    return { resultado: { type: "tool_result", tool_use_id: bloco.id, content: JSON.stringify(resultado) } };
   } catch (e) {
     if (e instanceof ErroDeConsulta) return erro(e.message);
     console.error(`Assistente: a consulta ${bloco.name} falhou —`, e);
@@ -123,7 +129,10 @@ export async function* responder(
     // Ponto de cache: as ferramentas e as instruções, iguais para todos, são lidas do cache a um vigésimo do preço.
     { type: "text", text: INSTRUCOES, cache_control: { type: "ephemeral" } },
     // Depois do ponto de cache, o que muda: a data e quem pergunta.
-    { type: "text", text: contextoDoPedido({ hoje: diaEmSaoPaulo(agora.toISOString()), nome: quem.nome, admin: quem.admin, podeVerEquipe: quem.podeVerEquipe }) },
+    {
+      type: "text",
+      text: contextoDoPedido({ hoje: diaEmSaoPaulo(agora.toISOString()), nome: quem.nome, admin: quem.admin, podeVerEquipe: quem.podeVerEquipe, verFinanceiro: quem.verFinanceiro }),
+    },
   ];
   const tools = FERRAMENTAS.map((f) => f.definicao);
 
@@ -204,8 +213,9 @@ export async function* responder(
     const rotulos = [...new Set(consultas.map((c) => acharFerramenta(c.name)?.rotulo ?? "Consultando…"))];
     for (const rotulo of rotulos) yield { tipo: "consulta", rotulo };
     // Todas as consultas da rodada juntas, e os resultados numa mensagem só.
-    const resultados = await Promise.all(consultas.map((c) => executar(c, quem, agora)));
-    mensagens.push({ role: "user", content: resultados });
+    const feitas = await Promise.all(consultas.map((c) => executar(c, quem, agora)));
+    for (const f of feitas) if (f.cartao) yield { tipo: "cartao", cartao: f.cartao };
+    mensagens.push({ role: "user", content: feitas.map((f) => f.resultado) });
   }
 
   yield { tipo: "fim", uso, rodadas };
