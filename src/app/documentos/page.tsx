@@ -4,6 +4,7 @@ import { PageHeader } from "@/components/ui";
 import { getDocumentosStore } from "@/lib/documentos/documentos-store";
 import { nomesDaEquipe } from "@/lib/users/diretorio";
 import { requirePageUser } from "@/lib/session";
+import { garantirManuaisMovidos } from "@/lib/documentos/manuais-da-ajuda";
 
 /**
  * Documentos: os modelos e documentos internos da GTA para baixar, separados
@@ -15,6 +16,8 @@ import { requirePageUser } from "@/lib/session";
 export default async function DocumentosPage() {
   const user = await requirePageUser();
   const admin = user.role === "admin";
+  // Os manuais do antigo painel Ajuda entram aqui (ver `manuais-da-ajuda.ts`).
+  await garantirManuaisMovidos();
   const [documentos, nomes] = await Promise.all([getDocumentosStore().list(), nomesDaEquipe()]);
 
   return (

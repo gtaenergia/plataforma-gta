@@ -5,6 +5,7 @@ import { getDocumentosStore } from "@/lib/documentos/documentos-store";
 import { arquivoDoEnvio } from "@/lib/documentos/envio";
 import { nomesDaEquipe } from "@/lib/users/diretorio";
 import { getCurrentUser } from "@/lib/session";
+import { garantirManuaisMovidos } from "@/lib/documentos/manuais-da-ajuda";
 
 export const runtime = "nodejs";
 
@@ -12,6 +13,8 @@ export const runtime = "nodejs";
 export async function GET() {
   const me = await getCurrentUser();
   if (!me) return NextResponse.json({ error: "Não autenticado." }, { status: 401 });
+  // Os manuais do antigo painel Ajuda entram aqui (ver `manuais-da-ajuda.ts`).
+  await garantirManuaisMovidos();
   const [documentos, nomes] = await Promise.all([getDocumentosStore().list(), nomesDaEquipe()]);
   return NextResponse.json({ documentos: documentos.map((d) => ({ ...d, enviadoPorNome: nomes(d.enviadoPor) ?? d.enviadoPorNome })) });
 }

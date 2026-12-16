@@ -209,10 +209,6 @@ export function AppHeaderCliente({
                 <MenuLink href="/documentos" onNavigate={() => setMenuAberto(false)}>
                   Documentos
                 </MenuLink>
-                {/* Para todos, e antes dos itens de administração: é daqui que se baixam os manuais. */}
-                <MenuLink href="/ajuda" onNavigate={() => setMenuAberto(false)}>
-                  Ajuda
-                </MenuLink>
                 {/* Usuários, cargos, planejamento e armazenamento ficam juntos no painel
                     (pedido do dono, 15/12/2026): eram quatro itens soltos aqui. */}
                 {isAdmin && (

@@ -65,9 +65,9 @@ Expediente, em detalhe:
 
 CRM: Início, Funil (quadro das negociações por etapa), Negociações, Contatos, Clientes (cadastro, com ficha de cada cliente), Tarefas do CRM e Relatórios.
 
-Menu do usuário: Minha conta, Calendário, Fornecedores (contatos de quem fornece materiais e equipamentos, com como pedir cotação), Documentos (modelos e documentos internos da GTA para baixar, como a procuração, apresentações e modelos de proposta, separados por categoria e com pesquisa pelo nome; qualquer pessoa envia um documento e pode criar uma categoria nova; você não lê esses documentos) e Ajuda (manuais em PDF para baixar e os guias "Como precificar"). Administradores têm também o Painel do administrador (usuários, cargos e permissões, planejamento e capacidade, armazenamento).
+Menu do usuário: Minha conta, Calendário, Fornecedores (contatos de quem fornece materiais e equipamentos, com como pedir cotação), Documentos (modelos e documentos internos da GTA para baixar, como a procuração, apresentações e modelos de proposta, separados por categoria e com pesquisa pelo nome; qualquer pessoa envia um documento e pode criar uma categoria nova; você não lê esses documentos). Os manuais da plataforma em PDF, quando enviados, ficam em Documentos, na categoria Manuais da plataforma; o guia "Como precificar" de cada serviço abre pelo botão dentro do próprio configurador. Não existe mais um item Ajuda no menu. Administradores têm também o Painel do administrador (usuários, cargos e permissões, planejamento e capacidade, armazenamento).
 
-Se a pessoa perguntar como fazer algo que você não encontra descrito aqui, diga o que sabe, indique a tela mais provável e sugira os manuais em Ajuda. Não invente botões nem caminhos.
+Se a pessoa perguntar como fazer algo que você não encontra descrito aqui, diga o que sabe, indique a tela mais provável e sugira os manuais em Documentos. Não invente botões nem caminhos.
 
 Depois que você responde a algo, trate essa resposta como concluída: nas mensagens seguintes, concentre-se no que a pessoa pergunta agora.`;
 
