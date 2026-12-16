@@ -103,6 +103,7 @@ describe("responder", () => {
     expect(p.tools.map((t: { name: string }) => t.name)).toEqual([
       "consultar_tarefas", "consultar_tarefa", "consultar_expediente", "consultar_negociacoes", "consultar_tarefas_do_crm", "consultar_clientes",
       "consultar_contatos", "consultar_propostas", "consultar_aprovacoes", "consultar_equipe", "consultar_fornecedores", "consultar_precos_de_materiais",
+      "consultar_conhecimento",
       "criar_tarefa",
       "criar_contato",
       "criar_fornecedor",
@@ -275,6 +276,38 @@ describe("responder", () => {
     const { cliente, pedidos } = clienteCom([semCredito]);
     await expect(rodar(cliente)).rejects.toBe(semCredito);
     expect(pedidos).toHaveLength(1);
+  });
+
+  it("base de conhecimento: a lista vai num bloco com ponto de cache próprio, e o arquivo volta ao modelo como texto", async () => {
+    const { getConhecimentoStore } = await import("@/lib/assistente/conhecimento-store");
+    const store = getConhecimentoStore();
+    const criado = await store.criar(
+      { titulo: "Ligação nova", descricao: "Passo a passo do protocolo", conteudo: "# Ligação nova\n\nProtocolar no portal.", ativo: true },
+      { email: "carla@gta.com", nome: "Carla Prado" },
+    );
+    if (typeof criado === "string") throw new Error(criado);
+    try {
+      const { cliente, pedidos } = clienteCom([consulta("consultar_conhecimento", { titulo: "Ligação nova" }), texto("Segundo o arquivo Ligação nova...")]);
+      await rodar(cliente, "Como faço uma ligação nova?");
+      const p = pedidos[0];
+      expect(p.system[0]).toEqual({ type: "text", text: INSTRUCOES, cache_control: { type: "ephemeral" } });
+      expect(p.system[1].text).toContain('- "Ligação nova": Passo a passo do protocolo');
+      expect(p.system[1].cache_control).toEqual({ type: "ephemeral" });
+      expect(p.system[2].text).toContain("Hoje é");
+      expect(p.system[2]).not.toHaveProperty("cache_control");
+      // O conteúdo não vai nas instruções: só na consulta.
+      expect(JSON.stringify(p.system)).not.toContain("Protocolar no portal");
+      const resultado = pedidos[1].messages[2].content[0];
+      expect(resultado.type).toBe("tool_result");
+      expect(resultado.content).toContain("Protocolar no portal.");
+      expect(resultado.content.startsWith("{")).toBe(false);
+    } finally {
+      await store.excluir(criado.id);
+    }
+    // Base vazia de novo: sem o bloco.
+    const { cliente, pedidos } = clienteCom([texto("Olá.")]);
+    await rodar(cliente, "Bom dia");
+    expect(pedidos[0].system).toHaveLength(2);
   });
 
   it("só o texto do histórico vai à API, com os papéis certos", async () => {

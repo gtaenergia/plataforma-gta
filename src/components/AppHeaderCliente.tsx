@@ -9,6 +9,7 @@ import { SeletorProdutoLista } from "./SeletorProduto";
 import { Avatar } from "./ui";
 import { ItemInstalarAplicativo, JanelaInstalarAplicativo } from "./pwa/InstalarAplicativo";
 import type { PlataformaInstalavel } from "@/lib/pwa/instalacao";
+import { LINKS_DO_MENU_DO_USUARIO } from "@/lib/produtos/menu-do-usuario";
 import { itemAtivo, produtoDaRota, produtosVisiveis } from "@/lib/produtos/registry";
 
 /**
@@ -203,30 +204,11 @@ export function AppHeaderCliente({
                     </div>
                   );
                 })()}
-                <MenuLink href="/conta" onNavigate={() => setMenuAberto(false)}>
-                  Minha conta
-                </MenuLink>
-                <MenuLink href="/calendario" onNavigate={() => setMenuAberto(false)}>
-                  Calendário
-                </MenuLink>
-                {/* Consulta de todo dia, mas não uma etapa do trabalho: fica aqui, com o
-                    Calendário, e não na barra de Operações (decisão do dono). Vale em
-                    qualquer ferramenta — o contato do fornecedor serve a quem orça e a
-                    quem paga. */}
-                <MenuLink href="/fornecedores" onNavigate={() => setMenuAberto(false)}>
-                  Fornecedores
-                </MenuLink>
-                {/* Modelos e documentos internos da GTA, por categoria. */}
-                <MenuLink href="/documentos" onNavigate={() => setMenuAberto(false)}>
-                  Documentos
-                </MenuLink>
-                {/* Usuários, cargos, planejamento e armazenamento ficam juntos no painel
-                    (pedido do dono, 15/12/2026): eram quatro itens soltos aqui. */}
-                {isAdmin && (
-                  <MenuLink href="/admin" onNavigate={() => setMenuAberto(false)}>
-                    Painel do administrador
+                {LINKS_DO_MENU_DO_USUARIO.filter((l) => !l.soAdmin || isAdmin).map((l) => (
+                  <MenuLink key={l.href} href={l.href} onNavigate={() => setMenuAberto(false)}>
+                    {l.label}
                   </MenuLink>
-                )}
+                ))}
                 {/* O que diz respeito ao aparelho, e não ao trabalho: instalar e tema.
                     O item de instalar só aparece no navegador do celular. */}
                 <div className="border-t border-slate-100 dark:border-slate-700">

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Check, Copy, Ellipsis, EllipsisVertical, Share, Smartphone, SquarePlus, X } from "lucide-react";
+import { ROTULO_INSTALAR_APLICATIVO } from "@/lib/produtos/menu-do-usuario";
 import {
   abertaPeloApp,
   assinarInstalacao,
@@ -45,7 +46,7 @@ export function ItemInstalarAplicativo({
       onClick={() => void instalar(plataforma)}
       className="toque flex w-full items-center justify-between px-4 py-2.5 text-left text-sm hover:bg-slate-50 dark:hover:bg-slate-700"
     >
-      <span>Instalar aplicativo</span>
+      <span>{ROTULO_INSTALAR_APLICATIVO}</span>
       <Smartphone className="h-4 w-4" aria-hidden />
     </button>
   );
@@ -143,7 +144,7 @@ export function JanelaInstalarAplicativo({ plataforma, onFechar }: { plataforma:
       >
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3 dark:border-slate-700">
           <h2 id="instalar-aplicativo-titulo" className="section-title">
-            Instalar aplicativo
+            {ROTULO_INSTALAR_APLICATIVO}
           </h2>
           <button type="button" className="icon-btn" onClick={onFechar} aria-label="Fechar">
             <X className="h-4 w-4" />

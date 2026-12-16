@@ -1,41 +1,13 @@
 import Link from "next/link";
-import { CalendarClock, HardDrive, ShieldCheck, Users, type LucideIcon } from "lucide-react";
 import { AppHeader } from "@/components/AppHeader";
 import { PageHeader } from "@/components/ui";
+import { AREAS_DO_PAINEL } from "@/lib/admin/areas";
 import { requirePageUser } from "@/lib/session";
 
 /**
  * Painel do administrador: as telas de administração da plataforma num lugar
- * só. Antes eram quatro itens soltos no menu do perfil; o dono pediu para
- * agrupar (15/12/2026) e o menu ficou com um item, "Painel do administrador".
+ * só (as áreas estão em `lib/admin/areas.ts`).
  */
-const AREAS: { href: string; titulo: string; descricao: string; Icone: LucideIcon }[] = [
-  {
-    href: "/admin/usuarios",
-    titulo: "Gerenciar usuários",
-    descricao: "Cadastre quem acessa a plataforma, defina o cargo e o acesso ao Financeiro, desative ou exclua contas.",
-    Icone: Users,
-  },
-  {
-    href: "/admin/cargos",
-    titulo: "Cargos e permissões",
-    descricao: "Crie cargos e defina o que cada um pode fazer na plataforma.",
-    Icone: ShieldCheck,
-  },
-  {
-    href: "/admin/planejamento",
-    titulo: "Planejamento e capacidade",
-    descricao: "Jornada de cada profissional, catálogo de demandas com a duração média e feriados, para indicar responsáveis e calcular prazos.",
-    Icone: CalendarClock,
-  },
-  {
-    href: "/admin/armazenamento",
-    titulo: "Armazenamento",
-    descricao: "Quanto o banco e os arquivos estão ocupando, e o que está ocupando.",
-    Icone: HardDrive,
-  },
-];
-
 export default async function PainelDoAdministradorPage() {
   const user = await requirePageUser({ requireAdmin: true });
 
@@ -43,9 +15,9 @@ export default async function PainelDoAdministradorPage() {
     <div className="min-h-screen">
       <AppHeader userName={user.name} avatarUrl={user.avatarUrl} isAdmin />
       <main className="app-container py-8">
-        <PageHeader title="Painel do administrador" subtitle="Usuários, permissões, planejamento da equipe e armazenamento da plataforma." />
+        <PageHeader title="Painel do administrador" subtitle="Usuários, permissões, planejamento da equipe, armazenamento e a base de conhecimento da assistente." />
         <div className="mt-6 grid gap-4 sm:grid-cols-2">
-          {AREAS.map(({ href, titulo, descricao, Icone }) => (
+          {AREAS_DO_PAINEL.map(({ href, titulo, descricao, Icone }) => (
             <Link
               key={href}
               href={href}

@@ -4,6 +4,8 @@ import { z } from "zod";
 import { diasEntre, fmtDiaMes, somarDias } from "@/lib/capacidade/datas";
 import { cargos } from "@/lib/cargos/store";
 import { getClienteStore } from "@/lib/clientes/store";
+import { acharPeloTitulo, buscarNoConhecimento } from "./conhecimento";
+import { getConhecimentoStore } from "./conhecimento-store";
 import { getContatoStore } from "@/lib/crm/contatos-store";
 import { clienteDaTarefa } from "@/lib/crm/followups";
 import { cidadeUf } from "@/lib/clientes/types";
@@ -1338,6 +1340,66 @@ const criarFornecedor: Ferramenta = {
   },
 };
 
+// ------------------------------------------------------ base de conhecimento
+
+const entradaConhecimento = z
+  .object({
+    titulo: z.string().trim().min(1).max(200).optional(),
+    busca: z.string().trim().min(2).max(200).optional(),
+  })
+  .refine((e) => e.titulo || e.busca, "Informe o título de um arquivo ou um termo de busca.");
+
+/**
+ * A base de conhecimento (ver `conhecimento.ts`): abre um arquivo pelo título
+ * da lista que vai nas instruções, ou procura um termo em todos. Só os arquivos
+ * ATIVOS; qualquer pessoa autenticada — a base é para toda a equipe.
+ *
+ * O arquivo volta como TEXTO (Markdown), não como JSON: é assim que ele foi
+ * escrito, e é como o modelo o lê melhor.
+ */
+const conhecimento: Ferramenta = {
+  rotulo: "Consultando a base de conhecimento…",
+  esquema: entradaConhecimento,
+  definicao: {
+    name: "consultar_conhecimento",
+    description:
+      "Base de conhecimento da GTA: arquivos escritos pelos administradores com procedimentos, regras e informações da empresa que não estão nos dados da plataforma. Com `titulo`, devolve o arquivo inteiro (use o título exato da lista \"Base de conhecimento da GTA\"). Com `busca`, procura o termo em todos os arquivos e devolve os que o contêm, com trechos.",
+    eager_input_streaming: true,
+    input_schema: {
+      type: "object",
+      properties: {
+        titulo: { type: "string", description: "O título do arquivo, como aparece na lista Base de conhecimento da GTA." },
+        busca: { type: "string", description: "Palavras para procurar no título, na descrição e no texto de todos os arquivos, quando nenhum título da lista servir." },
+      },
+    },
+  },
+  async executar(e: z.infer<typeof entradaConhecimento>) {
+    const arquivos = await getConhecimentoStore().ativos();
+    if (arquivos.length === 0) return "A base de conhecimento está vazia: nenhum arquivo foi cadastrado ainda.";
+    if (e.titulo) {
+      const arquivo = acharPeloTitulo(arquivos, e.titulo);
+      if (arquivo) {
+        return `Arquivo da base de conhecimento: "${arquivo.titulo}" (atualizado em ${new Date(arquivo.atualizadoEm).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}).\n\n${arquivo.conteudo}`;
+      }
+    }
+    // Título que não bate: procura-se pelas palavras dele, que podem achar o arquivo certo.
+    const termo = e.busca ?? e.titulo ?? "";
+    const r = buscarNoConhecimento(arquivos, termo);
+    if (r.total === 0) {
+      throw new ErroDeConsulta(
+        e.busca
+          ? `Nenhum arquivo da base de conhecimento contém "${termo}". Diga à pessoa que a base não trata desse assunto.`
+          : `Nenhum arquivo ativo com o título "${termo}", e nenhum contém essas palavras. Os títulos estão na lista Base de conhecimento da GTA.`,
+      );
+    }
+    return {
+      ...(e.busca ? { busca: termo } : { aviso: `Nenhum arquivo com o título "${termo}"; estes contêm as palavras do título pedido.` }),
+      total: r.total,
+      arquivos: r.arquivos,
+    };
+  },
+};
+
 /** A ordem é fixa: a lista de ferramentas entra no prefixo que a API guarda em cache. */
 export const FERRAMENTAS: Ferramenta[] = [
   tarefas,
@@ -1352,6 +1414,7 @@ export const FERRAMENTAS: Ferramenta[] = [
   equipe,
   fornecedores,
   precos,
+  conhecimento,
   criarTarefa,
   criarContato,
   criarFornecedor,

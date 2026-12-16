@@ -186,6 +186,21 @@ A chave **nunca** vai para o código nem para mensagens: o repositório é públ
   (tabela `assistente_conversas`, as 50 mais recentes por pessoa), para ser
   reaberta pelo botão Conversas: só a própria pessoa a vê — nem o
   administrador — e pode excluí-la. Excluir a conta apaga as conversas dela.
+- **Base de conhecimento:** em **Painel do administrador → Conhecimento da
+  assistente**, o administrador cadastra arquivos em Markdown (escritos na tela
+  ou carregados de um `.md`) com procedimentos e informações da GTA que não
+  estão nos dados da plataforma. A assistente recebe sempre a lista dos arquivos
+  ativos (título e "do que trata") e abre o texto de um deles quando a pergunta
+  pede. Ficam na tabela `assistente_conhecimento` (criada sozinha no primeiro
+  acesso); até 200 arquivos de 60 mil caracteres. Só o administrador vê e edita
+  a tela, mas **qualquer pessoa que usa a assistente pode ler o que está lá**,
+  pela conversa: nada de dados pessoais nem do que só a diretoria pode ver. Os
+  arquivos orientam as respostas, mas não liberam acesso: as permissões de cada
+  pessoa continuam valendo.
+- **Mapa das telas:** a assistente conhece os menus por um texto fixo em
+  `src/lib/assistente/prompt.ts`. Mudou uma tela ou um item de menu, atualize o
+  mapa no mesmo commit; o teste `assistente-mapa.test.ts` reprova o build quando
+  um item dos menus (ou uma área do Painel do administrador) não está citado.
 - **Para desligar:** remova a variável e faça um novo deploy.
 
 ## Proposta com IA (opcional)

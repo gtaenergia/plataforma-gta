@@ -3,6 +3,8 @@ import { diaEmSaoPaulo } from "@/lib/expediente/regras";
 import type { ClienteDoAssistente } from "./cliente";
 import { ESFORCO, MAX_RODADAS, MAX_TOKENS, MODELO, type UsoDeTokens } from "./config";
 import { CartaoParaConfirmar, ErroDeConsulta, FERRAMENTAS, acharFerramenta, type CartaoDaAcao, type Quem } from "./ferramentas";
+import { indiceDoConhecimento } from "./conhecimento";
+import { getConhecimentoStore } from "./conhecimento-store";
 import { INSTRUCOES, contextoDoPedido } from "./prompt";
 
 type MensagemApi = Anthropic.Beta.Messages.BetaMessageParam;
@@ -75,7 +77,8 @@ async function executar(bloco: PedidoDeConsulta, quem: Quem, agora: Date): Promi
     if (resultado instanceof CartaoParaConfirmar) {
       return { resultado: { type: "tool_result", tool_use_id: bloco.id, content: resultado.paraOModelo }, cartao: resultado.cartao };
     }
-    return { resultado: { type: "tool_result", tool_use_id: bloco.id, content: JSON.stringify(resultado) } };
+    // Texto (um arquivo da base de conhecimento) vai como está; o resto, em JSON.
+    return { resultado: { type: "tool_result", tool_use_id: bloco.id, content: typeof resultado === "string" ? resultado : JSON.stringify(resultado) } };
   } catch (e) {
     if (e instanceof ErroDeConsulta) return erro(e.message);
     console.error(`Assistente: a consulta ${bloco.name} falhou —`, e);
@@ -116,6 +119,20 @@ function paraReenvio(conteudo: Bloco[]): BlocoParam[] {
   return blocos as BlocoParam[];
 }
 
+/**
+ * O bloco com a lista da base de conhecimento, ou `null` com a base vazia. Uma
+ * falha ao ler a base não derruba a pergunta: a assistente responde sem a lista
+ * (e a consulta dela avisa se a base estiver fora do ar).
+ */
+async function indiceAtual(): Promise<string | null> {
+  try {
+    return indiceDoConhecimento(await getConhecimentoStore().indice());
+  } catch (e) {
+    console.error("Assistente: a lista da base de conhecimento não foi lida —", e);
+    return null;
+  }
+}
+
 export async function* responder(
   historico: MensagemDoChat[],
   quem: Quem,
@@ -125,10 +142,14 @@ export async function* responder(
   const mensagens = paraApi(historico);
   const uso: UsoDeTokens = { entrada: 0, saida: 0, cacheLeitura: 0, cacheEscrita: 0 };
 
+  const indice = await indiceAtual();
   const system: TextoDeSistema[] = [
     // Ponto de cache: as ferramentas e as instruções, iguais para todos, são lidas do cache a um vigésimo do preço.
     { type: "text", text: INSTRUCOES, cache_control: { type: "ephemeral" } },
-    // Depois do ponto de cache, o que muda: a data e quem pergunta.
+    // A lista da base de conhecimento, com ponto de cache próprio: muda só quando um administrador mexe na base,
+    // e a mudança não derruba o cache das instruções, que vêm antes.
+    ...(indice ? [{ type: "text" as const, text: indice, cache_control: { type: "ephemeral" as const } }] : []),
+    // Depois dos pontos de cache, o que muda: a data e quem pergunta.
     {
       type: "text",
       text: contextoDoPedido({ hoje: diaEmSaoPaulo(agora.toISOString()), nome: quem.nome, admin: quem.admin, podeVerEquipe: quem.podeVerEquipe, verFinanceiro: quem.verFinanceiro }),

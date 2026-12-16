@@ -6,6 +6,22 @@ import { notificar } from "./store";
 import { users } from "../users/store";
 import { assistenteHabilitado } from "../assistente/config";
 import { propostaIaHabilitada } from "@/lib/proposta-ia/config";
+import { getConhecimentoStore } from "../assistente/conhecimento-store";
+
+/**
+ * A assistente está ligada e a base de conhecimento já tem um arquivo ativo.
+ * O sino chama `processarNovidades` a cada minuto para cada pessoa logada:
+ * o "sim" fica guardado para sempre e o "não" vale por 5 minutos, para a
+ * conferência não virar uma consulta ao banco por minuto e por pessoa.
+ */
+let baseComArquivos: { valor: boolean; ate: number } | null = null;
+async function baseDeConhecimentoComArquivos(): Promise<boolean> {
+  if (!assistenteHabilitado()) return false;
+  if (baseComArquivos && (baseComArquivos.valor || Date.now() < baseComArquivos.ate)) return baseComArquivos.valor;
+  const valor = (await getConhecimentoStore().indice()).length > 0;
+  baseComArquivos = { valor, ate: Date.now() + 5 * 60 * 1000 };
+  return valor;
+}
 
 /**
  * Anúncio de novidade da plataforma: cada feature entregue ganha uma entrada
@@ -23,10 +39,19 @@ export interface Novidade {
    * `false`, a novidade espera — e sai na primeira vez em que o recurso estiver
    * de fato na tela. Anunciar antes seria avisar de um botão que ninguém vê.
    */
-  disponivel?: () => boolean;
+  disponivel?: () => boolean | Promise<boolean>;
 }
 
 export const NOVIDADES: Novidade[] = [
+  {
+    slug: "assistente-conhecimento-2026-12",
+    titulo: "Assistente: base de conhecimento da GTA",
+    mensagem:
+      "A assistente passou a consultar a base de conhecimento da GTA: arquivos com procedimentos, regras e informações da empresa, mantidos pelos administradores. Pergunte, por exemplo, como a GTA faz um procedimento que esteja na base; quando a resposta vier de um desses arquivos, ela diz de qual. Os administradores cadastram e editam os arquivos no Painel do administrador, em Conhecimento da assistente.",
+    link: "/",
+    // Sai quando a base tiver o primeiro arquivo ativo: antes disso não haveria o que perguntar.
+    disponivel: baseDeConhecimentoComArquivos,
+  },
   {
     slug: "tarefas-anexos-2026-12",
     titulo: "Novidade: anexos nas tarefas",
@@ -510,7 +535,7 @@ export async function processarNovidades(): Promise<void> {
     const store = getNovidadeStore();
     for (const novidade of NOVIDADES) {
       // Antes de reservar: a novidade que ainda espera não pode ser dada por enviada.
-      if (novidade.disponivel && !novidade.disponivel()) continue;
+      if (novidade.disponivel && !(await novidade.disponivel())) continue;
       const minhaVez = await store.reservar(novidade.slug);
       if (!minhaVez) continue;
       const ativos = (await (await users()).list()).filter((u) => u.active);
