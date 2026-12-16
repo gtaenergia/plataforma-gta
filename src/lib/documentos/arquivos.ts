@@ -1,12 +1,13 @@
 import { z } from "zod";
 
 /**
- * Os modelos e documentos internos da GTA (procuração, carimbo, contratos…),
- * para baixar em Documentos.
+ * Os modelos e documentos internos da GTA (procuração, apresentações, modelos
+ * de proposta…), para baixar em Documentos, separados por categoria.
  *
  * Como os manuais de Ajuda, os arquivos NÃO ficam no repositório (ele é
  * público): vão para o banco, atrás do login. Qualquer pessoa da equipe envia
- * e troca um modelo; só o administrador exclui (decisão do dono, 15/12/2026).
+ * e troca um documento e cria uma categoria nova ao enviar; só o administrador
+ * exclui (decisão do dono, 15/12/2026).
  */
 
 /** O que a lista mostra — sem o conteúdo do arquivo. */
@@ -14,6 +15,8 @@ export interface Documento {
   id: string;
   titulo: string;
   descricao: string;
+  /** Texto livre; "" = sem categoria. Uma categoria existe enquanto algum documento a usa. */
+  categoria: string;
   /** O nome com que o arquivo é baixado, com a extensão. */
   nomeArquivo: string;
   /** Tamanho do arquivo, em bytes. */
@@ -35,7 +38,37 @@ export const TAMANHO_MAXIMO_DOCUMENTO = 4 * 1024 * 1024;
 export const dadosDoDocumentoSchema = z.object({
   titulo: z.string().trim().min(1, "Informe o título").max(120),
   descricao: z.string().trim().max(300).default(""),
+  categoria: z.string().trim().max(60, "A categoria passa de 60 caracteres.").default(""),
 });
+
+/** Para comparar sem diferença de maiúscula nem de acento. */
+export function semAcento(s: string): string {
+  return s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-BR");
+}
+
+/** As categorias em uso, em ordem alfabética. */
+export function categoriasDe(documentos: readonly Pick<Documento, "categoria">[]): string[] {
+  return [...new Set(documentos.map((d) => d.categoria).filter(Boolean))].sort((a, b) => a.localeCompare(b, "pt-BR"));
+}
+
+/**
+ * A categoria como será gravada: se já existe uma igual (sem contar maiúscula
+ * nem acento), usa a existente — "apresentacoes" entra em "Apresentações", e
+ * não vira uma segunda categoria. Nova, ganha a inicial maiúscula.
+ */
+export function canonizarCategoria(digitada: string, existentes: readonly string[]): string {
+  const limpa = digitada.replace(/\s+/g, " ").trim();
+  if (!limpa) return "";
+  const igual = existentes.find((c) => semAcento(c) === semAcento(limpa));
+  return igual ?? limpa.charAt(0).toLocaleUpperCase("pt-BR") + limpa.slice(1);
+}
+
+/** A pesquisa da tela: pelo título ou pelo nome do arquivo, sem diferença de maiúscula nem de acento. */
+export function filtrarDocumentos<T extends Pick<Documento, "titulo" | "nomeArquivo">>(documentos: readonly T[], termo: string): T[] {
+  const t = semAcento(termo.trim());
+  if (!t) return [...documentos];
+  return documentos.filter((d) => semAcento(d.titulo).includes(t) || semAcento(d.nomeArquivo).includes(t));
+}
 
 const PDF = [0x25, 0x50, 0x44, 0x46, 0x2d]; // "%PDF-"
 const ZIP = [0x50, 0x4b, 0x03, 0x04]; // docx, xlsx, pptx, odt, ods

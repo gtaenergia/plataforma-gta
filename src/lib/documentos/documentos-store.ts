@@ -14,7 +14,7 @@ import type { Documento } from "./arquivos";
  */
 
 type Novo = Omit<Documento, "id" | "criadoEm" | "atualizadoEm" | "tamanho"> & { bytes: Buffer };
-type Mudanca = { titulo?: string; descricao?: string; arquivo?: { nomeArquivo: string; bytes: Buffer; enviadoPor: string; enviadoPorNome: string } };
+type Mudanca = { titulo?: string; descricao?: string; categoria?: string; arquivo?: { nomeArquivo: string; bytes: Buffer; enviadoPor: string; enviadoPorNome: string } };
 
 export interface DocumentosStore {
   /** Em ordem alfabética do título, sem o conteúdo. */
@@ -36,7 +36,8 @@ type Guardado = Documento & { conteudo: string };
 function semConteudo(m: Guardado): Documento {
   const { conteudo: _conteudo, ...resto } = m;
   void _conteudo;
-  return resto;
+  // Registro gravado antes da categoria existir.
+  return { ...resto, categoria: resto.categoria ?? "" };
 }
 
 class JsonDocumentosStore implements DocumentosStore {
@@ -92,6 +93,7 @@ class JsonDocumentosStore implements DocumentosStore {
         ...items[i],
         ...(mudanca.titulo !== undefined ? { titulo: mudanca.titulo } : {}),
         ...(mudanca.descricao !== undefined ? { descricao: mudanca.descricao } : {}),
+        ...(mudanca.categoria !== undefined ? { categoria: mudanca.categoria } : {}),
         ...(mudanca.arquivo
           ? {
               nomeArquivo: mudanca.arquivo.nomeArquivo,
@@ -122,6 +124,7 @@ interface Row {
   id: string;
   titulo: string;
   descricao: string;
+  categoria: string;
   nome_arquivo: string;
   tamanho: number | string;
   enviado_por: string;
@@ -134,6 +137,7 @@ const rowTo = (r: Row): Documento => ({
   id: r.id,
   titulo: r.titulo,
   descricao: r.descricao ?? "",
+  categoria: r.categoria ?? "",
   nomeArquivo: r.nome_arquivo,
   tamanho: Number(r.tamanho),
   enviadoPor: r.enviado_por,
@@ -155,6 +159,7 @@ class PostgresDocumentosStore implements DocumentosStore {
           id uuid PRIMARY KEY,
           titulo text NOT NULL,
           descricao text NOT NULL DEFAULT '',
+          categoria text NOT NULL DEFAULT '',
           nome_arquivo text NOT NULL,
           tamanho integer NOT NULL,
           conteudo text NOT NULL,
@@ -178,7 +183,7 @@ class PostgresDocumentosStore implements DocumentosStore {
     await this.ensureSchema();
     // Sem a coluna `conteudo`: a lista não carrega os arquivos.
     const { rows } = await this.pool.sql<Row>`
-      SELECT id, titulo, descricao, nome_arquivo, tamanho, enviado_por, enviado_por_nome, criado_em, atualizado_em
+      SELECT id, titulo, descricao, categoria, nome_arquivo, tamanho, enviado_por, enviado_por_nome, criado_em, atualizado_em
       FROM documentos_internos
     `;
     return rows.map(rowTo).sort(porTitulo);
@@ -186,7 +191,7 @@ class PostgresDocumentosStore implements DocumentosStore {
   async get(id: string) {
     await this.ensureSchema();
     const { rows } = await this.pool.sql<Row>`
-      SELECT id, titulo, descricao, nome_arquivo, tamanho, enviado_por, enviado_por_nome, criado_em, atualizado_em
+      SELECT id, titulo, descricao, categoria, nome_arquivo, tamanho, enviado_por, enviado_por_nome, criado_em, atualizado_em
       FROM documentos_internos WHERE id = ${id}
     `;
     return rows[0] ? rowTo(rows[0]) : null;
@@ -202,9 +207,9 @@ class PostgresDocumentosStore implements DocumentosStore {
     const now = new Date().toISOString();
     await this.pool.sql`
       INSERT INTO documentos_internos
-        (id, titulo, descricao, nome_arquivo, tamanho, conteudo, enviado_por, enviado_por_nome, criado_em, atualizado_em)
+        (id, titulo, descricao, categoria, nome_arquivo, tamanho, conteudo, enviado_por, enviado_por_nome, criado_em, atualizado_em)
       VALUES
-        (${id}, ${data.titulo}, ${data.descricao}, ${data.nomeArquivo}, ${data.bytes.length}, ${data.bytes.toString("base64")},
+        (${id}, ${data.titulo}, ${data.descricao}, ${data.categoria}, ${data.nomeArquivo}, ${data.bytes.length}, ${data.bytes.toString("base64")},
          ${data.enviadoPor}, ${data.enviadoPorNome}, ${now}, ${now})
     `;
     const { bytes, ...resto } = data;
@@ -218,6 +223,7 @@ class PostgresDocumentosStore implements DocumentosStore {
       UPDATE documentos_internos SET
         titulo = COALESCE(${mudanca.titulo ?? null}::text, titulo),
         descricao = COALESCE(${mudanca.descricao ?? null}::text, descricao),
+        categoria = COALESCE(${mudanca.categoria ?? null}::text, categoria),
         nome_arquivo = COALESCE(${a?.nomeArquivo ?? null}::text, nome_arquivo),
         tamanho = COALESCE(${a ? a.bytes.length : null}::integer, tamanho),
         conteudo = COALESCE(${a ? a.bytes.toString("base64") : null}::text, conteudo),
@@ -225,7 +231,7 @@ class PostgresDocumentosStore implements DocumentosStore {
         enviado_por_nome = COALESCE(${a?.enviadoPorNome ?? null}::text, enviado_por_nome),
         atualizado_em = ${now}
       WHERE id = ${id}
-      RETURNING id, titulo, descricao, nome_arquivo, tamanho, enviado_por, enviado_por_nome, criado_em, atualizado_em
+      RETURNING id, titulo, descricao, categoria, nome_arquivo, tamanho, enviado_por, enviado_por_nome, criado_em, atualizado_em
     `;
     return rows[0] ? rowTo(rows[0]) : null;
   }

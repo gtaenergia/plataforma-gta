@@ -2,14 +2,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { conferirArquivo, nomeDoArquivo } from "@/lib/documentos/arquivos";
-import { carimbo, cpfValido, qualificacao, type DadosDaFicha } from "@/lib/documentos/engenheiros";
+import { canonizarCategoria, categoriasDe, conferirArquivo, filtrarDocumentos, nomeDoArquivo } from "@/lib/documentos/arquivos";
 
 /**
- * Documentos pelas ROTAS de verdade (stores num diretório temporário, só a
- * sessão fingida): qualquer pessoa envia e troca um documento, só o
- * administrador exclui; as fichas dos engenheiros, todos veem e só o
- * administrador altera. Dados fictícios.
+ * Documentos pelas ROTAS de verdade (store num diretório temporário, só a
+ * sessão fingida): qualquer pessoa envia e troca um documento e cria uma
+ * categoria; só o administrador exclui. Dados fictícios.
  */
 
 type Quem = { email: string; name: string; role: string };
@@ -28,8 +26,6 @@ let r: {
   lista: typeof import("@/app/api/documentos/route");
   id: typeof import("@/app/api/documentos/[id]/route");
   arquivo: typeof import("@/app/api/documentos/[id]/arquivo/route");
-  engenheiros: typeof import("@/app/api/engenheiros/route");
-  engenheiro: typeof import("@/app/api/engenheiros/[id]/route");
 };
 let cwdOriginal: string;
 let tmp: string;
@@ -48,7 +44,6 @@ function formulario(campos: Record<string, string>, arquivo?: { nome: string; by
   return f;
 }
 const pedido = (metodo: string, form?: FormData) => new Request("http://localhost/api/documentos", { method: metodo, body: form });
-const json = (metodo: string, corpo: unknown) => new Request("http://localhost/api/engenheiros", { method: metodo, body: JSON.stringify(corpo) });
 
 async function como<T>(quem: Quem | null, fn: () => Promise<T>): Promise<T> {
   const antes = usuarioAtual;
@@ -61,20 +56,6 @@ async function como<T>(quem: Quem | null, fn: () => Promise<T>): Promise<T> {
 }
 const enviar = (quem: Quem | null, form: FormData) => como(quem, () => r.lista.POST(pedido("POST", form)));
 
-const FICHA: DadosDaFicha = {
-  nome: "João Pereira da Silva",
-  profissao: "Engenheiro eletricista",
-  nacionalidade: "Brasileiro",
-  estadoCivil: "casado",
-  cpf: "52998224725",
-  rg: "1234567 SSP/GO",
-  crea: "CREA-GO nº 1018765432/D",
-  rnp: "1018765432",
-  endereco: "Rua 10, nº 100, Setor Central, Goiânia/GO, CEP 74000-000",
-  email: "joao@exemplo.com.br",
-  telefone: "(62) 99999-0000",
-};
-
 const ids: Record<string, string> = {};
 
 beforeAll(async () => {
@@ -85,8 +66,6 @@ beforeAll(async () => {
     lista: await import("@/app/api/documentos/route"),
     id: await import("@/app/api/documentos/[id]/route"),
     arquivo: await import("@/app/api/documentos/[id]/arquivo/route"),
-    engenheiros: await import("@/app/api/engenheiros/route"),
-    engenheiro: await import("@/app/api/engenheiros/[id]/route"),
   };
 });
 
@@ -105,13 +84,17 @@ describe("Documentos: modelos e documentos internos", () => {
   });
 
   it("qualquer pessoa envia; o servidor carimba quem enviou e limpa o nome do arquivo", async () => {
-    const res = await enviar(PAULO, formulario({ titulo: "Modelo de procuração", descricao: "Para protocolo" }, { nome: "C:\\pasta\\Procuração: modelo.docx", bytes: DOCX }));
+    const res = await enviar(
+      PAULO,
+      formulario({ titulo: "Modelo de procuração", descricao: "Para protocolo", categoria: "  modelos   internos " }, { nome: "C:\\pasta\\Procuração: modelo.docx", bytes: DOCX }),
+    );
     expect(res.status).toBe(201);
     const { documento } = await corpoDe(res);
     ids.procuracao = documento.id;
     expect(documento).toMatchObject({
       titulo: "Modelo de procuração",
       descricao: "Para protocolo",
+      categoria: "Modelos internos",
       nomeArquivo: "Procuração modelo.docx",
       tamanho: DOCX.length,
       enviadoPor: "paulo@gta.com",
@@ -130,17 +113,43 @@ describe("Documentos: modelos e documentos internos", () => {
     expect((await enviar(PAULO, formulario({ titulo: "Sem arquivo" }))).status).toBe(422);
   });
 
+  it("categoria igual a uma que já existe (sem contar maiúscula nem acento) entra nela; vazia fica sem categoria", async () => {
+    const igual = await enviar(TIAGO, formulario({ titulo: "Contrato padrão", categoria: "MODELOS INTERNOS" }, { nome: "contrato.pdf", bytes: PDF }));
+    expect((await corpoDe(igual)).documento.categoria).toBe("Modelos internos");
+    const sem = await enviar(TIAGO, formulario({ titulo: "Apresentação institucional" }, { nome: "institucional.pdf", bytes: PDF }));
+    const { documento } = await corpoDe(sem);
+    ids.institucional = documento.id;
+    expect(documento.categoria).toBe("");
+    const longa = await enviar(TIAGO, formulario({ titulo: "X", categoria: "c".repeat(61) }, { nome: "x.pdf", bytes: PDF }));
+    expect(longa.status).toBe(422);
+  });
+
   it("a lista não traz o conteúdo", async () => {
     const { documentos } = await corpoDe(await como(TIAGO, () => r.lista.GET()));
-    expect(documentos).toHaveLength(1);
-    expect(documentos[0]).not.toHaveProperty("conteudo");
+    expect(documentos).toHaveLength(3);
+    for (const d of documentos) expect(d).not.toHaveProperty("conteudo");
+  });
+
+  it("a edição muda a categoria (e cria uma nova); sem o campo, mantém a atual", async () => {
+    const nova = await como(PAULO, () => r.id.PATCH(pedido("PATCH", formulario({ categoria: "apresentações" })), ctx(ids.institucional)));
+    expect((await corpoDe(nova)).documento.categoria).toBe("Apresentações");
+    const corrigida = await como(PAULO, () => r.id.PATCH(pedido("PATCH", formulario({ categoria: "Apresentações comerciais" })), ctx(ids.institucional)));
+    expect((await corpoDe(corrigida)).documento.categoria).toBe("Apresentações comerciais");
+    const mantida = await como(PAULO, () => r.id.PATCH(pedido("PATCH", formulario({ titulo: "Apresentação da GTA" })), ctx(ids.institucional)));
+    expect((await corpoDe(mantida)).documento).toMatchObject({ titulo: "Apresentação da GTA", categoria: "Apresentações comerciais" });
   });
 
   it("outra pessoa troca o arquivo (até de tipo); o download traz o novo, com o tipo certo e sem cache", async () => {
     const res = await como(TIAGO, () => r.id.PATCH(pedido("PATCH", formulario({ descricao: "Versão 2026" }, { nome: "procuracao-v2.pdf", bytes: PDF })), ctx(ids.procuracao)));
     expect(res.status).toBe(200);
     const { documento } = await corpoDe(res);
-    expect(documento).toMatchObject({ titulo: "Modelo de procuração", descricao: "Versão 2026", nomeArquivo: "procuracao-v2.pdf", enviadoPor: "tiago@gta.com" });
+    expect(documento).toMatchObject({
+      titulo: "Modelo de procuração",
+      descricao: "Versão 2026",
+      categoria: "Modelos internos",
+      nomeArquivo: "procuracao-v2.pdf",
+      enviadoPor: "tiago@gta.com",
+    });
 
     const baixado = await como(PAULO, () => r.arquivo.GET(pedido("GET"), ctx(ids.procuracao)));
     expect(baixado.status).toBe(200);
@@ -179,62 +188,27 @@ describe("Documentos: tipos de arquivo e nome", () => {
   });
 });
 
-describe("Documentos: fichas dos engenheiros", () => {
-  it("sem sessão, nada; quem não é administrador vê mas não altera", async () => {
-    expect((await como(null, () => r.engenheiros.GET())).status).toBe(401);
-    expect((await como(PAULO, () => r.engenheiros.GET())).status).toBe(200);
-    const recusado = await como(PAULO, () => r.engenheiros.POST(json("POST", FICHA)));
-    expect(recusado.status).toBe(403);
+describe("Documentos: categorias e pesquisa", () => {
+  it("categoria: usa a existente, ou a nova com inicial maiúscula", () => {
+    const existentes = ["Apresentações", "Modelos de propostas"];
+    expect(canonizarCategoria("apresentacoes", existentes)).toBe("Apresentações");
+    expect(canonizarCategoria(" modelos  de PROPOSTAS ", existentes)).toBe("Modelos de propostas");
+    expect(canonizarCategoria("documentos internos", existentes)).toBe("Documentos internos");
+    expect(canonizarCategoria("   ", existentes)).toBe("");
   });
 
-  it("o administrador cadastra; o CPF sai formatado", async () => {
-    const res = await como(ADMIN, () => r.engenheiros.POST(json("POST", FICHA)));
-    expect(res.status).toBe(201);
-    const { engenheiro } = await corpoDe(res);
-    ids.joao = engenheiro.id;
-    expect(engenheiro).toMatchObject({ nome: "João Pereira da Silva", cpf: "529.982.247-25", atualizadoPor: "admin@gta.com" });
-    const { engenheiros } = await corpoDe(await como(TIAGO, () => r.engenheiros.GET()));
-    expect(engenheiros.map((e: { nome: string }) => e.nome)).toEqual(["João Pereira da Silva"]);
+  it("as categorias em uso, sem repetir e em ordem alfabética", () => {
+    expect(categoriasDe([{ categoria: "Modelos" }, { categoria: "" }, { categoria: "Apresentações" }, { categoria: "Modelos" }])).toEqual(["Apresentações", "Modelos"]);
   });
 
-  it("recusa CPF com dígito errado, e-mail inválido e ficha sem nome", async () => {
-    const cpf = await como(ADMIN, () => r.engenheiros.POST(json("POST", { ...FICHA, cpf: "529.982.247-26" })));
-    expect(cpf.status).toBe(422);
-    expect((await corpoDe(cpf)).error).toMatch(/CPF inválido/);
-    expect((await como(ADMIN, () => r.engenheiros.POST(json("POST", { ...FICHA, email: "joao@" })))).status).toBe(422);
-    expect((await como(ADMIN, () => r.engenheiros.POST(json("POST", { ...FICHA, nome: " " })))).status).toBe(422);
-  });
-
-  it("só o administrador corrige e exclui", async () => {
-    expect((await como(PAULO, () => r.engenheiro.PATCH(json("PATCH", FICHA), ctx(ids.joao)))).status).toBe(403);
-    const corrigido = await como(ADMIN, () => r.engenheiro.PATCH(json("PATCH", { ...FICHA, estadoCivil: "divorciado" }), ctx(ids.joao)));
-    expect(corrigido.status).toBe(200);
-    expect((await corpoDe(corrigido)).engenheiro.estadoCivil).toBe("divorciado");
-    expect((await como(PAULO, () => r.engenheiro.DELETE(json("DELETE", {}), ctx(ids.joao)))).status).toBe(403);
-    expect((await como(ADMIN, () => r.engenheiro.DELETE(json("DELETE", {}), ctx(ids.joao)))).status).toBe(200);
-    expect((await como(ADMIN, () => r.engenheiro.PATCH(json("PATCH", FICHA), ctx(ids.joao)))).status).toBe(404);
-  });
-});
-
-describe("Documentos: textos copiados da ficha", () => {
-  it("qualificação numa frase, sem formas de gênero, e campo vazio fica de fora", () => {
-    expect(qualificacao({ ...FICHA, cpf: "529.982.247-25" })).toBe(
-      "João Pereira da Silva, brasileiro, casado, engenheiro eletricista, RG nº 1234567 SSP/GO, CPF nº 529.982.247-25, CREA-GO nº 1018765432/D, com endereço em Rua 10, nº 100, Setor Central, Goiânia/GO, CEP 74000-000",
-    );
-    expect(qualificacao({ ...FICHA, nacionalidade: "", estadoCivil: "", rg: "", endereco: "" })).toBe(
-      "João Pereira da Silva, engenheiro eletricista, CPF nº 52998224725, CREA-GO nº 1018765432/D",
-    );
-  });
-
-  it("carimbo: uma linha por dado", () => {
-    expect(carimbo(FICHA)).toBe("João Pereira da Silva\nEngenheiro eletricista\nCREA-GO nº 1018765432/D\nRNP 1018765432");
-    expect(carimbo({ ...FICHA, rnp: "", profissao: "" })).toBe("João Pereira da Silva\nCREA-GO nº 1018765432/D");
-  });
-
-  it("CPF: confere os dígitos verificadores", () => {
-    expect(cpfValido("529.982.247-25")).toBe(true);
-    expect(cpfValido("529.982.247-26")).toBe(false);
-    expect(cpfValido("111.111.111-11")).toBe(false);
-    expect(cpfValido("123")).toBe(false);
+  it("pesquisa pelo título ou pelo nome do arquivo, sem diferença de maiúscula nem de acento", () => {
+    const lista = [
+      { titulo: "Modelo de procuração", nomeArquivo: "procuracao.docx" },
+      { titulo: "Apresentação institucional", nomeArquivo: "gta-2026.pptx" },
+    ];
+    expect(filtrarDocumentos(lista, "PROCURACAO").map((d) => d.titulo)).toEqual(["Modelo de procuração"]);
+    expect(filtrarDocumentos(lista, "gta-2026").map((d) => d.titulo)).toEqual(["Apresentação institucional"]);
+    expect(filtrarDocumentos(lista, "  ")).toHaveLength(2);
+    expect(filtrarDocumentos(lista, "contrato")).toEqual([]);
   });
 });

@@ -205,7 +205,7 @@ export function AppHeaderCliente({
                 <MenuLink href="/fornecedores" onNavigate={() => setMenuAberto(false)}>
                   Fornecedores
                 </MenuLink>
-                {/* Modelos internos (procuração, carimbo) e as fichas dos engenheiros. */}
+                {/* Modelos e documentos internos da GTA, por categoria. */}
                 <MenuLink href="/documentos" onNavigate={() => setMenuAberto(false)}>
                   Documentos
                 </MenuLink>

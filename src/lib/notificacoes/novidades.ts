@@ -29,9 +29,9 @@ export interface Novidade {
 export const NOVIDADES: Novidade[] = [
   {
     slug: "documentos-internos-2026-12",
-    titulo: "Documentos: modelos internos e dados dos engenheiros",
+    titulo: "Documentos: modelos e documentos internos",
     mensagem:
-      "No menu do usuário (canto superior direito), Documentos reúne os modelos e documentos internos da GTA, como a procuração e o carimbo, para baixar. Qualquer pessoa da equipe pode enviar um documento ou trocar o arquivo pela versão atualizada. Na mesma tela ficam as fichas dos engenheiros, com botões para copiar a qualificação da procuração e as linhas do carimbo.",
+      "No menu do usuário (canto superior direito), Documentos reúne os modelos e documentos internos da GTA para baixar, como a procuração, as apresentações e os modelos de proposta. Eles ficam separados por categoria, e a pesquisa acha um documento pelo nome. Qualquer pessoa da equipe pode enviar um documento, escolher a categoria ou criar uma nova, e trocar o arquivo pela versão atualizada.",
     link: "/documentos",
   },
   {

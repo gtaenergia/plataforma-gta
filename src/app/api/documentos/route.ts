@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { campo } from "@/lib/ajuda/envio";
-import { dadosDoDocumentoSchema, nomeDoArquivo } from "@/lib/documentos/arquivos";
+import { canonizarCategoria, categoriasDe, dadosDoDocumentoSchema, nomeDoArquivo } from "@/lib/documentos/arquivos";
 import { getDocumentosStore } from "@/lib/documentos/documentos-store";
 import { arquivoDoEnvio } from "@/lib/documentos/envio";
 import { nomesDaEquipe } from "@/lib/users/diretorio";
@@ -16,7 +16,7 @@ export async function GET() {
   return NextResponse.json({ documentos: documentos.map((d) => ({ ...d, enviadoPorNome: nomes(d.enviadoPor) ?? d.enviadoPorNome })) });
 }
 
-/** Envia um documento novo (título, descrição e o arquivo). Qualquer pessoa autenticada. */
+/** Envia um documento novo (título, categoria, descrição e o arquivo). Qualquer pessoa autenticada. */
 export async function POST(req: Request) {
   const me = await getCurrentUser();
   if (!me) return NextResponse.json({ error: "Não autenticado." }, { status: 401 });
@@ -27,7 +27,11 @@ export async function POST(req: Request) {
   } catch {
     return NextResponse.json({ error: "Envio inválido (esperado multipart/form-data)." }, { status: 400 });
   }
-  const dados = dadosDoDocumentoSchema.safeParse({ titulo: campo(form, "titulo") ?? "", descricao: campo(form, "descricao") ?? "" });
+  const dados = dadosDoDocumentoSchema.safeParse({
+    titulo: campo(form, "titulo") ?? "",
+    descricao: campo(form, "descricao") ?? "",
+    categoria: campo(form, "categoria") ?? "",
+  });
   if (!dados.success) {
     return NextResponse.json({ error: dados.error.issues[0]?.message ?? "Dados inválidos." }, { status: 422 });
   }
@@ -35,9 +39,11 @@ export async function POST(req: Request) {
   if (!arquivo) return NextResponse.json({ error: "Escolha o arquivo do documento." }, { status: 422 });
   if ("error" in arquivo) return NextResponse.json({ error: arquivo.error }, { status: arquivo.status });
 
-  const documento = await getDocumentosStore().create({
+  const store = getDocumentosStore();
+  const documento = await store.create({
     titulo: dados.data.titulo,
     descricao: dados.data.descricao,
+    categoria: canonizarCategoria(dados.data.categoria, categoriasDe(await store.list())),
     nomeArquivo: nomeDoArquivo(arquivo.nome, dados.data.titulo, arquivo.extensao),
     bytes: arquivo.bytes,
     enviadoPor: me.email,
