@@ -28,6 +28,14 @@ export interface Novidade {
 
 export const NOVIDADES: Novidade[] = [
   {
+    slug: "assistente-conversas-2026-12",
+    titulo: "Assistente: conversas anteriores",
+    mensagem:
+      "As conversas com o assistente agora ficam guardadas na sua conta. O botão Conversas, no alto do painel, lista as anteriores, da mais recente para a mais antiga: é só clicar para reabrir e continuar, ou usar o ícone de lixeira para excluir. Cada pessoa vê apenas as próprias conversas.",
+    link: "/",
+    disponivel: assistenteHabilitado,
+  },
+  {
     slug: "documentos-internos-2026-12",
     titulo: "Documentos: modelos e documentos internos",
     mensagem:

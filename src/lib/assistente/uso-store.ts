@@ -11,8 +11,8 @@ import type { UsoDeTokens } from "./config";
  * perguntas por pessoa e a estimativa de gasto do mês (`GET /api/assistente`,
  * para o administrador; desde 15/12/2026 a tela não a mostra mais).
  *
- * O TEXTO da pergunta e da resposta não é guardado: a conversa fica só no
- * navegador de quem a teve.
+ * O texto das conversas não passa por aqui: é guardado, só para a própria
+ * pessoa, em `conversas-store.ts`.
  *
  * A linha nasce no início da pergunta (com zeros) e recebe os tokens no fim:
  * assim a pergunta ainda em curso já conta no limite.

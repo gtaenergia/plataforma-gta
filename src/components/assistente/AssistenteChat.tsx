@@ -1,15 +1,18 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { CheckCircle2, ListPlus, MessageCircle, RotateCcw, SendHorizontal, Square, X } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, CheckCircle2, History, ListPlus, MessageCircle, RotateCcw, SendHorizontal, Square, Trash2, X } from "lucide-react";
+import { LINK_DE_TAREFA, MAX_MENSAGENS_GUARDADAS, type MensagemGuardada, type ResumoDaConversa } from "@/lib/assistente/conversas";
 import type { CartaoDeTarefa } from "@/lib/assistente/ferramentas";
 import { segmentar, type Trecho } from "@/lib/assistente/formato";
 
 /**
- * O painel de conversa do assistente. A conversa vive só aqui, no navegador
- * (e no `sessionStorage` da aba, para sobreviver a um recarregamento): o
- * servidor não guarda o texto de ninguém.
+ * O painel de conversa do assistente. A conversa da aba fica no
+ * `sessionStorage` (sobrevive a um recarregamento) e, depois de cada resposta,
+ * é guardada na conta de quem a teve (`/api/assistente/conversas`): o botão
+ * Conversas lista as anteriores, para reabrir, continuar ou excluir. Só a
+ * própria pessoa as vê.
  *
  * A resposta chega aos pedaços — um evento JSON por linha — e é escrita
  * conforme chega. O texto do assistente nunca entra como HTML: passa por
@@ -69,6 +72,55 @@ function paraEnvio(mensagens: Mensagem[]): { papel: Mensagem["papel"]; texto: st
 
 const PREFIXO = "gta-assistente";
 const telaLarga = () => typeof window !== "undefined" && window.matchMedia("(min-width: 640px)").matches;
+/** O campo de texto cresce com o que se escreve até esta altura (seis linhas); daí em diante, rola. */
+const ALTURA_MAXIMA_DO_CAMPO = 136;
+
+/** O que vai para a conta: o texto e os cartões, sem o erro de um clique que falhou. */
+function paraGuardar(mensagens: Mensagem[]): MensagemGuardada[] {
+  return mensagens
+    .filter((m) => m.texto.trim() || m.cartoes?.length)
+    .slice(-MAX_MENSAGENS_GUARDADAS)
+    .map((m) => ({
+      papel: m.papel,
+      texto: m.texto,
+      ...(m.cartoes?.length
+        ? { cartoes: m.cartoes.map(({ erro: _erro, ...c }) => ({ ...c, estado: c.estado === "criando" ? ("pendente" as const) : c.estado, dados: c.dados as Record<string, unknown> })) }
+        : {}),
+    }));
+}
+
+/** A conversa que volta da conta (ou do armazenamento da aba) pronta para a tela. */
+function paraATela(mensagens: (Mensagem | MensagemGuardada)[]): Mensagem[] {
+  return mensagens
+    .filter((m) => m && typeof m.texto === "string" && (m.texto || m.cartoes?.length))
+    .map((m) => ({
+      papel: m.papel,
+      texto: m.texto,
+      ...(m.cartoes?.length
+        ? {
+            cartoes: m.cartoes.map((c) => ({
+              ...(c as CartaoNaTela),
+              // Um "Criando…" interrompido volta a esperar o clique: a tela não sabe se chegou ao servidor.
+              estado: c.estado === "criando" ? ("pendente" as const) : c.estado,
+              link: c.link && LINK_DE_TAREFA.test(c.link) ? c.link : undefined,
+            })),
+          }
+        : {}),
+    }));
+}
+
+/** "Hoje, 14:30", "Ontem, 09:05", "12/12, 17:40" — e o ano, quando não é o corrente. */
+function quando(iso: string): string {
+  const d = new Date(iso);
+  const hoje = new Date();
+  const hora = d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  const ontem = new Date(hoje);
+  ontem.setDate(hoje.getDate() - 1);
+  if (d.toDateString() === hoje.toDateString()) return `Hoje, ${hora}`;
+  if (d.toDateString() === ontem.toDateString()) return `Ontem, ${hora}`;
+  const data = d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", ...(d.getFullYear() === hoje.getFullYear() ? {} : { year: "numeric" }) });
+  return `${data}, ${hora}`;
+}
 
 export function AssistenteChat({ chave, primeiroNome }: { chave: string; primeiroNome: string }) {
   const [aberto, setAberto] = useState(false);
@@ -79,10 +131,18 @@ export function AssistenteChat({ chave, primeiroNome }: { chave: string; primeir
   const [situacao, setSituacao] = useState<string | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [restaurado, setRestaurado] = useState(false);
+  /** A conversa guardada na conta a que esta corresponde; nasce na primeira pergunta. */
+  const [conversaId, setConversaId] = useState<string | null>(null);
+  const [vista, setVista] = useState<"conversa" | "conversas">("conversa");
+  const [lista, setLista] = useState<ResumoDaConversa[] | null>(null);
+  const [erroLista, setErroLista] = useState<string | null>(null);
+  const [abrindo, setAbrindo] = useState<string | null>(null);
 
   const cancelar = useRef<AbortController | null>(null);
   const fim = useRef<HTMLDivElement>(null);
   const campo = useRef<HTMLTextAreaElement>(null);
+  /** O último conteúdo guardado ("id:json"), para não mandar de novo o que não mudou. */
+  const guardado = useRef("");
   const armazenamento = `${PREFIXO}:${chave}`;
 
   // A conversa da aba volta depois de um recarregamento. Em efeito, e não no
@@ -90,14 +150,12 @@ export function AssistenteChat({ chave, primeiroNome }: { chave: string; primeir
   // navegador tem de ser igual.
   useEffect(() => {
     try {
-      const salvo = JSON.parse(sessionStorage.getItem(armazenamento) ?? "null") as { aberto?: boolean; mensagens?: Mensagem[] } | null;
+      const salvo = JSON.parse(sessionStorage.getItem(armazenamento) ?? "null") as { aberto?: boolean; mensagens?: Mensagem[]; conversaId?: string } | null;
       if (Array.isArray(salvo?.mensagens)) {
-        setMensagens(
-          salvo.mensagens
-            .filter((m) => m && typeof m.texto === "string" && (m.texto || m.cartoes?.length))
-            // Um "Criando…" interrompido por recarregamento volta a esperar o clique: a tela não sabe se chegou ao servidor.
-            .map((m) => (m.cartoes ? { ...m, cartoes: m.cartoes.map((c) => (c.estado === "criando" ? { ...c, estado: "pendente" as const } : c)) } : m)),
-        );
+        const restauradas = paraATela(salvo.mensagens);
+        setMensagens(restauradas);
+        // A conversa da aba de antes desta versão ganha um id e passa a ser guardada também.
+        if (restauradas.length) setConversaId(typeof salvo.conversaId === "string" && salvo.conversaId ? salvo.conversaId : crypto.randomUUID());
       }
       if (salvo?.aberto) setAberto(true);
     } catch {
@@ -109,11 +167,43 @@ export function AssistenteChat({ chave, primeiroNome }: { chave: string; primeir
   useEffect(() => {
     if (!restaurado || respondendo) return;
     try {
-      sessionStorage.setItem(armazenamento, JSON.stringify({ aberto, mensagens }));
+      sessionStorage.setItem(armazenamento, JSON.stringify({ aberto, mensagens, conversaId }));
     } catch {
       // Sem espaço ou sem permissão: a conversa só não sobrevive ao recarregamento.
     }
-  }, [armazenamento, restaurado, respondendo, aberto, mensagens]);
+  }, [armazenamento, restaurado, respondendo, aberto, mensagens, conversaId]);
+
+  /** Guarda a conversa na conta. Falhar aqui não atrapalha a conversa: ela só não aparece na lista. */
+  const guardar = useCallback(async (id: string, atuais: Mensagem[]) => {
+    const mensagensGuardadas = paraGuardar(atuais);
+    if (mensagensGuardadas.length === 0) return;
+    const corpo = JSON.stringify({ mensagens: mensagensGuardadas });
+    if (guardado.current === `${id}:${corpo}`) return;
+    try {
+      const res = await fetch(`/api/assistente/conversas/${id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: corpo });
+      if (res.ok) guardado.current = `${id}:${corpo}`;
+    } catch {
+      // Sem rede: a próxima resposta tenta de novo, com a conversa inteira.
+    }
+  }, []);
+
+  // Depois de cada resposta (e de cada cartão confirmado ou cancelado), a conversa vai para a conta.
+  useEffect(() => {
+    if (!restaurado || respondendo || !conversaId || mensagens.length === 0) return;
+    const espera = setTimeout(() => guardar(conversaId, mensagens), 400);
+    return () => clearTimeout(espera);
+  }, [restaurado, respondendo, conversaId, mensagens, guardar]);
+
+  // O campo tem a altura do botão de enviar e cresce com o texto, até seis linhas.
+  useLayoutEffect(() => {
+    const el = campo.current;
+    if (!el) return;
+    el.style.height = "auto";
+    const bordas = el.offsetHeight - el.clientHeight;
+    const altura = el.scrollHeight + bordas;
+    el.style.height = `${Math.min(altura, ALTURA_MAXIMA_DO_CAMPO)}px`;
+    el.style.overflowY = altura > ALTURA_MAXIMA_DO_CAMPO ? "auto" : "hidden";
+  }, [rascunho, aberto, vista]);
 
   // Com o botão na tela, o fim de cada página ganha espaço para rolar o conteúdo acima dele (ver globals.css).
   useEffect(() => {
@@ -134,6 +224,7 @@ export function AssistenteChat({ chave, primeiroNome }: { chave: string; primeir
   async function perguntar(base: Mensagem[], texto: string) {
     const pergunta = texto.trim();
     if (!pergunta || respondendo) return;
+    if (!conversaId) setConversaId(crypto.randomUUID());
     const historico: Mensagem[] = [...base, { papel: "usuario", texto: pergunta }];
     let resposta = "";
     const cartoes: CartaoNaTela[] = [];
@@ -223,12 +314,79 @@ export function AssistenteChat({ chave, primeiroNome }: { chave: string; primeir
     }
   }
 
-  function novaConversa() {
+  /** Começa do zero. A conversa que estava aberta já está guardada (ou é guardada agora). */
+  function novaConversa(guardarAtual = true) {
     cancelar.current?.abort();
+    if (guardarAtual && conversaId && mensagens.length) guardar(conversaId, mensagens);
     setMensagens([]);
+    setConversaId(null);
     setErro(null);
     setRascunho("");
-    if (telaLarga()) campo.current?.focus();
+    setVista("conversa");
+    if (telaLarga()) setTimeout(() => campo.current?.focus(), 0);
+  }
+
+  async function verConversas() {
+    if (conversaId && mensagens.length) guardar(conversaId, mensagens);
+    setVista("conversas");
+    setErroLista(null);
+    try {
+      const res = await fetch("/api/assistente/conversas");
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error ?? "Não foi possível carregar as conversas.");
+      setLista(data.conversas ?? []);
+    } catch (e) {
+      setErroLista(e instanceof Error ? e.message : "Não foi possível carregar as conversas.");
+    }
+  }
+
+  async function abrirConversa(id: string) {
+    if (respondendo || abrindo) return;
+    if (id === conversaId) {
+      setVista("conversa");
+      return;
+    }
+    setAbrindo(id);
+    setErroLista(null);
+    try {
+      const res = await fetch(`/api/assistente/conversas/${id}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.conversa) throw new Error(data.error ?? "Não foi possível abrir a conversa.");
+      if (conversaId && mensagens.length) guardar(conversaId, mensagens);
+      const abertas = paraATela(data.conversa.mensagens ?? []);
+      guardado.current = `${id}:${JSON.stringify({ mensagens: paraGuardar(abertas) })}`;
+      setMensagens(abertas);
+      setConversaId(id);
+      setErro(null);
+      setRascunho("");
+      setVista("conversa");
+    } catch (e) {
+      setErroLista(e instanceof Error ? e.message : "Não foi possível abrir a conversa.");
+    } finally {
+      setAbrindo(null);
+    }
+  }
+
+  async function excluirConversa(c: ResumoDaConversa) {
+    if (!window.confirm(`Excluir a conversa "${c.titulo}"? Não é possível desfazer.`)) return;
+    setErroLista(null);
+    try {
+      const res = await fetch(`/api/assistente/conversas/${c.id}`, { method: "DELETE" });
+      // 404: já não existia — para a lista, dá no mesmo.
+      if (!res.ok && res.status !== 404) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error ?? "Não foi possível excluir a conversa.");
+      }
+      setLista((atual) => (atual ?? []).filter((x) => x.id !== c.id));
+      if (c.id === conversaId) {
+        // A aberta foi excluída: a tela recomeça sem guardá-la de novo.
+        guardado.current = "";
+        novaConversa(false);
+        setVista("conversas");
+      }
+    } catch (e) {
+      setErroLista(e instanceof Error ? e.message : "Não foi possível excluir a conversa.");
+    }
   }
 
   /** A última pergunta sem resposta, para o "Tentar de novo". */
@@ -249,16 +407,23 @@ export function AssistenteChat({ chave, primeiroNome }: { chave: string; primeir
           <header className="flex shrink-0 items-center justify-between gap-2 bg-gta-navy px-4 py-3 text-white">
             <div className="min-w-0">
               <h2 className="text-sm font-semibold">Assistente</h2>
-              <p className="truncate text-xs text-slate-300">Pergunte sobre a plataforma</p>
+              <p className="truncate text-xs text-slate-300">{vista === "conversas" ? "Conversas anteriores" : "Pergunte sobre a plataforma"}</p>
             </div>
             <div className="flex shrink-0 items-center gap-1">
-              {mensagens.length > 0 && (
-                <button
-                  type="button"
-                  onClick={novaConversa}
-                  className="toque inline-flex h-9 items-center gap-1.5 rounded px-2 text-xs font-medium text-slate-200 transition hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" aria-hidden /> Nova conversa
+              {vista === "conversas" ? (
+                <button type="button" onClick={() => setVista("conversa")} className={BOTAO_DO_CABECALHO}>
+                  <ArrowLeft className="h-3.5 w-3.5" aria-hidden /> Voltar
+                </button>
+              ) : (
+                <button type="button" onClick={verConversas} disabled={respondendo} className={BOTAO_DO_CABECALHO}>
+                  <History className="h-3.5 w-3.5" aria-hidden /> Conversas
+                </button>
+              )}
+              {(mensagens.length > 0 || vista === "conversas") && (
+                <button type="button" onClick={() => novaConversa()} className={BOTAO_DO_CABECALHO} aria-label="Nova conversa">
+                  {/* No celular o rótulo encurta, para o subtítulo caber ao lado. */}
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden /> <span className="sm:hidden">Nova</span>
+                  <span className="hidden sm:inline">Nova conversa</span>
                 </button>
               )}
               <button
@@ -272,6 +437,17 @@ export function AssistenteChat({ chave, primeiroNome }: { chave: string; primeir
             </div>
           </header>
 
+          {vista === "conversas" ? (
+            <ListaDeConversas
+              conversas={lista}
+              erro={erroLista}
+              atual={conversaId}
+              abrindo={abrindo}
+              aoAbrir={abrirConversa}
+              aoExcluir={excluirConversa}
+            />
+          ) : (
+          <>
           <div role="log" aria-live="polite" aria-label="Conversa" className="flex-1 space-y-3 overflow-y-auto px-4 py-4">
             {mensagens.length === 0 ? (
               <div className="space-y-3">
@@ -360,9 +536,12 @@ export function AssistenteChat({ chave, primeiroNome }: { chave: string; primeir
               <textarea
                 id="assistente-pergunta"
                 ref={campo}
-                rows={2}
+                rows={1}
                 maxLength={4000}
-                className="field-input max-h-32 min-h-[2.75rem] flex-1 resize-none"
+                // Uma linha com a altura do botão: 44 px = 20 de linha + 2 × 11 de margem + 2 de borda. A altura de
+                // verdade é ajustada ao texto. Sem .field-input de propósito: o `!py-2` dele no celular deixaria o
+                // texto fora do centro; as cores e a borda são as dele.
+                className={CAMPO_DA_PERGUNTA}
                 placeholder="Escreva a sua pergunta…"
                 value={rascunho}
                 onChange={(e) => setRascunho(e.target.value)}
@@ -388,6 +567,8 @@ export function AssistenteChat({ chave, primeiroNome }: { chave: string; primeir
               O assistente pode errar: confira o que for importante na tela correspondente.
             </p>
           </form>
+          </>
+          )}
         </section>
       )}
 
@@ -403,6 +584,73 @@ export function AssistenteChat({ chave, primeiroNome }: { chave: string; primeir
       >
         {aberto ? <X className="h-6 w-6" aria-hidden /> : <MessageCircle className="h-6 w-6" aria-hidden />}
       </button>
+    </div>
+  );
+}
+
+const CAMPO_DA_PERGUNTA =
+  "block h-11 w-full min-w-0 flex-1 resize-none overflow-hidden rounded-md border border-slate-300 px-3 py-[11px] text-sm leading-5 shadow-sm transition focus:border-gta-indigo focus:outline-none focus:ring-2 focus:ring-gta-indigo/30 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:placeholder-slate-500";
+
+const BOTAO_DO_CABECALHO =
+  "toque inline-flex h-9 items-center gap-1.5 rounded px-2 text-xs font-medium text-slate-200 transition hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 disabled:opacity-50";
+
+/** As conversas guardadas da pessoa, da mais recente para a mais antiga. */
+function ListaDeConversas({
+  conversas,
+  erro,
+  atual,
+  abrindo,
+  aoAbrir,
+  aoExcluir,
+}: {
+  conversas: ResumoDaConversa[] | null;
+  erro: string | null;
+  atual: string | null;
+  abrindo: string | null;
+  aoAbrir: (id: string) => void;
+  aoExcluir: (c: ResumoDaConversa) => void;
+}) {
+  return (
+    <div className="flex-1 overflow-y-auto px-4 py-4">
+      {erro && (
+        <p role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800 dark:border-red-900/50 dark:bg-red-900/20 dark:text-red-300">
+          {erro}
+        </p>
+      )}
+      {conversas === null ? (
+        !erro && <p className="text-sm text-slate-600 dark:text-slate-400">Carregando as conversas…</p>
+      ) : conversas.length === 0 ? (
+        <p className="text-sm text-slate-600 dark:text-slate-400">Nenhuma conversa guardada ainda.</p>
+      ) : (
+        <ul className="space-y-2">
+          {conversas.map((c) => (
+            <li key={c.id} className="flex items-stretch gap-1">
+              <button
+                type="button"
+                onClick={() => aoAbrir(c.id)}
+                disabled={!!abrindo}
+                className={`block min-h-[44px] min-w-0 flex-1 rounded-lg border px-3 py-2 text-left transition hover:border-gta-indigo focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gta-indigo/40 dark:hover:border-indigo-400 ${
+                  c.id === atual ? "border-gta-indigo/60 bg-gta-indigo/5 dark:border-indigo-400/60 dark:bg-indigo-400/10" : "border-slate-200 dark:border-slate-700"
+                }`}
+              >
+                <span className="line-clamp-2 break-words text-sm font-medium text-gta-navy dark:text-slate-100">{c.titulo}</span>
+                <span className="mt-0.5 block text-xs text-slate-600 dark:text-slate-400">
+                  {abrindo === c.id ? "Abrindo…" : `${quando(c.atualizadoEm)}${c.id === atual ? " · aberta" : ""}`}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => aoExcluir(c)}
+                aria-label={`Excluir a conversa "${c.titulo}"`}
+                title="Excluir"
+                className="toque inline-flex w-10 shrink-0 items-center justify-center rounded-lg text-slate-500 transition hover:bg-red-50 hover:text-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400/50 dark:text-slate-400 dark:hover:bg-red-900/20 dark:hover:text-red-300"
+              >
+                <Trash2 className="h-4 w-4" aria-hidden />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

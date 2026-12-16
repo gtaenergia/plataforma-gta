@@ -5,6 +5,7 @@ import { updateUserSchema, toPublicUser } from "@/lib/users/types";
 import { decidirMudancaDeAcesso, temAcessoFinanceiro } from "@/lib/financeiro/acesso-regras";
 import { alertarSocios } from "@/lib/financeiro/alertas";
 import { auditar, auditarSemFalhar } from "@/lib/financeiro/auditoria";
+import { getConversasStore } from "@/lib/assistente/conversas-store";
 
 export const runtime = "nodejs";
 
@@ -137,6 +138,10 @@ export async function DELETE(req: Request, ctx: Ctx) {
   }
 
   await store.remove(id);
+  // As conversas guardadas do assistente eram só dela: saem com a conta.
+  await getConversasStore()
+    .excluirDaPessoa(alvo.email)
+    .catch(() => undefined);
   if (alvo.financeiro === true) {
     await alertarSocios("Financeiro: conta excluída", `${me!.name || me!.email} excluiu a conta de ${alvo.name}, que tinha acesso ao Financeiro.`);
   }

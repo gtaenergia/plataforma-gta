@@ -182,8 +182,10 @@ A chave **nunca** vai para o código nem para mensagens: o repositório é públ
 - **Limites:** 30 perguntas por pessoa por hora. Quando os créditos acabam, o
   assistente avisa e volta a responder quando forem renovados.
 - **Privacidade:** as perguntas e os dados consultados para respondê-las passam
-  pela API da Anthropic. A plataforma não guarda o texto das conversas — só a
-  contagem de uso.
+  pela API da Anthropic. Cada conversa fica guardada na conta de quem a teve
+  (tabela `assistente_conversas`, as 50 mais recentes por pessoa), para ser
+  reaberta pelo botão Conversas: só a própria pessoa a vê — nem o
+  administrador — e pode excluí-la. Excluir a conta apaga as conversas dela.
 - **Para desligar:** remova a variável e faça um novo deploy.
 
 ## Proposta com IA (opcional)
