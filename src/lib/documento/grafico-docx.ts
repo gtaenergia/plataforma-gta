@@ -19,6 +19,11 @@ export type SerieDeColunas = { nome: string; cor: string; valores: number[] };
 export type GraficoDeColunas = {
   categorias: string[];
   series: SerieDeColunas[];
+  /**
+   * Título do gráfico, acima da área de plotagem (os gráficos das figuras da
+   * proposta com IA têm; o do Solar não). `null` quando não há ou o Word o apagou.
+   */
+  titulo: { texto: string; tamanho: number; negrito: boolean; cor: string } | null;
   tituloEixoValores: string;
   legenda: boolean;
   /** Espaço entre os grupos, em % da largura de uma coluna (padrão do Word: 150). */
@@ -145,6 +150,24 @@ export function lerGraficoDeColunas(graficoXml: string, temaXml: string): Grafic
   if (!n) return null;
   categorias = Array.from({ length: n }, (_, i) => categorias[i] ?? String(i + 1));
 
+  // O título do gráfico é filho direto de <c:chart>, antes da área de plotagem;
+  // os títulos dos eixos ficam dentro dela e não entram aqui.
+  const cabeca = graficoXml.match(/<c:chart>([\s\S]*?)<c:plotArea>/)?.[1] ?? "";
+  const tituloApagado = /<c:autoTitleDeleted val="(1|true)"/.test(cabeca);
+  const tituloDoGrafico = tituloApagado ? "" : (cabeca.match(/<c:title>([\s\S]*?)<\/c:title>/)?.[1] ?? "");
+  const textoDoTitulo = tituloDoGrafico.match(/<c:tx>([\s\S]*?)<\/c:tx>/)?.[1] ?? "";
+  const linhasDoTitulo = [...textoDoTitulo.matchAll(/<a:p>([\s\S]*?)<\/a:p>/g)]
+    .map((p) => decodificarXml([...p[1].matchAll(/<a:t>([^<]*)<\/a:t>/g)].map((t) => t[1]).join("")).trim())
+    .filter(Boolean);
+  const titulo = linhasDoTitulo.length
+    ? {
+        texto: linhasDoTitulo.join(" "),
+        tamanho: Number(textoDoTitulo.match(/\bsz="(\d+)"/)?.[1] ?? 1400) / 100,
+        negrito: /<a:(?:defRPr|rPr)\b[^>]*\bb="1"/.test(textoDoTitulo),
+        cor: corDoPreenchimento(textoDoTitulo, tema) ?? COR_TEXTO,
+      }
+    : null;
+
   const eixoValores = graficoXml.match(/<c:valAx>([\s\S]*?)<\/c:valAx>/)?.[1] ?? "";
   const tituloXml = eixoValores.match(/<c:title>([\s\S]*?)<\/c:title>/)?.[1] ?? "";
   const tituloEixoValores = decodificarXml([...tituloXml.matchAll(/<a:t>([^<]*)<\/a:t>/g)].map((t) => t[1]).join(""));
@@ -157,6 +180,7 @@ export function lerGraficoDeColunas(graficoXml: string, temaXml: string): Grafic
   return {
     categorias,
     series,
+    titulo,
     tituloEixoValores,
     legenda: /<c:legend>/.test(graficoXml),
     gapWidth: Number(barras.match(/<c:gapWidth val="(-?\d+)"/)?.[1] ?? 150),
@@ -185,9 +209,11 @@ const larguraTexto = (s: string, tamanho: number) => s.length * tamanho * 0.52;
 export function svgDoGrafico(g: GraficoDeColunas, largura: number, altura: number): string {
   const W = n2(largura), H = n2(altura);
   const tamRotulo = 9, tamTitulo = 10;
+  // Sem layout manual, a área de plotagem desce para dar lugar ao título do gráfico.
+  const topoArea = g.titulo ? 10 + g.titulo.tamanho * 1.3 + 4 : 10;
   const area = g.areaInterna
     ? { x: g.areaInterna.x * W, y: g.areaInterna.y * H, w: g.areaInterna.w * W, h: g.areaInterna.h * H }
-    : { x: g.tituloEixoValores ? 56 : 40, y: 10, w: W - (g.tituloEixoValores ? 56 : 40) - 12, h: H - 10 - (g.legenda ? 44 : 24) };
+    : { x: g.tituloEixoValores ? 56 : 40, y: topoArea, w: W - (g.tituloEixoValores ? 56 : 40) - 12, h: H - topoArea - (g.legenda ? 44 : 24) };
   const base = area.y + area.h;
   const maximo = Math.max(0, ...g.series.flatMap((s) => s.valores));
   const { passo, topo } = escalaDoEixo(maximo);
@@ -195,6 +221,13 @@ export function svgDoGrafico(g: GraficoDeColunas, largura: number, altura: numbe
 
   const partes: string[] = [];
   partes.push(`<rect x="0.375" y="0.375" width="${n2(W - 0.75)}" height="${n2(H - 0.75)}" fill="#FFFFFF" stroke="${COR_GRADE}" stroke-width="0.75"/>`);
+
+  if (g.titulo) {
+    partes.push(
+      `<text x="${n2(W / 2)}" y="${n2(8 + g.titulo.tamanho)}" text-anchor="middle" font-size="${n2(g.titulo.tamanho)}"` +
+        `${g.titulo.negrito ? ' font-weight="bold"' : ""} fill="${g.titulo.cor}">${escaparSvg(g.titulo.texto)}</text>`,
+    );
+  }
 
   // Grade e rótulos do eixo de valores.
   for (let v = 0; v <= topo + passo / 2; v += passo) {

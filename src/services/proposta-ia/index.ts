@@ -1,8 +1,10 @@
 import { z } from "zod";
 import type { ServiceModule } from "../types";
 import { identZod, naoVazio } from "../_shared";
-import { mapPropostaPadrao, TEMPLATE_SERVICOS } from "../_cpq/proposta";
+import { mapPropostaPadrao } from "../_cpq/proposta";
 import { parseNumber } from "@/lib/format";
+import { aplicarFiguras, ErroDeFigura } from "@/lib/docx/figuras";
+import { figurasSchema } from "@/lib/proposta-ia/figuras";
 import { SERVICO_IA, SERVICO_IA_LABEL } from "@/lib/propostas/types";
 
 /**
@@ -17,7 +19,15 @@ import { SERVICO_IA, SERVICO_IA_LABEL } from "@/lib/propostas/types";
  *
  * Não entra na lista de serviços do registro (`SERVICES`): não é um serviço, é
  * outro jeito de montar a proposta de um.
+ *
+ * O molde é uma cópia do template-servicos com um bloco a mais, entre o
+ * investimento e as condições gerais: o lugar das fotos e dos gráficos que a
+ * conversa põe no documento (`figuras`). Sem figuras o bloco some e o papel sai
+ * igual ao dos configuradores; com elas, o `posProcessar` as coloca ali (ver
+ * lib/docx/figuras.ts). O molde dos configuradores não muda.
  */
+
+export const TEMPLATE_PROPOSTA_IA = "src/services/_shared/template-proposta-ia.docx";
 
 const itemSchema = z.object({
   descricao: z.string().trim().min(1),
@@ -38,6 +48,8 @@ const zodSchema = z.object({
   prazoExecucao: naoVazio("Informe o prazo"),
   itens: z.array(itemSchema).min(1, "Ao menos um item de escopo").max(30),
   observacoes: z.array(z.string()).optional().default([]),
+  /** Fotos e gráficos, na ordem do documento. Só ids e números: as imagens são lidas no servidor. */
+  figuras: figurasSchema.optional().default([]),
 });
 type Form = z.infer<typeof zodSchema>;
 
@@ -48,12 +60,12 @@ export const propostaIaService: ServiceModule = {
   referencePrefix: "PROP",
   validityDays: 20,
   usesConfigurator: true,
-  templateFile: TEMPLATE_SERVICOS,
+  templateFile: TEMPLATE_PROPOSTA_IA,
   formSchema: { sections: [] },
   zodSchema,
   map: (formData) => {
     const f = formData as Form;
-    return mapPropostaPadrao({
+    const r = mapPropostaPadrao({
       clienteNome: f.clienteNome,
       cidadeUf: f.cidadeUf,
       referenciaSeq: f.referenciaSeq,
@@ -69,5 +81,17 @@ export const propostaIaService: ServiceModule = {
       prazoExecucao: f.prazoExecucao,
       engenheiroResponsavel: f.engenheiroResponsavel,
     });
+    // Abre o bloco {#temFiguras} do molde, onde o posProcessar põe as figuras.
+    return { ...r, data: { ...r.data, temFiguras: (f.figuras ?? []).length > 0 } };
+  },
+  posProcessar: async (docx, formData, { lerImagem }) => {
+    const figuras = figurasSchema.parse((formData as { figuras?: unknown }).figuras ?? []);
+    if (!figuras.length) return docx;
+    // Gráfico sai só dos números do formData; foto precisa de quem a leia.
+    const semLeitura = () => {
+      throw new ErroDeFigura("As fotos do documento só podem ser lidas de uma proposta salva. Abra a proposta pelo histórico e gere o documento de novo.");
+    };
+    if (!lerImagem && figuras.some((f) => f.tipo === "imagem")) semLeitura();
+    return aplicarFiguras(docx, figuras, lerImagem ?? (async () => semLeitura()));
   },
 };

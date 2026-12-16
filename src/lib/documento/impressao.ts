@@ -115,8 +115,11 @@ function alvosDasRelacoes(rels: string): Map<string, string> {
  * Troca as caixas vazias que o docx-preview deixa no lugar dos gráficos pelo
  * SVG do gráfico. Só age quando o número de caixas vazias bate com o de
  * gráficos do documento: na dúvida, a caixa fica como está.
+ *
+ * Serve à impressão (aqui) e à prévia da proposta com IA (LeitorDocx), que
+ * passam o elemento onde o docx-preview desenhou e o próprio arquivo.
  */
-async function desenharGraficos(corpo: HTMLElement, arquivo: Blob): Promise<void> {
+export async function desenharGraficos(corpo: HTMLElement, arquivo: Blob): Promise<void> {
   const vazias = Array.from(corpo.querySelectorAll<HTMLElement>("div")).filter(
     (d) => d.style.display === "inline-block" && d.style.position === "relative" && d.childElementCount === 0 && !!d.style.width && !!d.style.height,
   );

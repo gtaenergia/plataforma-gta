@@ -44,6 +44,14 @@ export interface Novidade {
 
 export const NOVIDADES: Novidade[] = [
   {
+    slug: "proposta-ia-conversa-2026-12",
+    titulo: "Novidade: Proposta com IA em forma de conversa",
+    mensagem:
+      "A Proposta com IA virou uma conversa. Em Nova proposta, abra o cartão Proposta com IA, descreva o que a proposta precisa ter e anexe os arquivos pelo botão + (fotos, plantas, faturas, Word, Excel, DWG, ZIP e outros, até 25 MB cada). A conversa pergunta o que falta; quando o serviço tem configurador, pergunta se você quer usá-lo e já o abre preenchido, ou segue redigindo na própria conversa. O documento aparece ao lado e pode ganhar fotos e gráficos. Quando estiver pronto, a conversa pergunta se pode enviar e manda para Aprovações. A conversa fica guardada e é de toda a equipe: qualquer pessoa continua de onde parou, inclusive depois do envio — cada mudança vira uma revisão nova na aprovação. O título da conversa é a referência da proposta, e ela também abre pelo Abrir conversa em Propostas e em Aprovações.",
+    link: "/nova/proposta-ia",
+    disponivel: propostaIaHabilitada,
+  },
+  {
     slug: "assistente-conhecimento-2026-12",
     titulo: "Assistente: base de conhecimento da GTA",
     mensagem:

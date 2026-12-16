@@ -1,10 +1,4 @@
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import Anthropic from "@anthropic-ai/sdk";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { COND_PADRAO } from "@/lib/condicoes-pagamento";
-import { MODELO } from "@/lib/proposta-ia/config";
+import { describe, expect, it } from "vitest";
 import { TIPOS_SERVICO } from "@/lib/proposta-ia/catalogo";
 import { preparoSchema } from "@/lib/proposta-ia/estado";
 import {
@@ -18,44 +12,9 @@ import {
 import { ESQUEMA_RESPOSTA } from "@/lib/proposta-ia/prompt";
 
 /**
- * Serviço com configurador na proposta com IA: em vez de texto livre, prepara
- * o configurador (no Solar, lendo a fatura) e converte o rascunho no lugar.
- * Rotas de verdade, stores num diretório temporário; fingidas só a sessão e a
- * API da Anthropic.
+ * A leitura da fatura vira a entrada do configurador Solar (preparo.ts). A
+ * abertura do configurador pela conversa está em proposta-conversa.test.ts.
  */
-
-type Quem = { id: string; email: string; name: string; role: string };
-const PAULO: Quem = { id: "u-paulo", email: "paulo@exemplo.com", name: "Paulo Souza", role: "member" };
-let usuarioAtual: Quem | null = PAULO;
-vi.mock("@/lib/session", () => ({
-  getCurrentUser: async () => usuarioAtual,
-  getSessionUser: async () => usuarioAtual,
-  requirePageUser: async () => usuarioAtual,
-}));
-
-let proximas: (string | Error)[] = [];
-const pedidos: Record<string, any>[] = []; // eslint-disable-line @typescript-eslint/no-explicit-any
-vi.mock("@/lib/proposta-ia/servidor", async (original) => ({
-  ...(await original<typeof import("@/lib/proposta-ia/servidor")>()),
-  criarCliente: () => ({
-    beta: {
-      messages: {
-        stream: (params: unknown) => {
-          pedidos.push(JSON.parse(JSON.stringify(params)));
-          const r = proximas.shift();
-          if (r instanceof Error) throw r;
-          return {
-            finalMessage: async () => ({
-              id: "m", type: "message", role: "assistant", model: MODELO, stop_reason: "end_turn",
-              usage: { input_tokens: 3000, output_tokens: 300, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
-              content: [{ type: "text", text: r ?? "" }],
-            }),
-          };
-        },
-      },
-    },
-  }),
-}));
 
 const FATURA = { fileId: "file_fatura", nome: "fatura-outubro.pdf", tipo: "pdf" as const, mediaType: "application/pdf", tamanho: 210000, enviadoEm: "2026-12-15T10:00:00Z" };
 
@@ -94,72 +53,6 @@ const LEITURA: LeituraSolar = {
   tipoInversor: "",
   observacoes: ["A cidade do formulário (Goiânia/GO) é diferente do endereço da instalação na fatura (Ibema/PR)."],
 };
-
-const json = (url: string, corpo: unknown) =>
-  new Request(`http://localhost${url}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corpo) });
-const ctx = (id: string) => ({ params: Promise.resolve({ id }) });
-
-let preparar: typeof import("@/app/api/proposta-ia/preparar/route");
-let redigir: typeof import("@/app/api/proposta-ia/redigir/route");
-let alterar: typeof import("@/app/api/proposta-ia/[id]/alterar/route");
-let store: ReturnType<typeof import("@/lib/propostas/store").getPropostaStore>;
-let cwdOriginal: string;
-let tmp: string;
-
-beforeAll(async () => {
-  cwdOriginal = process.cwd();
-  tmp = fs.mkdtempSync(path.join(os.tmpdir(), "proposta-ia-preparar-"));
-  const molde = "src/services/_shared/template-servicos.docx";
-  fs.mkdirSync(path.join(tmp, path.dirname(molde)), { recursive: true });
-  fs.copyFileSync(path.join(cwdOriginal, molde), path.join(tmp, molde));
-  process.chdir(tmp);
-  preparar = await import("@/app/api/proposta-ia/preparar/route");
-  redigir = await import("@/app/api/proposta-ia/redigir/route");
-  alterar = await import("@/app/api/proposta-ia/[id]/alterar/route");
-  store = (await import("@/lib/propostas/store")).getPropostaStore();
-});
-
-beforeEach(() => {
-  process.env.ANTHROPIC_API_KEY = "chave-de-teste";
-  proximas = [];
-  pedidos.length = 0;
-  usuarioAtual = PAULO;
-});
-
-afterAll(() => {
-  delete process.env.ANTHROPIC_API_KEY;
-  process.chdir(cwdOriginal);
-  fs.rmSync(tmp, { recursive: true, force: true });
-});
-
-/** Uma proposta com IA de serviço com configurador, como as criadas antes desta correção. */
-async function propostaIaAntiga(tipoServico: string, extra: Record<string, unknown> = {}, status: "rascunho" | "gerada" = "rascunho") {
-  return store.create({
-    serviceKey: "proposta-ia",
-    cliente: FORM_SOLAR.clienteNome,
-    referencia: "SOLAR-MOREIRA-005-2026",
-    status,
-    manual: false,
-    criadoPor: PAULO.email,
-    dados: {
-      ...FORM_SOLAR,
-      tipoServico,
-      engenheiroResponsavel: "Ana Beatriz Lima",
-      valorTotal: 10,
-      prazoExecucao: "0",
-      rascunho: {
-        titulo: "PROPOSTA — ENERGIA SOLAR",
-        objeto: "Sistema fotovoltaico de cerca de 2,5 kWp.",
-        itens: [{ descricao: "Sistema fotovoltaico", valor: 10, condicao: "" }],
-        observacoes: [],
-        prazoExecucao: "0",
-      },
-      conversa: [],
-      etapa: "revisao",
-      ...extra,
-    },
-  });
-}
 
 describe("Leitura da fatura → entrada do configurador Solar", () => {
   it("acha o município na base de irradiação sem depender de acento ou caixa", () => {
@@ -224,125 +117,5 @@ describe("Leitura da fatura → entrada do configurador Solar", () => {
     };
     conferir(esquemaSolar(), "solar");
     conferir(ESQUEMA_RESPOSTA as unknown as Record<string, unknown>, "redacao");
-  });
-});
-
-describe("Proposta com IA — serviço com configurador", () => {
-  it("Solar: lê a fatura com o modelo e abre o configurador já com consumo, município, tarifa e o padrão da plataforma", async () => {
-    proximas = [JSON.stringify(LEITURA)];
-    const res = await preparar.POST(json("/api/proposta-ia/preparar", { formulario: FORM_SOLAR }));
-    expect(res.status).toBe(200);
-    const corpo = await res.json();
-    expect(corpo.proposta.serviceKey).toBe("solar");
-    expect(corpo.destino).toBe(`/nova/solar?proposta=${corpo.proposta.id}`);
-    expect(corpo.proposta.referencia).toMatch(/^GTA-\d{4}-.*-SOLAR-\d{3}$/);
-    const dados = corpo.proposta.dados;
-    expect(dados).toMatchObject({ clienteNome: FORM_SOLAR.clienteNome, cidadeUf: "Goiânia/GO", municipio: "IBEMA - PR", margemSeguranca: 20, tarifaEnergia: "0,8912" });
-    expect(typeof dados.referenciaSeq).toBe("number");
-    expect(dados.consumo).toHaveLength(12);
-    // O padrão vigente do Solar vai junto: reaberto, o configurador não o semeia.
-    for (const k of ["fator", "viagens", "eficiencia", "overloadDesejado"]) expect(typeof dados[k]).toBe("number");
-    // Sem prazo informado, fica o do configurador.
-    expect(dados).not.toHaveProperty("prazoExecucao");
-    expect(corpo.resumo.estimados).toEqual([2]);
-
-    expect(pedidos).toHaveLength(1);
-    const p = pedidos[0];
-    expect(p.model).toBe(MODELO);
-    expect(p.fallbacks).toBe("default");
-    expect(p.output_config.format.type).toBe("json_schema");
-    expect(p.output_config.format.schema.properties.distribuidora.enum).toContain("Copel-DIS");
-    const blocos = p.messages[0].content;
-    expect(blocos[0]).toMatchObject({ type: "document", source: { type: "file", file_id: "file_fatura" } });
-    expect(blocos.at(-1).text).toContain("ar-condicionado");
-  });
-
-  it("converte no lugar a proposta com IA que já existia: mesmo registro, vínculo com o CRM mantido", async () => {
-    const antiga = await propostaIaAntiga("Energia solar fotovoltaica", { negociacaoId: "neg-solar-1" });
-    proximas = [JSON.stringify(LEITURA)];
-    const res = await preparar.POST(json("/api/proposta-ia/preparar", { propostaId: antiga.id, formulario: { ...FORM_SOLAR, prazoExecucao: "0" } }));
-    expect(res.status).toBe(200);
-    const corpo = await res.json();
-    expect(corpo.proposta.id).toBe(antiga.id);
-    const salva = await store.get(antiga.id);
-    expect(salva?.serviceKey).toBe("solar");
-    expect(salva?.status).toBe("rascunho");
-    expect(salva?.dados.negociacaoId).toBe("neg-solar-1");
-    // O texto livre e a conversa não seguem: o documento sai do configurador.
-    expect(salva?.dados).not.toHaveProperty("rascunho");
-    expect(salva?.dados).not.toHaveProperty("valorTotal");
-    // O prazo "0" da proposta antiga não segue: fica o padrão do configurador.
-    expect(salva?.dados).not.toHaveProperty("prazoExecucao");
-  });
-
-  it("uma proposta já gerada fica no histórico; o configurador abre um rascunho novo", async () => {
-    const gerada = await propostaIaAntiga("Energia solar fotovoltaica", {}, "gerada");
-    const res = await preparar.POST(json("/api/proposta-ia/preparar", { propostaId: gerada.id, formulario: { ...FORM_SOLAR, anexos: [], descricao: "" } }));
-    expect(res.status).toBe(200);
-    const corpo = await res.json();
-    expect(corpo.proposta.id).not.toBe(gerada.id);
-    expect((await store.get(gerada.id))?.serviceKey).toBe("proposta-ia");
-    // Sem fatura nem descrição, nada a ler: nenhum pedido ao modelo.
-    expect(pedidos).toHaveLength(0);
-    expect(corpo.resumo).toBeNull();
-  });
-
-  it("outros configuradores abrem com os dados do cliente, sem chamar o modelo e no formato de campo de cada tela", async () => {
-    const spda = await preparar.POST(json("/api/proposta-ia/preparar", { formulario: { ...FORM_SOLAR, tipoServico: "SPDA e gerenciamento de risco", localAtividade: "Galpão 2", prazoExecucao: "30 dias" } }));
-    expect(spda.status).toBe(200);
-    const a = await spda.json();
-    expect(a.destino).toMatch(/^\/nova\/spda\?proposta=/);
-    expect(a.proposta.dados).toMatchObject({ localAtividade: "Galpão 2", prazoExecucao: "30 dias", validadeDias: 20 });
-    expect(typeof a.proposta.dados.referenciaSeq).toBe("number");
-    expect(a.proposta.dados).not.toHaveProperty("consumo");
-    // Condição de pagamento escolhida segue; a padrão fica com a do configurador.
-    expect(a.proposta.dados.cond).toEqual(FORM_SOLAR.cond);
-    const padrao = await preparar.POST(json("/api/proposta-ia/preparar", { formulario: { ...FORM_SOLAR, tipoServico: "Projeto elétrico de baixa tensão", cond: COND_PADRAO } }));
-    expect((await padrao.json()).proposta.dados).not.toHaveProperty("cond");
-
-    const mdo = await preparar.POST(json("/api/proposta-ia/preparar", { formulario: { ...FORM_SOLAR, tipoServico: "Fornecimento de mão de obra" } }));
-    const b = await mdo.json();
-    expect(b.proposta.serviceKey).toBe("mao-de-obra");
-    expect(b.proposta.dados.validadeDias).toBe("20");
-    expect(typeof b.proposta.dados.referenciaSeq).toBe("string");
-    expect(pedidos).toHaveLength(0);
-  });
-
-  it("tipo sem configurador não passa por aqui", async () => {
-    const res = await preparar.POST(json("/api/proposta-ia/preparar", { formulario: { ...FORM_SOLAR, tipoServico: "Inspeção termográfica" } }));
-    expect(res.status).toBe(422);
-  });
-
-  it("leitura fora do formato duas vezes: erro claro e nada gravado", async () => {
-    const antes = (await store.list()).length;
-    proximas = ["não é json", "{}"];
-    const res = await preparar.POST(json("/api/proposta-ia/preparar", { formulario: FORM_SOLAR }));
-    expect(res.status).toBe(422);
-    expect((await res.json()).error).toMatch(/fatura/);
-    expect(pedidos).toHaveLength(2);
-    expect((await store.list()).length).toBe(antes);
-  });
-
-  it("anexo que já saiu da API (90 dias): lê só a descrição e avisa para anexar de novo", async () => {
-    const expirado = Anthropic.APIError.generate(404, { type: "error", error: { type: "not_found_error", message: "File not found" } }, "File not found", new Headers());
-    proximas = [expirado, JSON.stringify({ ...LEITURA, consumoMensal: [], municipio: "", uf: "" })];
-    const res = await preparar.POST(json("/api/proposta-ia/preparar", { formulario: FORM_SOLAR }));
-    expect(res.status).toBe(200);
-    const corpo = await res.json();
-    expect(corpo.resumo.observacoes[0]).toMatch(/anexe-a de novo/);
-    expect(pedidos).toHaveLength(2);
-    // A segunda tentativa vai sem o bloco do arquivo, só com o texto.
-    expect(pedidos[1].messages[0].content.map((b: { type: string }) => b.type)).toEqual(["text"]);
-  });
-
-  it("redigir e alterar recusam serviço com configurador, sem chamar o modelo", async () => {
-    const r = await redigir.POST(json("/api/proposta-ia/redigir", { formulario: { ...FORM_SOLAR, engenheiroResponsavel: "Ana Beatriz Lima", valorTotal: 25000, prazoExecucao: "45 dias" } }));
-    expect(r.status).toBe(409);
-    expect((await r.json()).error).toMatch(/configurador/);
-
-    const antiga = await propostaIaAntiga("Energia solar fotovoltaica");
-    const a = await alterar.POST(json(`/api/proposta-ia/${antiga.id}/alterar`, { pedido: "Inclua o gráfico de geração." }), ctx(antiga.id));
-    expect(a.status).toBe(409);
-    expect(pedidos).toHaveLength(0);
   });
 });

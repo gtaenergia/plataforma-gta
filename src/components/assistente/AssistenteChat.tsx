@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, CheckCircle2, History, ListPlus, MessageCircle, RotateCcw, SendHorizontal, Square, Trash2, Truck, UserPlus, X, type LucideIcon } from "lucide-react";
 import { LINK_DO_CARTAO, MAX_MENSAGENS_GUARDADAS, type MensagemGuardada, type ResumoDaConversa } from "@/lib/assistente/conversas";
@@ -179,6 +180,8 @@ function quando(iso: string): string {
 }
 
 export function AssistenteChat({ chave, primeiroNome }: { chave: string; primeiroNome: string }) {
+  // A Proposta com IA é uma conversa em tela cheia: lá o botão flutuante seria um segundo chat sobre a caixa de texto.
+  const oculto = usePathname()?.startsWith("/nova/proposta-ia") ?? false;
   const [aberto, setAberto] = useState(false);
   const [mensagens, setMensagens] = useState<Mensagem[]>([]);
   const [rascunho, setRascunho] = useState("");
@@ -263,9 +266,10 @@ export function AssistenteChat({ chave, primeiroNome }: { chave: string; primeir
 
   // Com o botão na tela, o fim de cada página ganha espaço para rolar o conteúdo acima dele (ver globals.css).
   useEffect(() => {
+    if (oculto) return;
     document.body.classList.add("com-assistente");
     return () => document.body.classList.remove("com-assistente");
-  }, []);
+  }, [oculto]);
 
   useEffect(() => {
     if (!aberto) return;
@@ -461,6 +465,7 @@ export function AssistenteChat({ chave, primeiroNome }: { chave: string; primeir
   /** A última pergunta sem resposta, para o "Tentar de novo". */
   const semResposta = !respondendo && mensagens.length > 0 && mensagens[mensagens.length - 1].papel === "usuario";
 
+  if (oculto) return null;
   return (
     <div className="print:hidden">
       {aberto && (

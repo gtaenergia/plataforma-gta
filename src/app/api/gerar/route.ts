@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { getService } from "@/services/registry";
 import { renderDocx } from "@/lib/docx/generate";
+import { ErroDeFigura } from "@/lib/docx/figuras";
 import { getCurrentUser } from "@/lib/session";
 import { getPropostaStore } from "@/lib/propostas/store";
 import { devolverAoComercial, negociacaoDaProposta } from "@/lib/crm/retorno";
@@ -42,13 +43,35 @@ export async function POST(req: Request) {
     );
   }
 
+  // As figuras (fotos e gráficos da proposta com IA) só guardam o id do anexo;
+  // os bytes saem da conversa da proposta salva. Sem proposta não há de onde
+  // ler, e um id vindo do navegador nunca alcança o anexo de outra proposta
+  // (lerImagemDoAnexo confere o dono).
+  const propostaId = body.propostaId;
+  const figuras = (parsed.data as { figuras?: unknown }).figuras;
+  if (service.posProcessar && Array.isArray(figuras) && figuras.length && !propostaId) {
+    return NextResponse.json(
+      { error: "Este documento tem fotos ou gráficos, que só podem ser lidos de uma proposta salva. Abra a proposta pelo histórico e gere o documento de novo." },
+      { status: 400 },
+    );
+  }
+
   try {
     const { data, patch } = service.map(parsed.data);
 
     const templatePath = path.join(process.cwd(), service.templateFile);
     const templateBuffer = fs.readFileSync(templatePath);
 
-    const out = renderDocx(templateBuffer, data as Record<string, unknown>, patch);
+    let out = renderDocx(templateBuffer, data as Record<string, unknown>, patch);
+    if (service.posProcessar) {
+      out = await service.posProcessar(out, parsed.data, {
+        // Carregado só quando há foto a ler: o armazenamento da conversa traz
+        // junto os leitores de anexos, pesados para os configuradores que não os usam.
+        lerImagem: propostaId
+          ? async (anexoId) => (await import("@/lib/proposta-ia/conversa/imagens")).lerImagemDoAnexo(propostaId, anexoId)
+          : undefined,
+      });
+    }
 
     const ref = (data as Record<string, unknown>).referencia as string | undefined;
     const filename = `${ref ?? service.key}.docx`;
@@ -120,6 +143,7 @@ export async function POST(req: Request) {
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Erro ao gerar o documento.";
-    return NextResponse.json({ error: message }, { status: 500 });
+    // Figura que não abre é problema dos dados da proposta, não do servidor.
+    return NextResponse.json({ error: message }, { status: err instanceof ErroDeFigura ? 422 : 500 });
   }
 }

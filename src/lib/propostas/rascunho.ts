@@ -6,7 +6,7 @@ import { parseNumber } from "@/lib/format";
  * Os configuradores sugerem o preço até a pessoa mexer no campo
  * (`precoTocado`). Ao reabrir por `?proposta=ID`, só um preço salvo deve
  * travar a sugestão: o rascunho criado pela Proposta com IA
- * (`/api/proposta-ia/preparar`) ou pelo CRM (`/api/crm/montar-proposta`)
+ * (a conversa da proposta, ao abrir o configurador) ou pelo CRM (`/api/crm/montar-proposta`)
  * chega sem o campo, e o formulário inicial de alguns configuradores traz
  * "0" — nos dois casos o configurador precisa aplicar o sugerido.
  *

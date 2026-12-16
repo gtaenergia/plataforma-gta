@@ -13,6 +13,10 @@ import { Loader2 } from "lucide-react";
  * A página tem a largura do A4. Onde ela não cabe (celular, janela estreita), o
  * leitor a reduz por inteiro até caber, em vez de cortá-la ou obrigar a rolar
  * para o lado.
+ *
+ * O docx-preview desenha as fotos, mas deixa uma caixa vazia no lugar dos
+ * gráficos nativos do Word; o mesmo redesenho em SVG do PDF (ver
+ * lib/documento/impressao.ts) os põe na prévia, a partir dos dados do arquivo.
  */
 export function LeitorDocx({ url, versao, className = "" }: { url: string; versao: number; className?: string }) {
   const corpo = useRef<HTMLDivElement>(null);
@@ -47,8 +51,8 @@ export function LeitorDocx({ url, versao, className = "" }: { url: string; versa
         const res = await fetch(`${url}${url.includes("?") ? "&" : "?"}v=${versao}`, { cache: "no-store" });
         if (!res.ok) throw new Error(String(res.status));
         const blob = await res.blob();
-        // Carregado só aqui: a biblioteca é grande e só esta tela a usa.
-        const { renderAsync } = await import("docx-preview");
+        // Carregados só aqui: a biblioteca é grande e só esta tela a usa.
+        const [{ renderAsync }, { desenharGraficos }] = await Promise.all([import("docx-preview"), import("@/lib/documento/impressao")]);
         if (cancelado || !corpo.current || !estilos.current) return;
         corpo.current.innerHTML = "";
         corpo.current.style.zoom = "";
@@ -62,6 +66,9 @@ export function LeitorDocx({ url, versao, className = "" }: { url: string; versa
           renderFooters: true,
           useBase64URL: true,
         });
+        if (cancelado) return;
+        // Um gráfico que não se deixe redesenhar fica como a caixa vazia; o resto da prévia segue.
+        await desenharGraficos(corpo.current, blob).catch(() => undefined);
         if (cancelado) return;
         larguraPagina.current = corpo.current.querySelector<HTMLElement>("section.docx")?.offsetWidth ?? 0;
         ajustarEscala();

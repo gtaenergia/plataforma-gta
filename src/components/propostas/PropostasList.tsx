@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { ServiceIcon } from "@/components/ServiceIcon";
 import { Alert, Badge, EmptyState, Loading, Marca, type Tone } from "@/components/ui";
 import { usePaginacao, Paginacao } from "@/components/Paginacao";
-import { rotuloDoServico, statusPropostaLabel, STATUS_PROPOSTA, type Proposta } from "@/lib/propostas/types";
+import { rotuloDoServico, statusPropostaLabel, STATUS_PROPOSTA, SERVICO_IA, type Proposta } from "@/lib/propostas/types";
 import { Campo } from "@/components/Campo";
 
 const STATUS_TONE: Record<string, Tone> = {
@@ -30,6 +30,8 @@ function fmtData(iso: string) {
 export function PropostasList({ podeEnviar }: { podeEnviar: boolean }) {
   const router = useRouter();
   const [propostas, setPropostas] = useState<Proposta[]>([]);
+  /** propostaId → conversaId: as propostas que nasceram (ou seguem) numa conversa. */
+  const [conversas, setConversas] = useState<Record<string, string>>({});
   const [services, setServices] = useState<ServiceMeta[]>([]);
   const [loading, setLoading] = useState(true);
   const [erro, setErro] = useState<string | null>(null);
@@ -49,6 +51,7 @@ export function PropostasList({ podeEnviar }: { podeEnviar: boolean }) {
     ])
       .then(([p, s]) => {
         setPropostas(p.propostas ?? []);
+        setConversas(p.conversas ?? {});
         setServices(s.services ?? []);
       })
       .catch(() => setErro("Falha ao carregar."))
@@ -235,7 +238,12 @@ export function PropostasList({ podeEnviar }: { podeEnviar: boolean }) {
                 )}
                 {podeReabrir && (
                   <Link href={`/nova/${p.serviceKey}?proposta=${p.id}`} className="btn-secondary flex-1 justify-center !py-2 text-xs">
-                    Abrir
+                    {p.serviceKey === SERVICO_IA ? "Abrir conversa" : "Abrir"}
+                  </Link>
+                )}
+                {conversas[p.id] && p.serviceKey !== SERVICO_IA && (
+                  <Link href={`/nova/proposta-ia/${conversas[p.id]}`} className="btn-secondary flex-1 justify-center !py-2 text-xs">
+                    Conversa
                   </Link>
                 )}
                 {podeReabrir && (
@@ -309,7 +317,12 @@ export function PropostasList({ podeEnviar }: { podeEnviar: boolean }) {
                       )}
                       {podeReabrir && (
                         <Link href={`/nova/${p.serviceKey}?proposta=${p.id}`} className="btn-link text-xs">
-                          Abrir
+                          {p.serviceKey === SERVICO_IA ? "Abrir conversa" : "Abrir"}
+                        </Link>
+                      )}
+                      {conversas[p.id] && p.serviceKey !== SERVICO_IA && (
+                        <Link href={`/nova/proposta-ia/${conversas[p.id]}`} className="btn-link text-xs">
+                          Conversa
                         </Link>
                       )}
                       {podeReabrir && (

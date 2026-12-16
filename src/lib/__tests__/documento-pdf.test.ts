@@ -167,12 +167,8 @@ describe("Gerar PDF em todas as telas que geram proposta", () => {
     expect(fonte).not.toContain("res.blob()");
   });
 
-  it("a Proposta com IA também", () => {
-    const acoes = fs.readFileSync(path.join(process.cwd(), "src/components/proposta-ia/acoes.ts"), "utf8");
-    expect(acoes).toContain("entregarDocumento(res, formato,");
-    for (const tela of ["PropostaIaFormulario.tsx", "PropostaIaAlteracoes.tsx"]) {
-      const fonte = fs.readFileSync(path.join(process.cwd(), "src/components/proposta-ia", tela), "utf8");
-      expect(fonte).toContain('gerar("pdf")');
-    }
+  it("a conversa da Proposta com IA também", () => {
+    const fonte = fs.readFileSync(path.join(process.cwd(), "src/components/proposta-ia/conversa/Conversa.tsx"), "utf8");
+    expect(fonte).toContain('entregarDocumento(res, "pdf",');
   });
 });

@@ -21,14 +21,41 @@ export async function carregarPropostaIa(id: string): Promise<Proposta | null> {
   return p && p.serviceKey === SERVICO_IA ? p : null;
 }
 
-/** O .docx do texto atual, sem registrar nada no histórico (a prévia). */
-export function docxDaProposta(dados: Partial<DadosPropostaIa>): { buffer: Buffer; referencia: string } {
+/** O formData validado e os dados do molde do texto atual. Lança se o texto não estiver completo. */
+function dadosDoMolde(dados: Partial<DadosPropostaIa>) {
   const servico = getService(SERVICO_IA)!;
   const formData = montarFormData(lerDados(dados as Record<string, unknown>) as DadosPropostaIa);
   const valido = servico.zodSchema.parse(formData);
-  const { data, patch } = servico.map(valido);
+  return { servico, valido, ...servico.map(valido) };
+}
+
+/**
+ * A referência que o documento do texto atual leva, sem montar o .docx. É o que
+ * a redação e a alteração gravam na proposta: montar o arquivo inteiro (e ler
+ * as fotos das figuras do armazenamento) só para saber a referência seria
+ * trabalho jogado fora, e uma foto fora do ar travaria a gravação do texto.
+ */
+export function referenciaDaProposta(dados: Partial<DadosPropostaIa>): string {
+  const { data } = dadosDoMolde(dados);
+  return String((data as Record<string, unknown>).referencia ?? "proposta");
+}
+
+/**
+ * O .docx do texto atual, sem registrar nada no histórico (a prévia). As fotos
+ * das figuras vêm dos anexos da conversa da proposta `propostaId`; sem ele, um
+ * texto com figuras não monta (o erro diz por quê).
+ */
+export async function docxDaProposta(dados: Partial<DadosPropostaIa>, propostaId?: string): Promise<{ buffer: Buffer; referencia: string }> {
+  const { servico, valido, data, patch } = dadosDoMolde(dados);
   const molde = fs.readFileSync(path.join(process.cwd(), servico.templateFile));
-  return { buffer: renderDocx(molde, data as Record<string, unknown>, patch), referencia: String((data as Record<string, unknown>).referencia ?? "proposta") };
+  let buffer = renderDocx(molde, data as Record<string, unknown>, patch);
+  if (servico.posProcessar) {
+    buffer = await servico.posProcessar(buffer, valido, {
+      // Carregado só quando há foto a ler: as rotas que importam este módulo não precisam do armazenamento da conversa.
+      lerImagem: propostaId ? async (anexoId) => (await import("./conversa/imagens")).lerImagemDoAnexo(propostaId, anexoId) : undefined,
+    });
+  }
+  return { buffer, referencia: String((data as Record<string, unknown>).referencia ?? "proposta") };
 }
 
 /** Redações e alterações da pessoa na última hora. */

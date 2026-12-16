@@ -3,6 +3,7 @@ import { formatBRL, formatDecimal } from "@/lib/format";
 import { montarFormaPagamento, type CondPag } from "@/lib/condicoes-pagamento";
 import { prefixoDoTipo } from "./catalogo";
 import { ANEXO_MAX_QTD, MAX_CARACTERES_DESCRICAO } from "./config";
+import type { Figura } from "./figuras";
 
 /**
  * O que a proposta com IA guarda em `proposta.dados`: o formulário, os anexos,
@@ -106,6 +107,8 @@ export interface DadosPropostaIa extends FormularioProposta {
   rascunho?: Rascunho;
   conversa: MensagemConversa[];
   etapa?: EtapaPropostaIa;
+  /** Fotos e gráficos do documento (ver `figuras.ts`). */
+  figuras?: Figura[];
 }
 
 export const totalDosItens = (itens: ItemRascunho[]) => Math.round(itens.reduce((s, i) => s + (i.valor > 0 ? i.valor : 0), 0) * 100) / 100;
@@ -136,6 +139,8 @@ export function montarFormData(d: DadosPropostaIa): Record<string, unknown> {
     prazoExecucao: r.prazoExecucao,
     itens: r.itens.map((i) => ({ descricao: i.descricao, valor: i.valor > 0 ? valorParaForm(i.valor) : "0", condicao: i.condicao })),
     observacoes: r.observacoes,
+    // Só ids e números: os bytes das imagens são lidos do armazenamento na hora de montar o .docx.
+    figuras: d.figuras ?? [],
   };
 }
 

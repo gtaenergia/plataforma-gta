@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -81,12 +82,15 @@ export function OrcamentoDetalhe({
   currentEmail,
   isAdmin,
   oneDriveAtivo,
+  linkDaConversa = null,
 }: {
   inicial: Orcamento;
   perms: PermissaoKey[];
   currentEmail: string;
   isAdmin: boolean;
   oneDriveAtivo: boolean;
+  /** A conversa em que a proposta foi montada: dali sai a próxima revisão. */
+  linkDaConversa?: string | null;
 }) {
   const router = useRouter();
   const pode = (k: PermissaoKey) => perms.includes(k);
@@ -374,7 +378,14 @@ export function OrcamentoDetalhe({
           </div>
           {/* Mesmo marcador da lista: o estado tem de ser reconhecível como a
               mesma coisa nas duas telas. */}
-          <Marca tone={ESTACAO_TONE[orc.estacao] ?? "slate"}>{estacaoLabel(orc.estacao)}</Marca>
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            {linkDaConversa && (
+              <Link href={linkDaConversa} className="btn-secondary !py-1.5 text-sm">
+                Abrir conversa
+              </Link>
+            )}
+            <Marca tone={ESTACAO_TONE[orc.estacao] ?? "slate"}>{estacaoLabel(orc.estacao)}</Marca>
+          </div>
         </div>
         {orc.descricao && <p className="mt-3 text-sm text-slate-600 dark:text-slate-300">{orc.descricao}</p>}
         <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 subtitle">

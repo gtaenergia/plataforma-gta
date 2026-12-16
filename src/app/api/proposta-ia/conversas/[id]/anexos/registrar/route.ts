@@ -1,0 +1,47 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { getCurrentUser } from "@/lib/session";
+import { pareceId } from "@/lib/documentos/envio";
+import { getConversasStore } from "@/lib/proposta-ia/conversa/store";
+import { enderecoDaConversa, registrarAnexo } from "@/lib/proposta-ia/conversa/anexos";
+import { MAX_BYTES_ANEXO, anexoPublico } from "@/lib/proposta-ia/conversa/tipos";
+
+export const runtime = "nodejs";
+export const maxDuration = 60;
+
+type Ctx = { params: Promise<{ id: string }> };
+const corpoSchema = z.object({ url: z.string().url().max(2000), nome: z.string().trim().min(1).max(300) });
+
+/**
+ * Registra um arquivo que o navegador acabou de mandar direto ao
+ * armazenamento: confere que ele está na pasta desta conversa, lê o conteúdo
+ * e guarda o anexo.
+ */
+export async function POST(req: Request, ctx: Ctx) {
+  const me = await getCurrentUser();
+  if (!me) return NextResponse.json({ error: "Não autenticado." }, { status: 401 });
+  const { id } = await ctx.params;
+  if (!pareceId(id) || !(await getConversasStore().get(id))) return NextResponse.json({ error: "Conversa não encontrada." }, { status: 404 });
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Corpo inválido." }, { status: 400 });
+  }
+  const parsed = corpoSchema.safeParse(body);
+  if (!parsed.success) return NextResponse.json({ error: "Dados inválidos." }, { status: 422 });
+  const { url, nome } = parsed.data;
+  // Só o nosso armazenamento e só a pasta desta conversa: nunca um endereço qualquer vindo do navegador.
+  if (!enderecoDaConversa(url, id)) return NextResponse.json({ error: "Arquivo fora da conversa." }, { status: 422 });
+  try {
+    const r = await fetch(url);
+    if (!r.ok) return NextResponse.json({ error: "O arquivo não foi encontrado no armazenamento." }, { status: 404 });
+    const bytes = Buffer.from(await r.arrayBuffer());
+    if (bytes.length === 0 || bytes.length > MAX_BYTES_ANEXO) return NextResponse.json({ error: "Tamanho de arquivo inválido." }, { status: 413 });
+    const anexo = await registrarAnexo({ conversaId: id, nome, bytes, onde: { url, blob: true }, quem: { email: me.email, nome: me.name || me.email } });
+    return NextResponse.json({ anexo: anexoPublico(anexo) }, { status: 201 });
+  } catch (e) {
+    console.error("Proposta em conversa: o anexo enviado direto não foi registrado —", e);
+    return NextResponse.json({ error: "Não foi possível registrar o arquivo agora. Tente de novo." }, { status: 502 });
+  }
+}

@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import type { LerImagem } from "@/lib/proposta-ia/figuras";
 
 /**
  * Contrato de um serviço da plataforma.
@@ -79,6 +80,15 @@ export interface MapResult {
   patch?: (zip: import("pizzip")) => void;
 }
 
+/** O que quem monta o .docx oferece ao `posProcessar` de um serviço. */
+export interface ContextoPosProcessar {
+  /**
+   * Lê os bytes de uma imagem anexada à proposta (as fotos das figuras). Falta
+   * quando o documento é montado sem uma proposta salva por trás.
+   */
+  lerImagem?: LerImagem;
+}
+
 export interface ServiceModule {
   /** Identificador único (usado em URLs e no banco) */
   key: string;
@@ -109,4 +119,11 @@ export interface ServiceModule {
   zodSchema: z.ZodTypeAny;
   /** Transforma dados do formulário em dados do molde (+ patch opcional) */
   map: (formData: Record<string, unknown>) => MapResult;
+  /**
+   * Passo assíncrono opcional sobre o .docx já preenchido, para o que o
+   * docxtemplater não faz e que precisa buscar dados fora do formulário (as
+   * fotos e os gráficos da proposta com IA). Recebe o formData já validado pelo
+   * `zodSchema`. Serviço sem ele sai do `renderDocx` como sempre saiu.
+   */
+  posProcessar?: (docx: Buffer, formData: unknown, ctx: ContextoPosProcessar) => Promise<Buffer>;
 }

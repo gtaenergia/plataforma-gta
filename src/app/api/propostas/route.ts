@@ -3,6 +3,7 @@ import { getPropostaStore } from "@/lib/propostas/store";
 import { createPropostaSchema } from "@/lib/propostas/types";
 import { getCurrentUser } from "@/lib/session";
 import { nomesDaEquipe } from "@/lib/users/diretorio";
+import { getConversasStore } from "@/lib/proposta-ia/conversa/store";
 
 export const runtime = "nodejs";
 
@@ -19,7 +20,11 @@ export async function GET() {
     criadoPorNome: nomeDe(p.criadoPor ?? "") ?? p.criadoPor,
   }));
 
-  return NextResponse.json({ propostas: enriquecidas });
+  // propostaId → conversaId: o botão "Conversa" das propostas que nasceram numa conversa.
+  const conversas = await getConversasStore()
+    .conversasDasPropostas()
+    .catch(() => ({}));
+  return NextResponse.json({ propostas: enriquecidas, conversas });
 }
 
 export async function POST(req: Request) {

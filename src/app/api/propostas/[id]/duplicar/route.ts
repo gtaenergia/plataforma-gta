@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getPropostaStore } from "@/lib/propostas/store";
 import { getCurrentUser } from "@/lib/session";
+import { SERVICO_IA } from "@/lib/propostas/types";
 
 export const runtime = "nodejs";
 
@@ -25,7 +26,13 @@ export async function POST(_req: Request, ctx: Ctx) {
   // O configurador reabre a partir de `dados`, então basta ajustar esses campos.
   const proximoSeq = await store.nextSeq(original.serviceKey);
   const hoje = new Date().toISOString().slice(0, 10);
-  const dados = { ...(original.dados ?? {}), referenciaSeq: proximoSeq, dataEmissao: hoje };
+  const dados: Record<string, unknown> = { ...(original.dados ?? {}), referenciaSeq: proximoSeq, dataEmissao: hoje };
+  // Proposta com IA: a cópia abre uma conversa nova. As fotos ficam com a conversa
+  // original (são arquivos dela); os gráficos, que são só números, vão junto.
+  if (original.serviceKey === SERVICO_IA) {
+    dados.conversa = [];
+    dados.figuras = (Array.isArray(dados.figuras) ? dados.figuras : []).filter((f) => (f as { tipo?: string })?.tipo === "grafico");
+  }
 
   const copia = await store.create({
     serviceKey: original.serviceKey,

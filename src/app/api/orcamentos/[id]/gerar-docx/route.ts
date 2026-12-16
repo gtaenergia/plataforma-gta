@@ -10,6 +10,7 @@ import { DOCX_CONTENT_TYPE, sanitizarNomeAnexo, type AnexoRef } from "@/lib/orca
 import { getPropostaStore } from "@/lib/propostas/store";
 import { getService } from "@/services/registry";
 import { renderDocx } from "@/lib/docx/generate";
+import { ErroDeFigura } from "@/lib/docx/figuras";
 
 export const runtime = "nodejs";
 
@@ -59,9 +60,17 @@ export async function POST(_req: Request, ctx: Ctx) {
     const { data, patch } = service.map(parsed.data);
     const templateBuffer = fs.readFileSync(path.join(process.cwd(), service.templateFile));
     buffer = renderDocx(templateBuffer, data as Record<string, unknown>, patch);
+    // Fotos e gráficos da proposta com IA: as imagens saem dos anexos da conversa da proposta vinculada
+    // (o módulo da conversa só é carregado quando há foto a ler).
+    if (service.posProcessar) {
+      const propostaId = orc.propostaId;
+      buffer = await service.posProcessar(buffer, parsed.data, {
+        lerImagem: async (anexoId) => (await import("@/lib/proposta-ia/conversa/imagens")).lerImagemDoAnexo(propostaId, anexoId),
+      });
+    }
   } catch (err) {
     const message = err instanceof Error ? err.message : "Erro ao gerar o documento.";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: message }, { status: err instanceof ErroDeFigura ? 422 : 500 });
   }
 
   const anexoId = crypto.randomUUID();
