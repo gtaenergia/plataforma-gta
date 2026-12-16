@@ -7,6 +7,8 @@ import { Moon, Settings, Sun } from "lucide-react";
 import { NotificacoesSino } from "./NotificacoesSino";
 import { SeletorProdutoLista } from "./SeletorProduto";
 import { Avatar } from "./ui";
+import { ItemInstalarAplicativo, JanelaInstalarAplicativo } from "./pwa/InstalarAplicativo";
+import type { PlataformaInstalavel } from "@/lib/pwa/instalacao";
 import { itemAtivo, produtoDaRota, produtosVisiveis } from "@/lib/produtos/registry";
 
 /**
@@ -37,6 +39,9 @@ export function AppHeaderCliente({
   const [menuAberto, setMenuAberto] = useState(false);
   const [navAberto, setNavAberto] = useState(false);
   const [dark, setDark] = useState(false);
+  /* Fica aqui, e não no menu: o menu fecha ao tocar no item, e a janela com os
+     passos precisa continuar aberta. */
+  const [passosInstalar, setPassosInstalar] = useState<PlataformaInstalavel | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
   // estado inicial do tema (o script no <head> já aplicou a classe)
@@ -222,14 +227,19 @@ export function AppHeaderCliente({
                     Painel do administrador
                   </MenuLink>
                 )}
-                <button
-                  onClick={alternarTema}
-                  role="menuitem"
-                  className="toque flex w-full items-center justify-between border-t border-slate-100 px-4 py-2.5 text-left text-sm hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-700"
-                >
-                  <span>Tema {dark ? "escuro" : "claro"}</span>
-                  {dark ? <Moon className="h-4 w-4" aria-hidden /> : <Sun className="h-4 w-4" aria-hidden />}
-                </button>
+                {/* O que diz respeito ao aparelho, e não ao trabalho: instalar e tema.
+                    O item de instalar só aparece no navegador do celular. */}
+                <div className="border-t border-slate-100 dark:border-slate-700">
+                  <ItemInstalarAplicativo onFecharMenu={() => setMenuAberto(false)} onMostrarPassos={setPassosInstalar} />
+                  <button
+                    onClick={alternarTema}
+                    role="menuitem"
+                    className="toque flex w-full items-center justify-between px-4 py-2.5 text-left text-sm hover:bg-slate-50 dark:hover:bg-slate-700"
+                  >
+                    <span>Tema {dark ? "escuro" : "claro"}</span>
+                    {dark ? <Moon className="h-4 w-4" aria-hidden /> : <Sun className="h-4 w-4" aria-hidden />}
+                  </button>
+                </div>
                 <button
                   onClick={logout}
                   role="menuitem"
@@ -278,6 +288,7 @@ export function AppHeaderCliente({
         </nav>
       )}
       <div className="h-1 w-full bg-gta-orange" />
+      <JanelaInstalarAplicativo plataforma={passosInstalar} onFechar={() => setPassosInstalar(null)} />
     </header>
   );
 }

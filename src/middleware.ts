@@ -31,7 +31,10 @@ export async function middleware(req: NextRequest) {
     // contém dado: são script estático, metadados do app e ícones.
     pathname === "/sw.js" ||
     pathname === "/manifest.webmanifest" ||
-    pathname.startsWith("/icons/");
+    pathname.startsWith("/icons/") ||
+    // Ícone da Tela de Início do iPhone: o Safari o busca ao instalar, e a
+    // pessoa pode instalar ainda na tela de login.
+    pathname === "/apple-icon.png";
   if (isPublic) return NextResponse.next();
 
   const session = await verifySession(req.cookies.get(SESSION_COOKIE)?.value);

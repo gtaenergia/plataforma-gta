@@ -28,6 +28,13 @@ export interface Novidade {
 
 export const NOVIDADES: Novidade[] = [
   {
+    slug: "instalar-aplicativo-2026-12",
+    titulo: "Plataforma como aplicativo no celular",
+    mensagem:
+      "A plataforma pode ser instalada no celular como um aplicativo, sem loja e sem cadastro. Abra a plataforma no navegador do celular e toque em Instalar aplicativo, no menu do usuário (canto superior direito). Ela ganha um ícone na tela inicial, abre em tela cheia e recebe as atualizações sozinha. No Android, a instalação é feita com um toque; no iPhone, pelo Safari, e é ela que permite receber as notificações.",
+    link: "/",
+  },
+  {
     slug: "assistente-fornecedores-2026-12",
     titulo: "Assistente: cadastro de fornecedores",
     mensagem:
