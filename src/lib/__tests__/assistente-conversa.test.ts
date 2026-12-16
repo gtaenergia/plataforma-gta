@@ -104,6 +104,7 @@ describe("responder", () => {
       "consultar_tarefas", "consultar_tarefa", "consultar_expediente", "consultar_negociacoes", "consultar_tarefas_do_crm", "consultar_clientes",
       "consultar_contatos", "consultar_propostas", "consultar_aprovacoes", "consultar_equipe", "consultar_fornecedores", "consultar_precos_de_materiais",
       "criar_tarefa",
+      "criar_contato",
     ]);
     expect(p.tools.every((t: { eager_input_streaming?: boolean }) => t.eager_input_streaming === true)).toBe(true);
     expect(p.messages).toEqual([{ role: "user", content: "Bom dia" }]);

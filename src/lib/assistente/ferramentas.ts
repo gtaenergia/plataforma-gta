@@ -10,13 +10,14 @@ import { cidadeUf } from "@/lib/clientes/types";
 import { getFunilStore } from "@/lib/crm/funis-store";
 import { getNegociacaoStore } from "@/lib/crm/negociacoes-store";
 import { getTarefaCrmStore } from "@/lib/crm/tarefas-store";
-import { SITUACAO_LABEL, TIPO_TAREFA_LABEL, valorDaNegociacao, type Negociacao } from "@/lib/crm/types";
+import { SITUACAO_LABEL, TIPO_TAREFA_LABEL, criarContatoSchema, valorDaNegociacao, type Negociacao } from "@/lib/crm/types";
 import { historicoDeMetasDaTarefa } from "@/lib/expediente/historico-tarefa";
 import { diaEmSaoPaulo, limitesDoDia, segundaDe } from "@/lib/expediente/regras";
 import { getExpedienteStore } from "@/lib/expediente/store";
 import { ehYmdReal, estaEncerrado, fimDaMeta, statusMetaLabel } from "@/lib/expediente/types";
 import { formatBRL } from "@/lib/format";
 import { getFornecedorStore } from "@/lib/fornecedores/store";
+import { casarContato } from "@/lib/integracao/regras";
 import { getOrcamentoStore, redigirOrcamento } from "@/lib/orcamentos/store";
 import { estacaoLabel, type Estacao } from "@/lib/orcamentos/types";
 import { getPrecos } from "@/lib/precos/store";
@@ -49,11 +50,12 @@ import { getService } from "@/services/registry";
  *   próprio, que nem o administrador abre sem a marca no cadastro) e o custo
  *   por hora das pessoas: não há ferramenta para eles.
  *
- * A única ação é `criar_tarefa`, e ela NÃO grava: devolve um cartão que a tela
- * mostra para a pessoa conferir. A tarefa só nasce quando ela clica em Criar
- * tarefa — pelo mesmo `POST /api/tarefas` do formulário, com a sessão dela.
- * Assim um texto lido nos dados (um título, uma observação) nunca cria nada
- * sozinho.
+ * As ações são `criar_tarefa` e `criar_contato` (esta desde 15/12/2026, a
+ * pedido do dono), e elas NÃO gravam: devolvem um cartão que a tela mostra
+ * para a pessoa conferir. A tarefa ou o contato só nasce quando ela clica no
+ * botão do cartão — pelo mesmo `POST` do formulário (`/api/tarefas`,
+ * `/api/crm/contatos`), com a sessão dela. Assim um texto lido nos dados (um
+ * título, uma observação) nunca cria nada sozinho.
  *
  * O resultado é enxuto de propósito — só o que responde à pergunta, com um teto
  * de linhas: cada linha devolvida é texto que o modelo lê, e paga-se por ele.
@@ -85,13 +87,26 @@ export interface CartaoDeTarefa {
   dados: z.infer<typeof createTaskSchema>;
 }
 
+/** O contato do CRM preparado pelo assistente, à espera do clique da pessoa. */
+export interface CartaoDeContato {
+  tipo: "contato";
+  chave: string;
+  /** O nome do contato. */
+  titulo: string;
+  linhas: LinhaDoCartao[];
+  /** O corpo que a tela manda a `POST /api/crm/contatos` quando a pessoa confirma. */
+  dados: z.infer<typeof criarContatoSchema>;
+}
+
+export type CartaoDaAcao = CartaoDeTarefa | CartaoDeContato;
+
 /**
  * O resultado de uma ação: o cartão vai para a tela, e o modelo lê só
  * `paraOModelo` — que diz, com todas as letras, que nada foi gravado ainda.
  */
 export class CartaoParaConfirmar {
   constructor(
-    readonly cartao: CartaoDeTarefa,
+    readonly cartao: CartaoDaAcao,
     readonly paraOModelo: string,
   ) {}
 }
@@ -1104,6 +1119,95 @@ const criarTarefa: Ferramenta = {
   },
 };
 
+// ---------------------------------------------------------------- criar contato
+
+const entradaCriarContato = z.object({
+  nome: z.string().trim().min(1).max(200),
+  cliente: z.string().trim().max(200).optional(),
+  cargo: z.string().trim().max(120).optional(),
+  telefone: z.string().trim().max(40).optional(),
+  email: z.string().trim().max(200).optional(),
+  observacoes: z.string().trim().max(2000).optional(),
+});
+
+const criarContato: Ferramenta = {
+  rotulo: "Preparando o contato…",
+  esquema: entradaCriarContato,
+  definicao: {
+    name: "criar_contato",
+    description:
+      "Prepara um contato do CRM (a pessoa de contato de um cliente: nome, cargo, telefone, e-mail) para a pessoa confirmar. NÃO grava nada: mostra na conversa um cartão com os dados e os botões Cadastrar contato e Cancelar, e o contato só passa a existir quando a pessoa clica em Cadastrar contato. Use quando ela pedir para cadastrar, adicionar ou salvar um contato. Uma chamada por contato. Se ela quiser mudar algo depois de ver o cartão, chame de novo com os dados corrigidos.",
+    eager_input_streaming: true,
+    input_schema: {
+      type: "object",
+      properties: {
+        nome: { type: "string", description: "Nome da pessoa de contato, como a pessoa disse." },
+        cliente: { type: "string", description: "O cliente (empresa) a que o contato pertence, se a pessoa disser. Tem de ser um cliente já cadastrado no CRM." },
+        cargo: { type: "string", description: "Cargo ou função: \"Síndico\", \"Engenheiro da obra\". Só se a pessoa disser." },
+        telefone: { type: "string", description: "Telefone ou WhatsApp, como a pessoa passou." },
+        email: { type: "string", description: "E-mail, se a pessoa passar." },
+        observacoes: { type: "string", description: "O que mais a pessoa disser sobre o contato (melhor horário, preferências). Não invente." },
+      },
+      required: ["nome"],
+    },
+  },
+  async executar(e: z.infer<typeof entradaCriarContato>) {
+    // O contato se liga a um cliente do CRM, como no formulário (que só oferece os cadastrados).
+    let empresa: { id: string; nome: string } | null = null;
+    if (e.cliente) {
+      const clientes = await getClienteStore().list();
+      const exatos = clientes.filter((c) => semAcento(c.nome) === semAcento(e.cliente!));
+      const achados = exatos.length ? exatos : clientes.filter((c) => contem(c.nome, e.cliente!));
+      if (achados.length === 0) {
+        throw new ErroDeConsulta(
+          `Não há cliente cadastrado chamado "${e.cliente}". O contato só se liga a um cliente do CRM: confirme o nome com a pessoa, ou ela cadastra o cliente em /crm/clientes antes, ou o contato fica sem cliente.`,
+        );
+      }
+      if (achados.length > 1) {
+        throw new ErroDeConsulta(`Mais de um cliente corresponde a "${e.cliente}": ${achados.slice(0, 8).map((c) => c.nome).join(", ")}. Pergunte qual deles.`);
+      }
+      empresa = { id: achados[0].id, nome: achados[0].nome };
+    }
+
+    const dados = criarContatoSchema.safeParse({
+      nome: e.nome,
+      cargo: e.cargo ?? "",
+      email: e.email ?? "",
+      telefone: e.telefone ?? "",
+      empresaId: empresa?.id ?? "",
+      empresaNome: empresa?.nome ?? "",
+      observacoes: e.observacoes ?? "",
+    });
+    if (!dados.success) {
+      throw new ErroDeConsulta(`Os dados do contato não passaram na conferência: ${dados.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}.`);
+    }
+    const d = dados.data;
+
+    // O mesmo contato já cadastrado (e-mail, telefone ou nome, dentro do mesmo cliente) não ganha um segundo cartão.
+    const existente = casarContato(d, d.empresaId, await getContatoStore().list());
+    if (existente) {
+      const onde = empresa ? `no cliente ${empresa.nome}` : "sem cliente";
+      throw new ErroDeConsulta(
+        `Já existe o contato "${existente.nome}" ${onde}${existente.telefone ? `, telefone ${existente.telefone}` : ""}${existente.email ? `, e-mail ${existente.email}` : ""}. Não prepare outro: diga isso à pessoa. Para mudar os dados, ela edita o contato em /crm/contatos.`,
+      );
+    }
+
+    const linhas: LinhaDoCartao[] = [
+      { rotulo: "Cliente", valor: d.empresaNome || "Sem cliente" },
+      ...(d.cargo ? [{ rotulo: "Cargo", valor: d.cargo }] : []),
+      ...(d.telefone ? [{ rotulo: "Telefone", valor: d.telefone }] : []),
+      ...(d.email ? [{ rotulo: "E-mail", valor: d.email }] : []),
+      ...(d.observacoes ? [{ rotulo: "Observações", valor: d.observacoes }] : []),
+    ];
+    const cartao: CartaoDeContato = { tipo: "contato", chave: randomUUID(), titulo: d.nome, linhas, dados: d };
+    return new CartaoParaConfirmar(
+      cartao,
+      `O cartão do contato "${d.nome}" está na tela, com ${linhas.map((l) => `${l.rotulo.toLowerCase()}: ${l.valor}`).join("; ")}. ` +
+        "O contato AINDA NÃO EXISTE: ele só é cadastrado quando a pessoa clicar em Cadastrar contato no cartão. Diga isso em uma frase, sem repetir os campos e sem dizer que o contato foi cadastrado.",
+    );
+  },
+};
+
 /** A ordem é fixa: a lista de ferramentas entra no prefixo que a API guarda em cache. */
 export const FERRAMENTAS: Ferramenta[] = [
   tarefas,
@@ -1119,6 +1223,7 @@ export const FERRAMENTAS: Ferramenta[] = [
   fornecedores,
   precos,
   criarTarefa,
+  criarContato,
 ];
 
 /** O modelo às vezes troca a caixa do nome: aceita-se o que bate sem ambiguidade. */

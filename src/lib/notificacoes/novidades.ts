@@ -28,10 +28,10 @@ export interface Novidade {
 
 export const NOVIDADES: Novidade[] = [
   {
-    slug: "assistente-conversas-2026-12",
-    titulo: "Assistente: conversas anteriores",
+    slug: "assistente-conversas-e-contatos-2026-12",
+    titulo: "Assistente: conversas anteriores e cadastro de contatos",
     mensagem:
-      "As conversas com o assistente agora ficam guardadas na sua conta. O botão Conversas, no alto do painel, lista as anteriores, da mais recente para a mais antiga: é só clicar para reabrir e continuar, ou usar o ícone de lixeira para excluir. Cada pessoa vê apenas as próprias conversas.",
+      "As conversas com o assistente agora ficam guardadas na sua conta. O botão Conversas, no alto do painel, lista as anteriores, da mais recente para a mais antiga: é só clicar para reabrir e continuar, ou usar o ícone de lixeira para excluir. Cada pessoa vê apenas as próprias conversas. O assistente também passou a cadastrar contatos do CRM: peça, por exemplo, \"cadastre o contato Joana, gerente da Padaria Modelo, telefone (62) 98888-1111\". Ele mostra um cartão com os dados, e o contato só é gravado quando você clica em Cadastrar contato.",
     link: "/",
     disponivel: assistenteHabilitado,
   },

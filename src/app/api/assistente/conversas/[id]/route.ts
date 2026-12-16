@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import {
-  LINK_DE_TAREFA,
+  LINK_DO_CARTAO,
   MAX_MENSAGENS_GUARDADAS,
   MAX_TEXTO_GUARDADO,
   tituloDaConversa,
@@ -26,15 +26,15 @@ const MAX_CORPO = 2_000_000;
 
 const texto = (max: number) => z.string().max(max);
 const cartaoSchema = z.object({
-  tipo: z.literal("tarefa"),
+  tipo: z.enum(["tarefa", "contato"]),
   chave: texto(100),
   titulo: texto(300),
   linhas: z.array(z.object({ rotulo: texto(100), valor: texto(4000) })).max(30),
   dados: z.record(z.string(), z.unknown()),
   // "Criando…" interrompido volta a esperar o clique: a tela não sabe se a tarefa chegou ao servidor.
   estado: z.enum(["pendente", "criando", "criada", "cancelada"]).transform((e) => (e === "criando" ? "pendente" : e)),
-  // Só o caminho de uma tarefa: o link vira um <Link> na tela.
-  link: z.string().regex(LINK_DE_TAREFA).optional().catch(undefined),
+  // Só os caminhos que um cartão produz: o link vira um <Link> na tela.
+  link: z.string().regex(LINK_DO_CARTAO).optional().catch(undefined),
 });
 const corpoSchema = z.object({
   mensagens: z

@@ -434,10 +434,10 @@ describe("demais consultas", () => {
     expect(await consultar("consultar_propostas", {})).toMatchObject({ total: 0, propostas: [] });
   });
 
-  it("as ferramentas consultam — a única ação é criar_tarefa —, têm nome único e uma entrada que recusa o que não conhece", () => {
+  it("as ferramentas consultam — as únicas ações são criar_tarefa e criar_contato —, têm nome único e uma entrada que recusa o que não conhece", () => {
     const nomes = FERRAMENTAS.map((f) => f.definicao.name);
     expect(new Set(nomes).size).toBe(nomes.length);
-    expect(nomes.filter((n) => !n.startsWith("consultar_"))).toEqual(["criar_tarefa"]);
+    expect(nomes.filter((n) => !n.startsWith("consultar_"))).toEqual(["criar_tarefa", "criar_contato"]);
     for (const f of FERRAMENTAS) {
       expect(f.definicao.input_schema.type).toBe("object");
       // Quem aceita `limite` recusa um número fora do teto, em vez de devolver a base inteira.
@@ -450,5 +450,68 @@ describe("demais consultas", () => {
     expect(FERRAMENTAS.filter((f) => "limite" in ((f.definicao.input_schema.properties ?? {}) as object))).toHaveLength(9);
     // Não existe ferramenta para o Financeiro nem para o custo por hora das pessoas.
     expect(nomes.join(" ")).not.toMatch(/financeiro|caixa|dre|custo/i);
+  });
+});
+
+// Por último: cria clientes e contatos que as consultas acima não esperam.
+describe("criar_contato", () => {
+  const preparar = (entrada: Record<string, unknown>) => consultar("criar_contato", entrada);
+
+  it("devolve o cartão para a pessoa confirmar, ligado ao cliente do CRM, e NÃO grava o contato", async () => {
+    const { getContatoStore } = await import("@/lib/crm/contatos-store");
+    const { getClienteStore } = await import("@/lib/clientes/store");
+    const padaria = (await getClienteStore().list()).find((c) => c.nome === "Padaria Modelo")!;
+    const antes = (await getContatoStore().list()).length;
+
+    const r = await preparar({ nome: "Joana Prado", cliente: "padaria modelo", cargo: "Gerente", telefone: "(62) 98888-1111", email: "joana@padaria.exemplo", observacoes: "Atende de manhã." });
+    expect(r).toBeInstanceOf(CartaoParaConfirmar);
+    expect(r.cartao).toMatchObject({ tipo: "contato", titulo: "Joana Prado" });
+    expect(r.cartao.dados).toEqual({
+      nome: "Joana Prado", cargo: "Gerente", email: "joana@padaria.exemplo", telefone: "(62) 98888-1111",
+      empresaId: padaria.id, empresaNome: "Padaria Modelo", observacoes: "Atende de manhã.",
+    });
+    expect(r.cartao.linhas).toEqual([
+      { rotulo: "Cliente", valor: "Padaria Modelo" },
+      { rotulo: "Cargo", valor: "Gerente" },
+      { rotulo: "Telefone", valor: "(62) 98888-1111" },
+      { rotulo: "E-mail", valor: "joana@padaria.exemplo" },
+      { rotulo: "Observações", valor: "Atende de manhã." },
+    ]);
+    expect(r.paraOModelo).toMatch(/AINDA NÃO EXISTE/);
+    expect((await getContatoStore().list()).length).toBe(antes);
+  });
+
+  it("sem cliente, o cartão diz \"Sem cliente\"; o cliente que não está no CRM é recusado", async () => {
+    const r = await preparar({ nome: "Marcos Teles", telefone: "62 3333-4444" });
+    expect(r.cartao.dados).toMatchObject({ empresaId: "", empresaNome: "" });
+    expect(r.cartao.linhas[0]).toEqual({ rotulo: "Cliente", valor: "Sem cliente" });
+    await expect(preparar({ nome: "X", cliente: "Construtora Inexistente" })).rejects.toThrow(/Não há cliente cadastrado/);
+  });
+
+  it("recusa o contato que já existe (e-mail, telefone ou nome no mesmo cliente) e o e-mail inválido", async () => {
+    const { getContatoStore } = await import("@/lib/crm/contatos-store");
+    const { getClienteStore } = await import("@/lib/clientes/store");
+    const padaria = (await getClienteStore().list()).find((c) => c.nome === "Padaria Modelo")!;
+    await getContatoStore().create({
+      nome: "Rita Campos", cargo: "", email: "rita@padaria.exemplo", telefone: "(62) 97777-2222", empresaId: padaria.id, empresaNome: padaria.nome,
+      observacoes: "", criadoPor: PAULO.email,
+    });
+    await expect(preparar({ nome: "Rita C.", cliente: "Padaria Modelo", email: "RITA@padaria.exemplo" })).rejects.toThrow(/Já existe o contato "Rita Campos"/);
+    await expect(preparar({ nome: "Outra", cliente: "Padaria Modelo", telefone: "62 97777-2222" })).rejects.toThrow(/Já existe/);
+    await expect(preparar({ nome: "rita campos", cliente: "Padaria Modelo" })).rejects.toThrow(/Já existe/);
+    // Em outro cliente (ou sem cliente), é outra pessoa.
+    expect((await preparar({ nome: "Rita Campos" })).cartao.tipo).toBe("contato");
+    await expect(preparar({ nome: "Y", email: "nao-e-email" })).rejects.toThrow(/não passaram na conferência/);
+  });
+
+  it("cliente ambíguo vira pergunta", async () => {
+    const { getClienteStore } = await import("@/lib/clientes/store");
+    await getClienteStore().create({
+      nome: "Padaria Central", tipoPessoa: "PJ", documento: "", contatoNome: "", telefone: "", email: "", cep: "", logradouro: "",
+      numero: "", bairro: "", cidade: "Goiânia", uf: "GO", segmento: "Comércio", observacoes: "", criadoPor: PAULO.email,
+    } as Parameters<ReturnType<typeof getClienteStore>["create"]>[0]);
+    await expect(preparar({ nome: "Z", cliente: "padaria" })).rejects.toThrow(/Mais de um cliente/);
+    // O nome exato desfaz a ambiguidade.
+    expect((await preparar({ nome: "Z", cliente: "Padaria Central" })).cartao.dados.empresaNome).toBe("Padaria Central");
   });
 });

@@ -2,9 +2,9 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, CheckCircle2, History, ListPlus, MessageCircle, RotateCcw, SendHorizontal, Square, Trash2, X } from "lucide-react";
-import { LINK_DE_TAREFA, MAX_MENSAGENS_GUARDADAS, type MensagemGuardada, type ResumoDaConversa } from "@/lib/assistente/conversas";
-import type { CartaoDeTarefa } from "@/lib/assistente/ferramentas";
+import { ArrowLeft, CheckCircle2, History, ListPlus, MessageCircle, RotateCcw, SendHorizontal, Square, Trash2, UserPlus, X, type LucideIcon } from "lucide-react";
+import { LINK_DO_CARTAO, MAX_MENSAGENS_GUARDADAS, type MensagemGuardada, type ResumoDaConversa } from "@/lib/assistente/conversas";
+import type { CartaoDaAcao } from "@/lib/assistente/ferramentas";
 import { segmentar, type Trecho } from "@/lib/assistente/formato";
 
 /**
@@ -18,18 +18,65 @@ import { segmentar, type Trecho } from "@/lib/assistente/formato";
  * conforme chega. O texto do assistente nunca entra como HTML: passa por
  * `segmentar`, que só reconhece parágrafo, lista, negrito e link interno.
  *
- * A tarefa que o assistente prepara chega como um cartão. Ele não grava nada:
- * quem cria é o botão Criar tarefa, pelo mesmo `POST /api/tarefas` do
- * formulário, com a sessão de quem clica.
+ * A tarefa ou o contato que o assistente prepara chega como um cartão. Ele não
+ * grava nada: quem cria é o botão do cartão (Criar tarefa, Cadastrar contato),
+ * pelo mesmo `POST` do formulário (`/api/tarefas`, `/api/crm/contatos`), com a
+ * sessão de quem clica.
  */
 
 type EstadoDoCartao = "pendente" | "criando" | "criada" | "cancelada";
-interface CartaoNaTela extends CartaoDeTarefa {
+type CartaoNaTela = CartaoDaAcao & {
   estado: EstadoDoCartao;
-  /** A página da tarefa, depois de criada. */
+  /** Onde ver o que foi criado: a tarefa, o cliente do contato ou a lista de contatos. */
   link?: string;
   erro?: string;
-}
+};
+
+/** O que muda de um tipo de cartão para o outro. */
+const ACOES: Record<CartaoDaAcao["tipo"], {
+  rotulo: string;
+  Icone: LucideIcon;
+  botao: string;
+  fazendo: string;
+  feito: string;
+  abrir: string;
+  endereco: string;
+  /** O que a pessoa fez, para o assistente ler na pergunta seguinte. */
+  nota: Record<EstadoDoCartao, string>;
+  /** Onde ver o que acabou de ser criado, pela resposta do POST. */
+  linkDe: (resposta: Record<string, unknown>, cartao: CartaoDaAcao) => string | null;
+}> = {
+  tarefa: {
+    rotulo: "Nova tarefa",
+    Icone: ListPlus,
+    botao: "Criar tarefa",
+    fazendo: "Criando…",
+    feito: "Tarefa criada.",
+    abrir: "Abrir a tarefa",
+    endereco: "/api/tarefas",
+    nota: { criada: "Tarefa criada pela pessoa", cancelada: "Tarefa cancelada pela pessoa", pendente: "Tarefa preparada, ainda não confirmada pela pessoa", criando: "Tarefa preparada, ainda não confirmada pela pessoa" },
+    linkDe: (r) => {
+      const id = (r.task as { id?: string } | undefined)?.id;
+      return id ? `/tarefas/${id}` : null;
+    },
+  },
+  contato: {
+    rotulo: "Novo contato",
+    Icone: UserPlus,
+    botao: "Cadastrar contato",
+    fazendo: "Cadastrando…",
+    feito: "Contato cadastrado.",
+    abrir: "Ver os contatos",
+    endereco: "/api/crm/contatos",
+    nota: { criada: "Contato cadastrado pela pessoa", cancelada: "Contato cancelado pela pessoa", pendente: "Contato preparado, ainda não confirmado pela pessoa", criando: "Contato preparado, ainda não confirmado pela pessoa" },
+    // Com cliente, a página dele (que lista os contatos); sem, a lista de contatos.
+    linkDe: (r, c) => {
+      if (!(r.contato as { id?: string } | undefined)?.id) return null;
+      const empresaId = c.tipo === "contato" ? c.dados.empresaId : "";
+      return empresaId ? `/crm/clientes/${empresaId}` : "/crm/contatos";
+    },
+  },
+};
 
 interface Mensagem {
   papel: "usuario" | "assistente";
@@ -40,7 +87,7 @@ interface Mensagem {
 type EventoDoServidor =
   | { tipo: "texto"; texto: string }
   | { tipo: "consulta"; rotulo: string }
-  | { tipo: "cartao"; cartao: CartaoDeTarefa }
+  | { tipo: "cartao"; cartao: CartaoDaAcao }
   | { tipo: "descartar"; caracteres: number }
   | { tipo: "erro"; mensagem: string }
   | { tipo: "fim" };
@@ -59,13 +106,10 @@ const SUGESTOES = [
  */
 function paraEnvio(mensagens: Mensagem[]): { papel: Mensagem["papel"]; texto: string }[] {
   return mensagens.map((m) => {
-    const notas = (m.cartoes ?? []).map((c) =>
-      c.estado === "criada"
-        ? `[Tarefa criada pela pessoa: "${c.titulo}" — ${c.link ?? "/tarefas"}]`
-        : c.estado === "cancelada"
-          ? `[Tarefa cancelada pela pessoa: "${c.titulo}"]`
-          : `[Tarefa preparada, ainda não confirmada pela pessoa: "${c.titulo}"]`,
-    );
+    const notas = (m.cartoes ?? []).map((c) => {
+      const acao = ACOES[c.tipo] ?? ACOES.tarefa;
+      return `[${acao.nota[c.estado]}: "${c.titulo}"${c.estado === "criada" && c.link ? ` — ${c.link}` : ""}]`;
+    });
     return { papel: m.papel, texto: [m.texto, ...notas].filter(Boolean).join("\n\n") };
   });
 }
@@ -84,7 +128,7 @@ function paraGuardar(mensagens: Mensagem[]): MensagemGuardada[] {
       papel: m.papel,
       texto: m.texto,
       ...(m.cartoes?.length
-        ? { cartoes: m.cartoes.map(({ erro: _erro, ...c }) => ({ ...c, estado: c.estado === "criando" ? ("pendente" as const) : c.estado, dados: c.dados as Record<string, unknown> })) }
+        ? { cartoes: m.cartoes.map(({ erro: _erro, ...c }) => ({ ...c, estado: c.estado === "criando" ? ("pendente" as const) : c.estado, dados: c.dados as unknown as Record<string, unknown> })) }
         : {}),
     }));
 }
@@ -102,7 +146,7 @@ function paraATela(mensagens: (Mensagem | MensagemGuardada)[]): Mensagem[] {
               ...(c as CartaoNaTela),
               // Um "Criando…" interrompido volta a esperar o clique: a tela não sabe se chegou ao servidor.
               estado: c.estado === "criando" ? ("pendente" as const) : c.estado,
-              link: c.link && LINK_DE_TAREFA.test(c.link) ? c.link : undefined,
+              link: c.link && LINK_DO_CARTAO.test(c.link) ? c.link : undefined,
             })),
           }
         : {}),
@@ -269,7 +313,7 @@ export function AssistenteChat({ chave, primeiroNome }: { chave: string; primeir
           } else if (evento.tipo === "consulta") {
             setSituacao(evento.rotulo);
           } else if (evento.tipo === "cartao") {
-            cartoes.push({ ...evento.cartao, estado: "pendente" });
+            cartoes.push({ ...evento.cartao, estado: "pendente" } as CartaoNaTela);
             desenhar();
           } else if (evento.tipo === "descartar") {
             resposta = evento.caracteres > 0 ? resposta.slice(0, -evento.caracteres) : resposta;
@@ -291,26 +335,35 @@ export function AssistenteChat({ chave, primeiroNome }: { chave: string; primeir
     }
   }
 
-  function mudarCartao(chave: string, mudanca: Partial<CartaoNaTela>) {
+  /** Muda só a situação do cartão (estado, link, erro): os dados e o tipo ficam como vieram. */
+  function mudarCartao(chave: string, mudanca: Partial<Pick<CartaoNaTela, "estado" | "link" | "erro">>) {
     setMensagens((atual) =>
-      atual.map((m) => (m.cartoes?.some((c) => c.chave === chave) ? { ...m, cartoes: m.cartoes.map((c) => (c.chave === chave ? { ...c, ...mudanca } : c)) } : m)),
+      atual.map((m) =>
+        m.cartoes?.some((c) => c.chave === chave)
+          ? { ...m, cartoes: m.cartoes.map((c): CartaoNaTela => (c.chave === chave ? ({ ...c, ...mudanca } as CartaoNaTela) : c)) }
+          : m,
+      ),
     );
   }
 
-  async function criarTarefa(cartao: CartaoNaTela) {
+  /** O clique em Criar tarefa ou Cadastrar contato: o mesmo POST do formulário, com a sessão de quem clica. */
+  async function confirmarCartao(cartao: CartaoNaTela) {
     if (cartao.estado !== "pendente") return;
+    const acao = ACOES[cartao.tipo];
+    const falha = cartao.tipo === "contato" ? "Não foi possível cadastrar o contato. Tente de novo." : "Não foi possível criar a tarefa. Tente de novo.";
     mudarCartao(cartao.chave, { estado: "criando", erro: undefined });
     try {
-      const res = await fetch("/api/tarefas", {
+      const res = await fetch(acao.endereco, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(cartao.dados),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.task?.id) throw new Error(data.error ?? "Não foi possível criar a tarefa. Tente de novo.");
-      mudarCartao(cartao.chave, { estado: "criada", link: `/tarefas/${data.task.id}` });
+      const link = res.ok ? acao.linkDe(data, cartao) : null;
+      if (!link) throw new Error(data.error ?? falha);
+      mudarCartao(cartao.chave, { estado: "criada", link });
     } catch (e) {
-      mudarCartao(cartao.chave, { estado: "pendente", erro: e instanceof Error ? e.message : "Não foi possível criar a tarefa. Tente de novo." });
+      mudarCartao(cartao.chave, { estado: "pendente", erro: e instanceof Error ? e.message : falha });
     }
   }
 
@@ -453,8 +506,8 @@ export function AssistenteChat({ chave, primeiroNome }: { chave: string; primeir
               <div className="space-y-3">
                 <p className="text-sm text-slate-700 dark:text-slate-300">
                   Olá{primeiroNome ? `, ${primeiroNome}` : ""}. Posso consultar tarefas, metas e horas do Expediente, o CRM, propostas,
-                  aprovações, a equipe, fornecedores e preços de materiais, preparar tarefas para você confirmar e explicar como usar a
-                  plataforma.
+                  aprovações, a equipe, fornecedores e preços de materiais, preparar tarefas e contatos para você confirmar e explicar
+                  como usar a plataforma.
                 </p>
                 <ul className="space-y-2">
                   {SUGESTOES.map((s) => (
@@ -485,12 +538,12 @@ export function AssistenteChat({ chave, primeiroNome }: { chave: string; primeir
                       </div>
                     )}
                     {m.cartoes?.map((c) => (
-                      <CartaoTarefa
+                      <CartaoDeAcao
                         key={c.chave}
                         cartao={c}
                         // Enquanto a resposta chega, a conversa é redesenhada a partir de uma cópia: um clique agora se perderia.
                         bloqueado={respondendo}
-                        aoCriar={() => criarTarefa(c)}
+                        aoCriar={() => confirmarCartao(c)}
                         aoCancelar={() => mudarCartao(c.chave, { estado: "cancelada", erro: undefined })}
                         aoSeguirLink={() => !telaLarga() && setAberto(false)}
                       />
@@ -655,8 +708,8 @@ function ListaDeConversas({
   );
 }
 
-/** A tarefa preparada pelo assistente: só existe depois do clique em Criar tarefa. */
-function CartaoTarefa({
+/** A tarefa ou o contato preparado pelo assistente: só existe depois do clique no botão do cartão. */
+function CartaoDeAcao({
   cartao,
   bloqueado,
   aoCriar,
@@ -670,6 +723,7 @@ function CartaoTarefa({
   aoSeguirLink: () => void;
 }) {
   const { estado } = cartao;
+  const acao = ACOES[cartao.tipo] ?? ACOES.tarefa;
   return (
     <div
       className={`w-[92%] rounded-xl border bg-white p-3 text-sm shadow-sm dark:bg-slate-900 ${
@@ -677,7 +731,7 @@ function CartaoTarefa({
       } ${estado === "cancelada" ? "opacity-60" : ""}`}
     >
       <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400">
-        <ListPlus className="h-3.5 w-3.5" aria-hidden /> Nova tarefa
+        <acao.Icone className="h-3.5 w-3.5" aria-hidden /> {acao.rotulo}
       </p>
       <p className="mt-1 font-semibold text-slate-900 dark:text-slate-100">{cartao.titulo}</p>
       <dl className="mt-2 space-y-1">
@@ -697,10 +751,10 @@ function CartaoTarefa({
 
       {estado === "criada" ? (
         <p className="mt-3 flex items-center gap-1.5 text-sm font-medium text-green-700 dark:text-green-400">
-          <CheckCircle2 className="h-4 w-4" aria-hidden /> Tarefa criada.
+          <CheckCircle2 className="h-4 w-4" aria-hidden /> {acao.feito}
           {cartao.link && (
             <Link href={cartao.link} onClick={aoSeguirLink} className="ml-1 text-gta-indigo underline underline-offset-2 hover:no-underline dark:text-indigo-300">
-              Abrir a tarefa
+              {acao.abrir}
             </Link>
           )}
         </p>
@@ -709,7 +763,7 @@ function CartaoTarefa({
       ) : (
         <div className="mt-3 flex flex-wrap gap-2">
           <button type="button" className="btn-primary h-9 !px-3 text-sm" onClick={aoCriar} disabled={bloqueado || estado === "criando"}>
-            {estado === "criando" ? "Criando…" : "Criar tarefa"}
+            {estado === "criando" ? acao.fazendo : acao.botao}
           </button>
           <button type="button" className="btn-secondary h-9 !px-3 text-sm" onClick={aoCancelar} disabled={bloqueado || estado === "criando"}>
             Cancelar

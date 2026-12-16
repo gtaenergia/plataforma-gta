@@ -119,6 +119,8 @@ describe("rotas /api/assistente/conversas", () => {
             cartoes: [
               { tipo: "tarefa", chave: "c1", titulo: "Vistoria", linhas: [{ rotulo: "Cliente", valor: "Escola" }], dados: { titulo: "Vistoria" }, estado: "criando", link: "javascript:alert(1)" },
               { tipo: "tarefa", chave: "c2", titulo: "Laudo", linhas: [], dados: {}, estado: "criada", link: "/tarefas/abc-123" },
+              { tipo: "contato", chave: "c3", titulo: "Joana", linhas: [], dados: { nome: "Joana" }, estado: "criada", link: "/crm/clientes/cli-9" },
+              { tipo: "contato", chave: "c4", titulo: "Marcos", linhas: [], dados: { nome: "Marcos" }, estado: "criada", link: "/crm/contatos" },
             ],
           },
         ],
@@ -129,7 +131,9 @@ describe("rotas /api/assistente/conversas", () => {
     expect((await res.json()).conversa.titulo).toBe("Crie uma tarefa de vistoria");
 
     const aberta = (await (await rota.GET(new Request("http://x"), ctx(ID1))).json()).conversa;
-    const [c1, c2] = aberta.mensagens[1].cartoes;
+    const [c1, c2, c3, c4] = aberta.mensagens[1].cartoes;
+    expect(c3).toMatchObject({ tipo: "contato", link: "/crm/clientes/cli-9" });
+    expect(c4).toMatchObject({ tipo: "contato", link: "/crm/contatos" });
     // "Criando…" volta a esperar o clique; link que não é de tarefa não é guardado.
     expect(c1).toMatchObject({ estado: "pendente" });
     expect(c1.link).toBeUndefined();
