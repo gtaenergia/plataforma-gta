@@ -282,7 +282,6 @@ export function ConhecimentoPainel({ inicial }: { inicial: ResumoDoConhecimento[
                 {aba === "escrever" ? (
                   <textarea
                     aria-labelledby="conhecimento-conteudo-rotulo"
-                    // Altura, e não altura mínima: no celular o `.field-input` fixa o mínimo em 44px (toque).
                     className="field-input h-[60vh] resize-y font-mono text-sm leading-relaxed md:h-[28rem]"
                     value={editor.rascunho.conteudo}
                     onChange={(e) => alterar({ conteudo: e.target.value })}
