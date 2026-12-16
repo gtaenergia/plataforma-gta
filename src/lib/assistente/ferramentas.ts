@@ -1363,7 +1363,7 @@ const conhecimento: Ferramenta = {
   definicao: {
     name: "consultar_conhecimento",
     description:
-      "Base de conhecimento da GTA: arquivos escritos pelos administradores com procedimentos, regras e informações da empresa que não estão nos dados da plataforma. Com `titulo`, devolve o arquivo inteiro (use o título exato da lista \"Base de conhecimento da GTA\"). Com `busca`, procura o termo em todos os arquivos e devolve os que o contêm, com trechos.",
+      "Base de conhecimento da GTA: o que você sabe sobre a própria empresa (história, cultura, estrutura, procedimentos, regras), escrito pelos administradores e fora dos dados da plataforma. Com `titulo`, devolve o arquivo inteiro (use o título exato da lista \"Base de conhecimento da GTA\"). Com `busca`, procura o termo em todos os arquivos e devolve os que o contêm, com trechos.",
     eager_input_streaming: true,
     input_schema: {
       type: "object",
@@ -1388,7 +1388,7 @@ const conhecimento: Ferramenta = {
     if (r.total === 0) {
       throw new ErroDeConsulta(
         e.busca
-          ? `Nenhum arquivo da base de conhecimento contém "${termo}". Diga à pessoa que a base não trata desse assunto.`
+          ? `Nenhum arquivo da base de conhecimento contém "${termo}". Diga à pessoa que você não tem essa informação sobre a GTA.`
           : `Nenhum arquivo ativo com o título "${termo}", e nenhum contém essas palavras. Os títulos estão na lista Base de conhecimento da GTA.`,
       );
     }

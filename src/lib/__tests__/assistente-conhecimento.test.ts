@@ -222,7 +222,7 @@ describe("consultar_conhecimento (a assistente, para qualquer pessoa)", () => {
 
   it("arquivo desativado não é aberto nem achado", async () => {
     await expect(consultar({ titulo: VISTORIA.titulo })).rejects.toBeInstanceOf(ErroDeConsulta);
-    await expect(consultar({ busca: "terrômetro" })).rejects.toThrow("não trata desse assunto");
+    await expect(consultar({ busca: "terrômetro" })).rejects.toThrow("não tem essa informação sobre a GTA");
   });
 
   it("busca devolve os arquivos com trechos; título que não bate procura pelas palavras dele", async () => {

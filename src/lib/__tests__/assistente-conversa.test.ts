@@ -287,7 +287,7 @@ describe("responder", () => {
     );
     if (typeof criado === "string") throw new Error(criado);
     try {
-      const { cliente, pedidos } = clienteCom([consulta("consultar_conhecimento", { titulo: "Ligação nova" }), texto("Segundo o arquivo Ligação nova...")]);
+      const { cliente, pedidos } = clienteCom([consulta("consultar_conhecimento", { titulo: "Ligação nova" }), texto("Para uma ligação nova, protocolamos no portal...")]);
       await rodar(cliente, "Como faço uma ligação nova?");
       const p = pedidos[0];
       expect(p.system[0]).toEqual({ type: "text", text: INSTRUCOES, cache_control: { type: "ephemeral" } });
