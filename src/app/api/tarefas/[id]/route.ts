@@ -6,6 +6,7 @@ import { temPermissao } from "@/lib/rbac/resolve";
 import { notificar } from "@/lib/notificacoes/store";
 import { bloqueioDaTransicao, carimbosDaTransicao } from "@/lib/tasks/verificacao";
 import { emailsDosVerificadores } from "@/lib/tasks/verificadores";
+import { apagarArquivo, getAnexosTarefaStore } from "@/lib/tasks/anexos-store";
 
 export const runtime = "nodejs";
 
@@ -100,5 +101,9 @@ export async function DELETE(_req: Request, ctx: Ctx) {
   const { id } = await ctx.params;
   const ok = await getTaskStore().remove(id);
   if (!ok) return NextResponse.json({ error: "Tarefa não encontrada." }, { status: 404 });
+  // Os anexos vão junto. Um arquivo que não sair agora fica registrado no log;
+  // a tarefa já foi excluída de qualquer forma.
+  const anexos = await getAnexosTarefaStore().removeDaTarefa(id);
+  await Promise.all(anexos.map((a) => apagarArquivo(a)));
   return NextResponse.json({ ok: true });
 }

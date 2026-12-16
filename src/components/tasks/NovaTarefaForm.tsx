@@ -1,12 +1,15 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { urlDaLista } from "./filtros";
 import { Alert, Loading, SectionCard } from "@/components/ui";
 import { SeletorTipoDemanda } from "@/components/capacidade/SeletorTipoDemanda";
 import { Combobox } from "@/components/Combobox";
 import { SugestaoResponsavel } from "./SugestaoResponsavel";
+import { SeletorDeAnexos } from "./SeletorDeAnexos";
+import { enviarAnexo } from "./anexos-cliente";
 import { FORM_VAZIO, comCategoria, comTipoDemanda, paraPayload, type FormState } from "./formulario";
 import { catalogoDeTipos, horasParaMin, minParaHoras, useCapacidade } from "@/components/capacidade/comum";
 import {
@@ -49,6 +52,12 @@ export function NovaTarefaForm({ podeEditarCatalogo }: { podeEditarCatalogo: boo
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const [criadas, setCriadas] = useState<string[]>([]);
+  /** Os arquivos escolhidos: vão para a tarefa logo depois que ela é criada. */
+  const [arquivos, setArquivos] = useState<File[]>([]);
+  const [recusaDeArquivo, setRecusaDeArquivo] = useState<string | null>(null);
+  const [enviandoAnexos, setEnviandoAnexos] = useState<{ atual: number; total: number } | null>(null);
+  /** A tarefa foi criada, mas algum arquivo não entrou: diz qual e leva até ela. */
+  const [anexosQueFaltaram, setAnexosQueFaltaram] = useState<{ tarefaId: string; titulo: string; erros: string[] } | null>(null);
 
   useEffect(() => {
     (async () => {
@@ -88,6 +97,7 @@ export function NovaTarefaForm({ podeEditarCatalogo }: { podeEditarCatalogo: boo
   async function criar(continuar: boolean) {
     setSalvando(true);
     setErro(null);
+    setAnexosQueFaltaram(null);
     try {
       const res = await fetch("/api/tarefas", {
         method: "POST",
@@ -96,6 +106,25 @@ export function NovaTarefaForm({ podeEditarCatalogo }: { podeEditarCatalogo: boo
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "Falha ao criar a tarefa.");
+
+      // Os anexos vão depois que a tarefa existe, um por vez.
+      const erros: string[] = [];
+      for (let i = 0; i < arquivos.length; i++) {
+        setEnviandoAnexos({ atual: i + 1, total: arquivos.length });
+        const r = await enviarAnexo(data.task.id, arquivos[i]);
+        if ("erro" in r) erros.push(r.erro);
+      }
+      setEnviandoAnexos(null);
+      setArquivos([]);
+      setRecusaDeArquivo(null);
+      if (erros.length) {
+        // A tarefa já existe: o formulário recomeça (criar de novo a duplicaria)
+        // e o aviso leva até ela para anexar o que faltou.
+        setTarefas((prev) => [...prev, data.task]);
+        setForm((f) => ({ ...FORM_VAZIO, cliente: f.cliente, categoria: f.categoria, demandante: f.demandante }));
+        setAnexosQueFaltaram({ tarefaId: data.task.id, titulo: data.task.titulo, erros });
+        return;
+      }
 
       if (!continuar) {
         // `refresh` antes de navegar: sem ele a lista volta do cache do
@@ -114,6 +143,7 @@ export function NovaTarefaForm({ podeEditarCatalogo }: { podeEditarCatalogo: boo
       setErro(e instanceof Error ? e.message : "Erro ao criar a tarefa.");
     } finally {
       setSalvando(false);
+      setEnviandoAnexos(null);
     }
   }
 
@@ -128,6 +158,18 @@ export function NovaTarefaForm({ podeEditarCatalogo }: { podeEditarCatalogo: boo
       }}
     >
       {erro && <Alert tone="red">{erro}</Alert>}
+      {anexosQueFaltaram && (
+        <Alert tone="amber" titulo={`A tarefa “${anexosQueFaltaram.titulo}” foi criada, mas nem todos os arquivos foram anexados.`}>
+          <ul className="list-disc pl-4">
+            {anexosQueFaltaram.erros.map((e, i) => (
+              <li key={i}>{e}</li>
+            ))}
+          </ul>
+          <Link href={`/tarefas/${anexosQueFaltaram.tarefaId}`} className="mt-1 inline-block underline">
+            Abrir a tarefa para anexar de novo
+          </Link>
+        </Alert>
+      )}
       {criadas.length > 0 && (
         <Alert tone="green" titulo={`${criadas.length} ${criadas.length === 1 ? "tarefa criada" : "tarefas criadas"}.`}>
           {criadas.slice(-3).reverse().join(" · ")}
@@ -157,6 +199,10 @@ export function NovaTarefaForm({ podeEditarCatalogo }: { podeEditarCatalogo: boo
               onChange={(e) => setForm({ ...form, descricao: e.target.value })}
               placeholder="Contexto, referências, o que já foi combinado com o cliente."
             />
+          </div>
+          <div className="sm:col-span-6">
+            <SeletorDeAnexos arquivos={arquivos} onChange={setArquivos} onRecusa={setRecusaDeArquivo} desabilitado={salvando} />
+            {recusaDeArquivo && <p className="mt-1 text-sm text-red-600 dark:text-red-400">{recusaDeArquivo}</p>}
           </div>
           <div className="sm:col-span-3">
             <label className="field-label" htmlFor="nt-cliente">Cliente</label>
@@ -329,7 +375,7 @@ export function NovaTarefaForm({ podeEditarCatalogo }: { podeEditarCatalogo: boo
 
       <div className="flex flex-wrap items-center gap-3">
         <button type="submit" className="btn-primary" disabled={salvando}>
-          {salvando ? "Salvando…" : "Criar tarefa"}
+          {enviandoAnexos ? `Enviando anexos ${enviandoAnexos.atual} de ${enviandoAnexos.total}…` : salvando ? "Salvando…" : "Criar tarefa"}
         </button>
         {/* A demanda chega em bloco na reunião de segunda. Sem este botão,
             cada tarefa custaria uma ida e volta à lista. */}

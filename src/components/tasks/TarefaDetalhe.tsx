@@ -12,6 +12,8 @@ import { SugestaoResponsavel } from "./SugestaoResponsavel";
 import { MarcaPrioridade, MarcaStatus } from "./marcadores";
 import { PedidoDoComercial } from "./PedidoDoComercial";
 import { MetasDaTarefa } from "./MetasDaTarefa";
+import { AnexosDaTarefa } from "./AnexosDaTarefa";
+import type { AnexoTarefa } from "@/lib/tasks/anexos";
 import type { HistoricoDaTarefa } from "@/lib/expediente/historico-tarefa";
 import { comCategoria, comTipoDemanda, paraPayload, type FormState } from "./formulario";
 import type { UsuarioDaLista } from "./TaskList";
@@ -81,8 +83,14 @@ export function TarefaDetalhe({
   podeEditarCatalogo,
   usuario,
   metas,
+  anexos,
+  admin,
 }: {
   inicial: Task;
+  /** Os arquivos da tarefa, lidos no servidor junto com ela. */
+  anexos: AnexoTarefa[];
+  /** Administrador: pode excluir anexo enviado por outra pessoa. */
+  admin: boolean;
   /** As metas do Expediente vinculadas à tarefa, já filtradas para quem está vendo. */
   metas: HistoricoDaTarefa;
   podeEditarCatalogo: boolean;
@@ -531,6 +539,8 @@ export function TarefaDetalhe({
       )}
 
       <MetasDaTarefa historico={metas} meEmail={usuario.email} />
+
+      <AnexosDaTarefa tarefaId={tarefa.id} inicial={anexos} meEmail={usuario.email} admin={admin} nomeDe={nomeDe} />
 
       <SectionCard title={`Comentários (${tarefa.comentarios.length})`}>
         {tarefa.comentarios.length === 0 ? (

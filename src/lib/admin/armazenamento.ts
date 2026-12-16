@@ -102,7 +102,7 @@ async function medirBlob(): Promise<Armazenamento["blob"]> {
   } while (cursor);
 
   // A primeira parte do caminho é a "pasta" que o código usa ao gravar:
-  // orcamentos/<id>/... e avatares/<userId>.<ext>.
+  // orcamentos/<id>/..., tarefas/<id>/... e avatares/<userId>.<ext>.
   const porPasta = new Map<string, { bytes: number; arquivos: number }>();
   for (const a of arquivos) {
     const pasta = a.pathname.includes("/") ? a.pathname.split("/")[0] : "(raiz)";

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { MessageSquare, X } from "lucide-react";
+import { MessageSquare, Paperclip, X } from "lucide-react";
 import {
   PRIORIDADES,
   STATUS_TAREFA,
@@ -96,6 +96,8 @@ export function TaskList({ usuario }: { usuario: UsuarioDaLista }) {
   const [usuarios, setUsuarios] = useState<Usuario[]>([]);
   /** Quem saiu da equipe: só para o nome nas tarefas que fez ("Nome (Desativado)"). */
   const [desativados, setDesativados] = useState<PessoaNome[]>([]);
+  /** tarefaId → quantos anexos tem. */
+  const [anexos, setAnexos] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
   const [erro, setErro] = useState<string | null>(null);
 
@@ -126,6 +128,7 @@ export function TaskList({ usuario }: { usuario: UsuarioDaLista }) {
         const dt = await rt.json();
         const du = await ru.json();
         setTasks(dt.tasks ?? []);
+        setAnexos(dt.anexos ?? {});
         setUsuarios(du.usuarios ?? []);
         setDesativados(du.desativados ?? []);
       } catch {
@@ -341,6 +344,7 @@ export function TaskList({ usuario }: { usuario: UsuarioDaLista }) {
               <TaskRow
                 key={t.id}
                 task={t}
+                anexos={anexos[t.id] ?? 0}
                 nomeDe={nomeDe}
                 href={`/tarefas/${t.id}${query ? `?${query}` : ""}`}
                 usuario={usuario}
@@ -368,6 +372,7 @@ export function TaskList({ usuario }: { usuario: UsuarioDaLista }) {
 
 function TaskRow({
   task: t,
+  anexos,
   href,
   usuario,
   nomeDe,
@@ -375,6 +380,8 @@ function TaskRow({
   onExcluir,
 }: {
   task: Task;
+  /** Quantos arquivos a tarefa tem (o clipe ao lado do título). */
+  anexos: number;
   usuario: UsuarioDaLista;
   /** Endereço da tarefa JÁ com os filtros da lista, para o Voltar reencontrá-los. */
   href: string;
@@ -427,7 +434,17 @@ function TaskRow({
           {t.titulo}
         </Link>
         {t.comentarios.length > 0 && (
-          <span className="ml-2 inline-flex items-center gap-1 hint"><MessageSquare className="h-3.5 w-3.5" aria-hidden />{t.comentarios.length}</span>
+          <span className="ml-2 inline-flex items-center gap-1 hint" title={`${t.comentarios.length} ${t.comentarios.length === 1 ? "comentário" : "comentários"}`}>
+            <MessageSquare className="h-3.5 w-3.5" aria-hidden />
+            {t.comentarios.length}
+          </span>
+        )}
+        {anexos > 0 && (
+          <span className="ml-2 inline-flex items-center gap-1 hint" title={`${anexos} ${anexos === 1 ? "anexo" : "anexos"}`}>
+            <Paperclip className="h-3.5 w-3.5" aria-hidden />
+            {anexos}
+            <span className="sr-only">{anexos === 1 ? " anexo" : " anexos"}</span>
+          </span>
         )}
         {/* No mobile, prioridade/prazo/responsável ficam ocultos nas colunas — mostra o essencial aqui */}
         <div className="mt-1.5 flex flex-wrap items-center gap-1.5 md:hidden">

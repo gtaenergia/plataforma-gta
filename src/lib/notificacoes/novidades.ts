@@ -28,6 +28,13 @@ export interface Novidade {
 
 export const NOVIDADES: Novidade[] = [
   {
+    slug: "tarefas-anexos-2026-12",
+    titulo: "Novidade: anexos nas tarefas",
+    mensagem:
+      "As tarefas agora guardam arquivos: plantas, fotos de campo, ART, laudos e protocolos. Na página da tarefa, use Anexar arquivo (no computador, também dá para arrastar os arquivos para o quadro); as fotos aparecem em miniatura e os demais arquivos em lista, para abrir ou baixar. Também é possível escolher os arquivos já na criação da tarefa. Cada arquivo pode ter até 4 MB, e as fotos grandes são reduzidas automaticamente no envio. Na lista de tarefas, um clipe mostra quantos anexos cada uma tem. Quem enviou o arquivo, ou um administrador, pode excluí-lo.",
+    link: "/tarefas",
+  },
+  {
     slug: "instalar-aplicativo-2026-12",
     titulo: "Plataforma como aplicativo no celular",
     mensagem:

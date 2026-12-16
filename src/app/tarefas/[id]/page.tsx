@@ -7,6 +7,7 @@ import { temPermissao } from "@/lib/rbac/resolve";
 import { getTaskStore } from "@/lib/tasks/store";
 import { historicoDeMetasDaTarefa } from "@/lib/expediente/historico-tarefa";
 import { urlDaLista } from "@/components/tasks/filtros";
+import { anexoPublico, getAnexosTarefaStore } from "@/lib/tasks/anexos-store";
 
 /**
  * Página de uma tarefa. Mesmo desenho de /aprovacoes/[id]: a busca acontece no
@@ -30,7 +31,10 @@ export default async function TarefaPage({
     temPermissao(user, "tarefas.verificar"),
     temPermissao(user, "tracker.ver_equipe"),
   ]);
-  const metas = await historicoDeMetasDaTarefa(tarefa.id, { email: user.email, podeVerEquipe });
+  const [metas, anexos] = await Promise.all([
+    historicoDeMetasDaTarefa(tarefa.id, { email: user.email, podeVerEquipe }),
+    getAnexosTarefaStore().list(tarefa.id),
+  ]);
 
   // A lista manda os filtros na query; devolvemos a pessoa exatamente à
   // listagem de onde ela veio, em vez de a um /tarefas sem filtro nenhum.
@@ -50,6 +54,8 @@ export default async function TarefaPage({
           podeEditarCatalogo={user.role === "admin"}
           usuario={{ email: user.email, podeVerificar }}
           metas={metas}
+          anexos={anexos.map(anexoPublico)}
+          admin={user.role === "admin"}
         />
       </main>
     </div>

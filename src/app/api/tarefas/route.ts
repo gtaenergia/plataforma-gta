@@ -5,6 +5,7 @@ import { getCurrentUser } from "@/lib/session";
 import { notifyTaskAssigned } from "@/lib/email/notifyTask";
 import { notificar } from "@/lib/notificacoes/store";
 import { avisarSeEstourou } from "@/lib/capacidade/aviso-estouro";
+import { getAnexosTarefaStore } from "@/lib/tasks/anexos-store";
 
 export const runtime = "nodejs";
 
@@ -12,8 +13,9 @@ export async function GET() {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Não autenticado." }, { status: 401 });
 
-  const tasks = await getTaskStore().list();
-  return NextResponse.json({ tasks });
+  const [tasks, anexos] = await Promise.all([getTaskStore().list(), getAnexosTarefaStore().contagens()]);
+  // `anexos`: tarefaId → quantos arquivos tem, para o clipe da lista.
+  return NextResponse.json({ tasks, anexos });
 }
 
 export async function POST(req: Request) {
