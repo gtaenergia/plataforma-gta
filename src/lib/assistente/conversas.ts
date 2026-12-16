@@ -20,11 +20,11 @@ export const MAX_TITULO = 80;
 export type EstadoDoCartaoGuardado = "pendente" | "criada" | "cancelada";
 
 export interface CartaoGuardado {
-  tipo: "tarefa" | "contato";
+  tipo: "tarefa" | "contato" | "fornecedor";
   chave: string;
   titulo: string;
   linhas: { rotulo: string; valor: string }[];
-  /** O corpo do `POST` (`/api/tarefas` ou `/api/crm/contatos`), para o botão de um cartão ainda pendente. */
+  /** O corpo do `POST` (`/api/tarefas`, `/api/crm/contatos`, `/api/fornecedores`), para o botão de um cartão ainda pendente. */
   dados: Record<string, unknown>;
   estado: EstadoDoCartaoGuardado;
   /** Onde ver o que foi criado: a tarefa, o cliente do contato ou a lista de contatos (ver `LINK_DO_CARTAO`). */
@@ -53,8 +53,8 @@ export interface Conversa {
   atualizadoEm: string;
 }
 
-/** O link que um cartão pode guardar: a página da tarefa, a do cliente do contato ou a lista de contatos — nada mais. */
-export const LINK_DO_CARTAO = /^\/(?:tarefas\/[A-Za-z0-9_-]+|crm\/clientes\/[A-Za-z0-9_-]+|crm\/contatos)$/;
+/** O link que um cartão pode guardar: a página da tarefa, a do cliente do contato, a lista de contatos ou a de fornecedores — nada mais. */
+export const LINK_DO_CARTAO = /^\/(?:tarefas\/[A-Za-z0-9_-]+|crm\/clientes\/[A-Za-z0-9_-]+|crm\/contatos|fornecedores)$/;
 
 /** O título da conversa: a primeira pergunta, numa linha e encurtada. */
 export function tituloDaConversa(mensagens: readonly Pick<MensagemGuardada, "papel" | "texto">[]): string {

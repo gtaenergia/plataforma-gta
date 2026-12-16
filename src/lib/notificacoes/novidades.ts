@@ -28,6 +28,14 @@ export interface Novidade {
 
 export const NOVIDADES: Novidade[] = [
   {
+    slug: "assistente-fornecedores-2026-12",
+    titulo: "Assistente: cadastro de fornecedores",
+    mensagem:
+      "O assistente passou a cadastrar fornecedores. Peça, por exemplo, \"cadastre o fornecedor Solar Distribuidora, de Goiânia, que vende material solar e cabos; o vendedor é o Lucas, (62) 99999-1234\". Ele mostra um cartão com os dados, e o fornecedor só é gravado quando você clica em Cadastrar fornecedor.",
+    link: "/fornecedores",
+    disponivel: assistenteHabilitado,
+  },
+  {
     slug: "assistente-conversas-e-contatos-2026-12",
     titulo: "Assistente: conversas anteriores e cadastro de contatos",
     mensagem:

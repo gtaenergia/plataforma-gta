@@ -26,7 +26,7 @@ const MAX_CORPO = 2_000_000;
 
 const texto = (max: number) => z.string().max(max);
 const cartaoSchema = z.object({
-  tipo: z.enum(["tarefa", "contato"]),
+  tipo: z.enum(["tarefa", "contato", "fornecedor"]),
   chave: texto(100),
   titulo: texto(300),
   linhas: z.array(z.object({ rotulo: texto(100), valor: texto(4000) })).max(30),

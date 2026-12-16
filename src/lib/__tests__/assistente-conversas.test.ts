@@ -121,6 +121,7 @@ describe("rotas /api/assistente/conversas", () => {
               { tipo: "tarefa", chave: "c2", titulo: "Laudo", linhas: [], dados: {}, estado: "criada", link: "/tarefas/abc-123" },
               { tipo: "contato", chave: "c3", titulo: "Joana", linhas: [], dados: { nome: "Joana" }, estado: "criada", link: "/crm/clientes/cli-9" },
               { tipo: "contato", chave: "c4", titulo: "Marcos", linhas: [], dados: { nome: "Marcos" }, estado: "criada", link: "/crm/contatos" },
+              { tipo: "fornecedor", chave: "c5", titulo: "Cabos Brasil", linhas: [], dados: { nome: "Cabos Brasil" }, estado: "criada", link: "/fornecedores" },
             ],
           },
         ],
@@ -134,6 +135,7 @@ describe("rotas /api/assistente/conversas", () => {
     const [c1, c2, c3, c4] = aberta.mensagens[1].cartoes;
     expect(c3).toMatchObject({ tipo: "contato", link: "/crm/clientes/cli-9" });
     expect(c4).toMatchObject({ tipo: "contato", link: "/crm/contatos" });
+    expect(aberta.mensagens[1].cartoes[4]).toMatchObject({ tipo: "fornecedor", link: "/fornecedores" });
     // "Criando…" volta a esperar o clique; link que não é de tarefa não é guardado.
     expect(c1).toMatchObject({ estado: "pendente" });
     expect(c1.link).toBeUndefined();

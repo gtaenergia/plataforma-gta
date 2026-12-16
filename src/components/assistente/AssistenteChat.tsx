@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, CheckCircle2, History, ListPlus, MessageCircle, RotateCcw, SendHorizontal, Square, Trash2, UserPlus, X, type LucideIcon } from "lucide-react";
+import { ArrowLeft, CheckCircle2, History, ListPlus, MessageCircle, RotateCcw, SendHorizontal, Square, Trash2, Truck, UserPlus, X, type LucideIcon } from "lucide-react";
 import { LINK_DO_CARTAO, MAX_MENSAGENS_GUARDADAS, type MensagemGuardada, type ResumoDaConversa } from "@/lib/assistente/conversas";
 import type { CartaoDaAcao } from "@/lib/assistente/ferramentas";
 import { segmentar, type Trecho } from "@/lib/assistente/formato";
@@ -18,10 +18,11 @@ import { segmentar, type Trecho } from "@/lib/assistente/formato";
  * conforme chega. O texto do assistente nunca entra como HTML: passa por
  * `segmentar`, que só reconhece parágrafo, lista, negrito e link interno.
  *
- * A tarefa ou o contato que o assistente prepara chega como um cartão. Ele não
- * grava nada: quem cria é o botão do cartão (Criar tarefa, Cadastrar contato),
- * pelo mesmo `POST` do formulário (`/api/tarefas`, `/api/crm/contatos`), com a
- * sessão de quem clica.
+ * A tarefa, o contato ou o fornecedor que o assistente prepara chega como um
+ * cartão. Ele não grava nada: quem cria é o botão do cartão (Criar tarefa,
+ * Cadastrar contato, Cadastrar fornecedor), pelo mesmo `POST` do formulário
+ * (`/api/tarefas`, `/api/crm/contatos`, `/api/fornecedores`), com a sessão de
+ * quem clica.
  */
 
 type EstadoDoCartao = "pendente" | "criando" | "criada" | "cancelada";
@@ -75,6 +76,17 @@ const ACOES: Record<CartaoDaAcao["tipo"], {
       const empresaId = c.tipo === "contato" ? c.dados.empresaId : "";
       return empresaId ? `/crm/clientes/${empresaId}` : "/crm/contatos";
     },
+  },
+  fornecedor: {
+    rotulo: "Novo fornecedor",
+    Icone: Truck,
+    botao: "Cadastrar fornecedor",
+    fazendo: "Cadastrando…",
+    feito: "Fornecedor cadastrado.",
+    abrir: "Ver os fornecedores",
+    endereco: "/api/fornecedores",
+    nota: { criada: "Fornecedor cadastrado pela pessoa", cancelada: "Fornecedor cancelado pela pessoa", pendente: "Fornecedor preparado, ainda não confirmado pela pessoa", criando: "Fornecedor preparado, ainda não confirmado pela pessoa" },
+    linkDe: (r) => ((r.fornecedor as { id?: string } | undefined)?.id ? "/fornecedores" : null),
   },
 };
 
@@ -350,7 +362,11 @@ export function AssistenteChat({ chave, primeiroNome }: { chave: string; primeir
   async function confirmarCartao(cartao: CartaoNaTela) {
     if (cartao.estado !== "pendente") return;
     const acao = ACOES[cartao.tipo];
-    const falha = cartao.tipo === "contato" ? "Não foi possível cadastrar o contato. Tente de novo." : "Não foi possível criar a tarefa. Tente de novo.";
+    const falha = {
+      tarefa: "Não foi possível criar a tarefa. Tente de novo.",
+      contato: "Não foi possível cadastrar o contato. Tente de novo.",
+      fornecedor: "Não foi possível cadastrar o fornecedor. Tente de novo.",
+    }[cartao.tipo];
     mudarCartao(cartao.chave, { estado: "criando", erro: undefined });
     try {
       const res = await fetch(acao.endereco, {
@@ -506,7 +522,7 @@ export function AssistenteChat({ chave, primeiroNome }: { chave: string; primeir
               <div className="space-y-3">
                 <p className="text-sm text-slate-700 dark:text-slate-300">
                   Olá{primeiroNome ? `, ${primeiroNome}` : ""}. Posso consultar tarefas, metas e horas do Expediente, o CRM, propostas,
-                  aprovações, a equipe, fornecedores e preços de materiais, preparar tarefas e contatos para você confirmar e explicar
+                  aprovações, a equipe, fornecedores e preços de materiais, preparar tarefas, contatos e fornecedores para você confirmar e explicar
                   como usar a plataforma.
                 </p>
                 <ul className="space-y-2">

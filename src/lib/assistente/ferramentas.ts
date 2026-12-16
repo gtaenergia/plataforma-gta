@@ -17,6 +17,7 @@ import { getExpedienteStore } from "@/lib/expediente/store";
 import { ehYmdReal, estaEncerrado, fimDaMeta, statusMetaLabel } from "@/lib/expediente/types";
 import { formatBRL } from "@/lib/format";
 import { getFornecedorStore } from "@/lib/fornecedores/store";
+import { CATEGORIAS_FORNECEDOR, criarFornecedorSchema } from "@/lib/fornecedores/types";
 import { casarContato } from "@/lib/integracao/regras";
 import { getOrcamentoStore, redigirOrcamento } from "@/lib/orcamentos/store";
 import { estacaoLabel, type Estacao } from "@/lib/orcamentos/types";
@@ -50,11 +51,11 @@ import { getService } from "@/services/registry";
  *   próprio, que nem o administrador abre sem a marca no cadastro) e o custo
  *   por hora das pessoas: não há ferramenta para eles.
  *
- * As ações são `criar_tarefa` e `criar_contato` (esta desde 15/12/2026, a
- * pedido do dono), e elas NÃO gravam: devolvem um cartão que a tela mostra
- * para a pessoa conferir. A tarefa ou o contato só nasce quando ela clica no
- * botão do cartão — pelo mesmo `POST` do formulário (`/api/tarefas`,
- * `/api/crm/contatos`), com a sessão dela. Assim um texto lido nos dados (um
+ * As ações são `criar_tarefa`, `criar_contato` e `criar_fornecedor` (as duas
+ * últimas desde 15/12/2026, a pedido do dono), e elas NÃO gravam: devolvem um
+ * cartão que a tela mostra para a pessoa conferir. O registro só nasce quando
+ * ela clica no botão do cartão — pelo mesmo `POST` do formulário
+ * (`/api/tarefas`, `/api/crm/contatos`, `/api/fornecedores`), com a sessão dela. Assim um texto lido nos dados (um
  * título, uma observação) nunca cria nada sozinho.
  *
  * O resultado é enxuto de propósito — só o que responde à pergunta, com um teto
@@ -98,7 +99,18 @@ export interface CartaoDeContato {
   dados: z.infer<typeof criarContatoSchema>;
 }
 
-export type CartaoDaAcao = CartaoDeTarefa | CartaoDeContato;
+/** O fornecedor preparado pelo assistente, à espera do clique da pessoa. */
+export interface CartaoDeFornecedor {
+  tipo: "fornecedor";
+  chave: string;
+  /** O nome do fornecedor. */
+  titulo: string;
+  linhas: LinhaDoCartao[];
+  /** O corpo que a tela manda a `POST /api/fornecedores` quando a pessoa confirma. */
+  dados: z.infer<typeof criarFornecedorSchema>;
+}
+
+export type CartaoDaAcao = CartaoDeTarefa | CartaoDeContato | CartaoDeFornecedor;
 
 /**
  * O resultado de uma ação: o cartão vai para a tela, e o modelo lê só
@@ -1208,6 +1220,124 @@ const criarContato: Ferramenta = {
   },
 };
 
+// ------------------------------------------------------------- criar fornecedor
+
+const textoOpcional = (max: number) => z.string().trim().max(max).optional();
+const entradaCriarFornecedor = z.object({
+  nome: z.string().trim().min(1).max(200),
+  razao_social: textoOpcional(200),
+  documento: textoOpcional(20),
+  cidade: textoOpcional(120),
+  uf: z.string().trim().regex(/^[A-Za-z]{2}$/, "UF com duas letras").optional(),
+  site: textoOpcional(300),
+  categorias: z.array(z.enum(CATEGORIAS_FORNECEDOR)).max(CATEGORIAS_FORNECEDOR.length).optional(),
+  contatos: z
+    .array(z.object({ nome: textoOpcional(200), funcao: textoOpcional(120), telefone: textoOpcional(40), email: textoOpcional(200) }))
+    .max(10)
+    .optional(),
+  condicoes: textoOpcional(2000),
+  cotacao: textoOpcional(3000),
+  observacoes: textoOpcional(2000),
+});
+
+const digitosDe = (s: string) => s.replace(/\D/g, "");
+
+const criarFornecedor: Ferramenta = {
+  rotulo: "Preparando o fornecedor…",
+  esquema: entradaCriarFornecedor,
+  definicao: {
+    name: "criar_fornecedor",
+    description:
+      "Prepara um fornecedor de materiais ou equipamentos para a pessoa confirmar: nome, o que fornece (categorias), cidade, contatos (vendedor, financeiro), condições comerciais e como pedir cotação. NÃO grava nada: mostra na conversa um cartão com os dados e os botões Cadastrar fornecedor e Cancelar, e o fornecedor só passa a existir quando a pessoa clica em Cadastrar fornecedor. Use quando ela pedir para cadastrar, adicionar ou salvar um fornecedor. Uma chamada por fornecedor. Se ela quiser mudar algo depois de ver o cartão, chame de novo com os dados corrigidos.",
+    eager_input_streaming: true,
+    input_schema: {
+      type: "object",
+      properties: {
+        nome: { type: "string", description: "Como a equipe chama o fornecedor (nome fantasia)." },
+        razao_social: { type: "string", description: "Razão social, só se a pessoa disser." },
+        documento: { type: "string", description: "CNPJ ou CPF, só se a pessoa disser." },
+        cidade: { type: "string", description: "Cidade do fornecedor." },
+        uf: { type: "string", description: "UF com duas letras, como GO." },
+        site: { type: "string", description: "Site ou loja on-line." },
+        categorias: {
+          type: "array",
+          items: { type: "string", enum: [...CATEGORIAS_FORNECEDOR] },
+          description: "O que o fornecedor vende, escolhido desta lista. Na dúvida entre duas, marque as duas; se nada servir, \"Outros\".",
+        },
+        contatos: {
+          type: "array",
+          description: "As pessoas com quem falar no fornecedor.",
+          items: {
+            type: "object",
+            properties: {
+              nome: { type: "string" },
+              funcao: { type: "string", description: "\"Vendedor\", \"Financeiro\", \"Assistência técnica\"…" },
+              telefone: { type: "string", description: "Telefone ou WhatsApp, como a pessoa passou." },
+              email: { type: "string" },
+            },
+          },
+        },
+        condicoes: { type: "string", description: "Prazo de entrega, pedido mínimo, formas de pagamento, frete — só o que a pessoa disser." },
+        cotacao: { type: "string", description: "Por onde e como pedir cotação (site, e-mail, WhatsApp, o passo a passo), se a pessoa disser." },
+        observacoes: { type: "string", description: "O que mais a pessoa disser. Não invente." },
+      },
+      required: ["nome"],
+    },
+  },
+  async executar(e: z.infer<typeof entradaCriarFornecedor>) {
+    const dados = criarFornecedorSchema.safeParse({
+      nome: e.nome,
+      razaoSocial: e.razao_social ?? "",
+      documento: e.documento ?? "",
+      cidade: e.cidade ?? "",
+      uf: (e.uf ?? "").toUpperCase(),
+      site: e.site ?? "",
+      categorias: e.categorias ?? [],
+      contatos: (e.contatos ?? []).map((c) => ({ nome: c.nome ?? "", funcao: c.funcao ?? "", telefone: c.telefone ?? "", email: c.email ?? "" })),
+      condicoes: e.condicoes ?? "",
+      cotacao: e.cotacao ?? "",
+      observacoes: e.observacoes ?? "",
+    });
+    if (!dados.success) {
+      throw new ErroDeConsulta(`Os dados do fornecedor não passaram na conferência: ${dados.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}.`);
+    }
+    const d = dados.data;
+
+    // O mesmo fornecedor (pelo nome, ou pelo CNPJ/CPF quando há) não ganha um segundo cartão.
+    const documento = digitosDe(d.documento);
+    const existente = (await getFornecedorStore().list()).find(
+      (f) => semAcento(f.nome) === semAcento(d.nome) || (documento.length >= 11 && digitosDe(f.documento) === documento),
+    );
+    if (existente) {
+      const onde = [existente.cidade, existente.uf].filter(Boolean).join("/");
+      throw new ErroDeConsulta(
+        `Já existe o fornecedor "${existente.nome}"${onde ? ` (${onde})` : ""}. Não prepare outro: diga isso à pessoa. Para mudar os dados, ela edita o fornecedor em /fornecedores.`,
+      );
+    }
+
+    const contato = (c: (typeof d.contatos)[number]) =>
+      [c.nome ? `${c.nome}${c.funcao ? ` (${c.funcao})` : ""}` : c.funcao, c.telefone, c.email].filter(Boolean).join(" · ");
+    const cidade = [d.cidade, d.uf].filter(Boolean).join("/");
+    const linhas: LinhaDoCartao[] = [
+      ...(d.razaoSocial ? [{ rotulo: "Razão social", valor: d.razaoSocial }] : []),
+      ...(d.documento ? [{ rotulo: "CNPJ/CPF", valor: d.documento }] : []),
+      ...(cidade ? [{ rotulo: "Cidade", valor: cidade }] : []),
+      ...(d.site ? [{ rotulo: "Site", valor: d.site }] : []),
+      { rotulo: "Fornece", valor: d.categorias.length ? d.categorias.join(", ") : "Sem categoria" },
+      ...(d.contatos.length ? [{ rotulo: d.contatos.length === 1 ? "Contato" : "Contatos", valor: d.contatos.map(contato).join("\n") }] : []),
+      ...(d.condicoes ? [{ rotulo: "Condições", valor: d.condicoes }] : []),
+      ...(d.cotacao ? [{ rotulo: "Cotação", valor: d.cotacao }] : []),
+      ...(d.observacoes ? [{ rotulo: "Observações", valor: d.observacoes }] : []),
+    ];
+    const cartao: CartaoDeFornecedor = { tipo: "fornecedor", chave: randomUUID(), titulo: d.nome, linhas, dados: d };
+    return new CartaoParaConfirmar(
+      cartao,
+      `O cartão do fornecedor "${d.nome}" está na tela, com ${linhas.map((l) => `${l.rotulo.toLowerCase()}: ${l.valor.replace(/\n/g, "; ")}`).join("; ")}. ` +
+        "O fornecedor AINDA NÃO EXISTE: ele só é cadastrado quando a pessoa clicar em Cadastrar fornecedor no cartão. Diga isso em uma frase, sem repetir os campos e sem dizer que o fornecedor foi cadastrado.",
+    );
+  },
+};
+
 /** A ordem é fixa: a lista de ferramentas entra no prefixo que a API guarda em cache. */
 export const FERRAMENTAS: Ferramenta[] = [
   tarefas,
@@ -1224,6 +1354,7 @@ export const FERRAMENTAS: Ferramenta[] = [
   precos,
   criarTarefa,
   criarContato,
+  criarFornecedor,
 ];
 
 /** O modelo às vezes troca a caixa do nome: aceita-se o que bate sem ambiguidade. */

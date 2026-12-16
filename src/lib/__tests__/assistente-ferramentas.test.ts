@@ -434,10 +434,10 @@ describe("demais consultas", () => {
     expect(await consultar("consultar_propostas", {})).toMatchObject({ total: 0, propostas: [] });
   });
 
-  it("as ferramentas consultam — as únicas ações são criar_tarefa e criar_contato —, têm nome único e uma entrada que recusa o que não conhece", () => {
+  it("as ferramentas consultam — as únicas ações são criar_tarefa, criar_contato e criar_fornecedor —, têm nome único e uma entrada que recusa o que não conhece", () => {
     const nomes = FERRAMENTAS.map((f) => f.definicao.name);
     expect(new Set(nomes).size).toBe(nomes.length);
-    expect(nomes.filter((n) => !n.startsWith("consultar_"))).toEqual(["criar_tarefa", "criar_contato"]);
+    expect(nomes.filter((n) => !n.startsWith("consultar_"))).toEqual(["criar_tarefa", "criar_contato", "criar_fornecedor"]);
     for (const f of FERRAMENTAS) {
       expect(f.definicao.input_schema.type).toBe("object");
       // Quem aceita `limite` recusa um número fora do teto, em vez de devolver a base inteira.
@@ -513,5 +513,54 @@ describe("criar_contato", () => {
     await expect(preparar({ nome: "Z", cliente: "padaria" })).rejects.toThrow(/Mais de um cliente/);
     // O nome exato desfaz a ambiguidade.
     expect((await preparar({ nome: "Z", cliente: "Padaria Central" })).cartao.dados.empresaNome).toBe("Padaria Central");
+  });
+});
+
+describe("criar_fornecedor", () => {
+  const preparar = (entrada: Record<string, unknown>) => consultar("criar_fornecedor", entrada);
+
+  it("devolve o cartão para a pessoa confirmar e NÃO grava o fornecedor", async () => {
+    const { getFornecedorStore } = await import("@/lib/fornecedores/store");
+    const antes = (await getFornecedorStore().list()).length;
+    const r = await preparar({
+      nome: "Solar Distribuidora", cidade: "Goiânia", uf: "go", site: "solardist.exemplo",
+      categorias: ["Solar fotovoltaico", "Cabos e condutores"],
+      contatos: [{ nome: "Lucas", funcao: "Vendedor", telefone: "(62) 99999-1234", email: "lucas@solardist.exemplo" }, { funcao: "Financeiro", email: "fin@solardist.exemplo" }],
+      condicoes: "Frete grátis acima de R$ 5 mil.", cotacao: "Pedir pelo WhatsApp do Lucas.",
+    });
+    expect(r).toBeInstanceOf(CartaoParaConfirmar);
+    expect(r.cartao).toMatchObject({ tipo: "fornecedor", titulo: "Solar Distribuidora" });
+    // Categorias na ordem da lista do cadastro; UF em maiúsculas.
+    expect(r.cartao.dados).toMatchObject({ uf: "GO", categorias: ["Cabos e condutores", "Solar fotovoltaico"] });
+    expect(r.cartao.dados.contatos).toHaveLength(2);
+    expect(r.cartao.linhas).toEqual([
+      { rotulo: "Cidade", valor: "Goiânia/GO" },
+      { rotulo: "Site", valor: "solardist.exemplo" },
+      { rotulo: "Fornece", valor: "Cabos e condutores, Solar fotovoltaico" },
+      { rotulo: "Contatos", valor: "Lucas (Vendedor) · (62) 99999-1234 · lucas@solardist.exemplo\nFinanceiro · fin@solardist.exemplo" },
+      { rotulo: "Condições", valor: "Frete grátis acima de R$ 5 mil." },
+      { rotulo: "Cotação", valor: "Pedir pelo WhatsApp do Lucas." },
+    ]);
+    expect(r.paraOModelo).toMatch(/AINDA NÃO EXISTE/);
+    expect((await getFornecedorStore().list()).length).toBe(antes);
+  });
+
+  it("só o nome basta; recusa o que já existe (nome ou CNPJ), categoria fora da lista e e-mail inválido", async () => {
+    const r = await preparar({ nome: "Casa do Eletricista" });
+    expect(r.cartao.linhas).toEqual([{ rotulo: "Fornece", valor: "Sem categoria" }]);
+
+    const { getFornecedorStore } = await import("@/lib/fornecedores/store");
+    await getFornecedorStore().create({
+      nome: "Cabos Brasil", razaoSocial: "", documento: "12.345.678/0001-90", cidade: "Anápolis", uf: "GO", site: "", categorias: [], contatos: [],
+      condicoes: "", cotacao: "", observacoes: "", criadoPor: PAULO.email,
+    } as Parameters<ReturnType<typeof getFornecedorStore>["create"]>[0]);
+    await expect(preparar({ nome: "cabos brasil" })).rejects.toThrow(/Já existe o fornecedor "Cabos Brasil" \(Anápolis\/GO\)/);
+    await expect(preparar({ nome: "CB Cabos", documento: "12345678000190" })).rejects.toThrow(/Já existe/);
+    // O fornecedor que já existia antes (o da base de teste) também.
+    await expect(preparar({ nome: "Elétrica Central" })).rejects.toThrow(/Já existe/);
+
+    expect(acharFerramenta("criar_fornecedor")!.esquema.safeParse({ nome: "X", categorias: ["Bananas"] }).success).toBe(false);
+    expect(acharFerramenta("criar_fornecedor")!.esquema.safeParse({ nome: "X", uf: "Goiás" }).success).toBe(false);
+    await expect(preparar({ nome: "Y", contatos: [{ nome: "Z", email: "nao-e-email" }] })).rejects.toThrow(/não passaram na conferência/);
   });
 });
