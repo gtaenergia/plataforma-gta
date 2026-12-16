@@ -110,13 +110,19 @@ export function AppHeaderCliente({
           )}
           {/* `toque` só existe dentro da media query de dedo: no celular o link
               da marca tinha 32px de altura, abaixo do alvo mínimo. */}
-          <Link href={produto.home} className="toque flex shrink-0 items-center gap-2.5">
+          <Link href={produto.home} className="toque flex shrink-0 items-center gap-2.5" aria-label="GTA Energia">
+            {/* A marca sobre o azul-marinho (opção 3, escolhida pelo dono em 15/12/2026):
+                o ícone com a aba índigo clareada — a original (#533FFF) dava 2,3:1 sobre o
+                navy e sumia; a clara (#8B80FF) dá 4,3:1 — e o logotipo oficial em branco,
+                no lugar do "GTA Energia" digitado. As duas peças saem dos PNGs oficiais
+                (gta-icon.png e gta-logo.png); se chegar o vetor da marca, é trocar aqui. */}
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/brand/gta-icon.png" alt="GTA" className="h-8 w-8" />
-            {/* O nome por extenso só cabe a partir do desktop: no tablet, a
-                navegação do CRM tem sete itens e o lado direito carrega
-                engrenagem, sino, seletor e perfil. O ícone já identifica a marca. */}
-            <span className="text-base font-bold tracking-tight sm:text-lg md:hidden lg:inline">GTA Energia</span>
+            <img src="/brand/gta-icone-fundo-escuro.png" alt="" className="h-8 w-auto" />
+            {/* O logotipo só cabe a partir do desktop: no tablet, a navegação do CRM
+                tem sete itens e o lado direito carrega engrenagem, sino, seletor e
+                perfil. O ícone já identifica a marca. */}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/brand/gta-logotipo-branco.png" alt="" className="h-[30px] w-auto md:hidden lg:block" />
           </Link>
           {!produto.navNaPagina && (
           <nav className="sem-barra-rolagem hidden min-w-0 items-center gap-1 overflow-x-auto text-sm md:flex">
