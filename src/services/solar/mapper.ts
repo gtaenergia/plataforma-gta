@@ -20,7 +20,8 @@ import type { SolarFormData } from "./config";
  */
 export function mapSolar(form: SolarFormData): MapResult {
   const emissao = new Date(`${form.dataEmissao}T12:00:00`);
-  const ano = emissao.getFullYear();
+  // O ano da reserva do número; nas propostas de antes, o da emissão.
+  const ano = form.referenciaAno ?? emissao.getFullYear();
   const validadeData = addDays(emissao, form.validadeDias);
 
   const cidadeCurta = form.cidadeUf.split("/")[0]?.trim() || "Goiânia";

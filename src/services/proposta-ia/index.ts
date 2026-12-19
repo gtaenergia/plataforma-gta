@@ -50,6 +50,12 @@ const zodSchema = z.object({
   observacoes: z.array(z.string()).optional().default([]),
   /** Fotos e gráficos, na ordem do documento. Só ids e números: as imagens são lidas no servidor. */
   figuras: figurasSchema.optional().default([]),
+  /**
+   * A referência que foi para Aprovações (decisão do dono, 16/12/2026: depois
+   * do envio ela não muda). As revisões saem com ela, mesmo que o nome do
+   * cliente ou o tipo de serviço tenham sido corrigidos depois.
+   */
+  referenciaFixa: z.string().trim().regex(/^GTA-\d{4}-.+-\d+$/).optional(),
 });
 type Form = z.infer<typeof zodSchema>;
 
@@ -69,6 +75,7 @@ export const propostaIaService: ServiceModule = {
       clienteNome: f.clienteNome,
       cidadeUf: f.cidadeUf,
       referenciaSeq: f.referenciaSeq,
+      referenciaAno: f.referenciaAno,
       dataEmissao: f.dataEmissao,
       validadeDias: f.validadeDias,
       formaPagamento: f.formaPagamento,
@@ -82,7 +89,10 @@ export const propostaIaService: ServiceModule = {
       engenheiroResponsavel: f.engenheiroResponsavel,
     });
     // Abre o bloco {#temFiguras} do molde, onde o posProcessar põe as figuras.
-    return { ...r, data: { ...r.data, temFiguras: (f.figuras ?? []).length > 0 } };
+    return {
+      ...r,
+      data: { ...r.data, temFiguras: (f.figuras ?? []).length > 0, ...(f.referenciaFixa ? { referencia: f.referenciaFixa } : {}) },
+    };
   },
   posProcessar: async (docx, formData, { lerImagem }) => {
     const figuras = figurasSchema.parse((formData as { figuras?: unknown }).figuras ?? []);

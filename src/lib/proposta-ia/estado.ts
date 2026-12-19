@@ -109,6 +109,10 @@ export interface DadosPropostaIa extends FormularioProposta {
   etapa?: EtapaPropostaIa;
   /** Fotos e gráficos do documento (ver `figuras.ts`). */
   figuras?: Figura[];
+  /** Ano da referência: o da abertura da conversa (contagem única, lib/propostas/numeracao.ts). */
+  referenciaAno?: number;
+  /** A referência que foi para Aprovações: as revisões saem com ela. */
+  referenciaFixa?: string;
 }
 
 export const totalDosItens = (itens: ItemRascunho[]) => Math.round(itens.reduce((s, i) => s + (i.valor > 0 ? i.valor : 0), 0) * 100) / 100;
@@ -129,6 +133,8 @@ export function montarFormData(d: DadosPropostaIa): Record<string, unknown> {
     cidadeUf: d.cidadeUf,
     localAtividade: d.localAtividade,
     referenciaSeq: d.referenciaSeq,
+    ...(d.referenciaAno ? { referenciaAno: d.referenciaAno } : {}),
+    ...(d.referenciaFixa ? { referenciaFixa: d.referenciaFixa } : {}),
     dataEmissao: d.dataEmissao,
     validadeDias: d.validadeDias,
     formaPagamento: montarFormaPagamento(d.cond as CondPag, total),

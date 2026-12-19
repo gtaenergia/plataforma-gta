@@ -38,6 +38,9 @@ export const identZod = {
   clienteNome: naoVazio("Informe o nome do cliente"),
   cidadeUf: naoVazio("Informe a cidade/UF"),
   referenciaSeq: z.coerce.number().int().min(1).default(1),
+  // Ano da referência: o da reserva do número (decisão do dono, 19/12/2026).
+  // Falta nas propostas de antes; aí vale o ano da data de emissão.
+  referenciaAno: z.coerce.number().int().min(2000).max(2999).optional(),
   dataEmissao: naoVazio("Informe a data de emissão"),
   validadeDias: z.coerce.number().int().min(1),
   formaPagamento: naoVazio("Informe a forma de pagamento"),
@@ -47,6 +50,8 @@ export interface IdentForm {
   clienteNome: string;
   cidadeUf: string;
   referenciaSeq: number;
+  /** Ano da referência (o da reserva do número). Sem ele, o da data de emissão. */
+  referenciaAno?: number;
   dataEmissao: string;
   validadeDias: number;
   formaPagamento: string;
@@ -55,7 +60,7 @@ export interface IdentForm {
 /** Marcadores comuns calculados a partir da identificação. */
 export function identData(form: IdentForm, referencePrefix: string) {
   const emissao = new Date(`${form.dataEmissao}T12:00:00`);
-  const ano = emissao.getFullYear();
+  const ano = form.referenciaAno ?? emissao.getFullYear();
   return {
     clienteNome: form.clienteNome,
     clienteNomeUpper: form.clienteNome.toUpperCase(),

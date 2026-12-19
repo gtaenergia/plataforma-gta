@@ -24,9 +24,12 @@ export async function POST(_req: Request, ctx: Ctx) {
 
   // Novo nº e data de hoje; o restante da configuração é copiado como está.
   // O configurador reabre a partir de `dados`, então basta ajustar esses campos.
-  const proximoSeq = await store.nextSeq(original.serviceKey);
-  const hoje = new Date().toISOString().slice(0, 10);
-  const dados: Record<string, unknown> = { ...(original.dados ?? {}), referenciaSeq: proximoSeq, dataEmissao: hoje };
+  // Sem o número da original: o store reserva o da cópia na contagem única do ano.
+  const hoje = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
+  const { referenciaSeq: _seq, referenciaAno: _ano, ...resto } = original.dados ?? {};
+  void _seq;
+  void _ano;
+  const dados: Record<string, unknown> = { ...resto, dataEmissao: hoje };
   // Proposta com IA: a cópia abre uma conversa nova. As fotos ficam com a conversa
   // original (são arquivos dela); os gráficos, que são só números, vão junto.
   if (original.serviceKey === SERVICO_IA) {
@@ -37,7 +40,7 @@ export async function POST(_req: Request, ctx: Ctx) {
   const copia = await store.create({
     serviceKey: original.serviceKey,
     cliente: original.cliente,
-    referencia: "", // o store gera a referência nova a partir de dados.referenciaSeq
+    referencia: "", // o store reserva o número e gera a referência nova
     status: "rascunho",
     manual: original.manual,
     dados,

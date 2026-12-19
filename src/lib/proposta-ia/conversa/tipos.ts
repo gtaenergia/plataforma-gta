@@ -108,6 +108,10 @@ export interface ResumoDaConversa {
   criadoPorNome: string;
   criadoEm: string;
   atualizadoEm: string;
+  /** Quem vê a lista pode excluir esta conversa (quem abriu ou administrador). */
+  podeExcluir?: boolean;
+  /** A proposta foi para o configurador: o rascunho dele fica em Propostas se a conversa for excluída. */
+  noConfigurador?: boolean;
 }
 
 /**

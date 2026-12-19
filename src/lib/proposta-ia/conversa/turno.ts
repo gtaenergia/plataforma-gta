@@ -1,9 +1,9 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { diaEmSaoPaulo } from "@/lib/expediente/regras";
 import type { UsoDeTokens } from "@/lib/assistente/config";
-import { getOrcamentoStore } from "@/lib/orcamentos/store";
 import { ESFORCO, MAX_TOKENS, MODELO } from "../config";
 import { esquecerCopiasNaApi, garantirNaApi } from "./anexos";
+import { aprovacaoDaConversa } from "./aprovacao";
 import { FERRAMENTAS_DA_CONVERSA, Recusa, acharFerramenta, type ContextoDaFerramenta, type ResultadoDaFerramenta } from "./ferramentas";
 import { INSTRUCOES_CONVERSA, contextoDaConversa } from "./prompt";
 import { getConversasStore } from "./store";
@@ -309,7 +309,8 @@ export async function* turno(p: {
   let interrompida = false;
 
   try {
-    const orcamento = conversa.estado.envio ? await getOrcamentoStore().get(conversa.estado.envio.orcamentoId) : null;
+    // A aprovação de qualquer origem: o envio pela conversa ou o botão de Propostas (o caminho comum do configurador).
+    const orcamento = await aprovacaoDaConversa(conversa);
     const historico = await store.mensagens(conversa.id);
     const system: TextoDeSistema[] = [
       // Ponto de cache: instruções e ferramentas, iguais em toda conversa.

@@ -6,6 +6,7 @@ import { renderDocx } from "@/lib/docx/generate";
 import { ErroDeFigura } from "@/lib/docx/figuras";
 import { getCurrentUser } from "@/lib/session";
 import { getPropostaStore } from "@/lib/propostas/store";
+import { comNumero, numeroDaProposta, numeroDosDados, reservarNumero } from "@/lib/propostas/numeracao";
 import { devolverAoComercial, negociacaoDaProposta } from "@/lib/crm/retorno";
 import { parseNumber } from "@/lib/format";
 
@@ -16,6 +17,24 @@ function extrairCliente(formData: Record<string, unknown>): string {
   const cand = formData.clienteNome ?? formData.cliente ?? formData.nomeCliente ?? formData.contratante;
   const s = typeof cand === "string" ? cand.trim() : "";
   return s || "—";
+}
+
+/**
+ * O número do documento: o da proposta salva (reservado quando ela nasceu) ou,
+ * no rascunho que nasceu sem número, um reservado agora e gravado nela. Sem
+ * proposta salva (o formulário genérico), um número novo. Proposta registrada
+ * à mão não passa por aqui (não gera documento).
+ */
+async function numeroParaGerar(propostaId: string | undefined): Promise<{ seq: number; ano: number } | null> {
+  if (!propostaId) return reservarNumero();
+  const store = getPropostaStore();
+  const p = await store.get(propostaId);
+  if (!p || p.manual) return null;
+  // O guardado (na proposta de antes da contagem única, o da referência, com o ano dela) ou um novo.
+  const n = numeroDaProposta(p) ?? (await reservarNumero());
+  const nosDados = numeroDosDados(p.dados);
+  if (nosDados?.seq !== n.seq || nosDados.ano !== n.ano) await store.update(p.id, { dados: comNumero(p.serviceKey, p.dados ?? {}, n) });
+  return n;
 }
 
 export async function POST(req: Request) {
@@ -35,7 +54,7 @@ export async function POST(req: Request) {
   }
 
   // Validação com o schema do serviço
-  const parsed = service.zodSchema.safeParse(body.formData);
+  let parsed = service.zodSchema.safeParse(body.formData);
   if (!parsed.success) {
     return NextResponse.json(
       { error: "Dados inválidos.", issues: parsed.error.flatten() },
@@ -54,6 +73,18 @@ export async function POST(req: Request) {
       { error: "Este documento tem fotos ou gráficos, que só podem ser lidos de uma proposta salva. Abra a proposta pelo histórico e gere o documento de novo." },
       { status: 400 },
     );
+  }
+
+  // O número vai pela plataforma (contagem única do ano), e não pela tela:
+  // vale o guardado na proposta. Depois das recusas acima, para um pedido
+  // recusado não gastar número.
+  const numero = await numeroParaGerar(body.propostaId);
+  if (numero && body.formData && typeof body.formData === "object") {
+    body.formData = { ...(body.formData as Record<string, unknown>), referenciaSeq: numero.seq, referenciaAno: numero.ano };
+    parsed = service.zodSchema.safeParse(body.formData);
+    if (!parsed.success) {
+      return NextResponse.json({ error: "Dados inválidos.", issues: parsed.error.flatten() }, { status: 422 });
+    }
   }
 
   try {

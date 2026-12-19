@@ -96,7 +96,8 @@ export function PropostasList({ podeEnviar }: { podeEnviar: boolean }) {
     if (!window.confirm(`Excluir a proposta de "${p.cliente}"?`)) return;
     const res = await fetch(`/api/propostas/${p.id}`, { method: "DELETE" });
     if (res.ok) setPropostas((prev) => prev.filter((x) => x.id !== p.id));
-    else setErro("Falha ao excluir.");
+    // A recusa diz o motivo (em Aprovações, ou o documento de uma conversa).
+    else setErro((await res.json().catch(() => ({}))).error ?? "Falha ao excluir.");
   }
 
   async function enviarParaAprovacao(p: Proposta) {

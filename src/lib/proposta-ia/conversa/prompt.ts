@@ -1,6 +1,6 @@
 import { formatBRL } from "@/lib/format";
 import { montarFormaPagamento } from "@/lib/condicoes-pagamento";
-import { TIPOS_SERVICO } from "../catalogo";
+import { configuradorDoTipo, TIPOS_SERVICO } from "../catalogo";
 import { totalDosItens } from "../estado";
 import { faltando, configuradorPendente, referenciaDaConversa, temRevisaoPendente } from "./regras";
 import type { AnexoGuardado, Conversa } from "./tipos";
@@ -108,8 +108,10 @@ export function contextoDaConversa(p: {
   s += falta.length ? `Falta para redigir: ${falta.join(", ")}.\n` : "Nada essencial falta para redigir.\n";
 
   if (pendente) s += `\nConfigurador: o serviço tem configurador (${pendente}) e a pessoa ainda não escolheu. ${PEDIDO_DO_CONFIGURADOR}\n`;
-  else if (e.configurador?.situacao === "aceito") s += `\nConfigurador: a pessoa aceitou; a proposta está sendo montada no configurador (${e.configurador.chave}). O preço sai de lá. Não redija o documento aqui; responda dúvidas e, se pedirem, ofereça de novo o configurador.\n`;
-  else if (e.configurador?.situacao === "recusado") s += `\nConfigurador: a pessoa preferiu continuar na conversa. Redija do zero.\n`;
+  else if (e.configurador?.situacao === "aceito" && p.orcamento) s += `\nConfigurador: a proposta foi montada no configurador (${e.configurador.chave}) e está em Aprovações. O preço e o documento saem do configurador: não redija aqui; responda dúvidas. As alterações são feitas no configurador (o botão do painel leva até ele) e a revisão nova segue pela aprovação. Enquanto estiver em Aprovações, o rascunho do configurador não pode ser excluído.\n`;
+  else if (e.configurador?.situacao === "aceito") s += `\nConfigurador: a pessoa aceitou; a proposta está sendo montada no configurador (${e.configurador.chave}). O preço sai de lá. Não redija o documento aqui; responda dúvidas. Se quiserem voltar a redigir na conversa, explique que antes é preciso excluir o rascunho do configurador em Propostas.\n`;
+  else if (e.configurador?.situacao === "recusado") s += `\nConfigurador: a pessoa preferiu continuar na conversa. Redija do zero. Se ela mudar de ideia e pedir o configurador, ofereça de novo com preparar_configurador (enquanto a proposta não estiver em Aprovações).\n`;
+  if (p.orcamento && e.configurador?.situacao !== "aceito" && configuradorDoTipo(d.tipoServico ?? "")) s += `A proposta está em Aprovações: o configurador não pode ser usado enquanto ela estiver lá${e.envio ? ", e as alterações seguem aqui, como nova revisão" : ""}.\n`;
 
   if (e.documento) {
     s += `\n# Documento atual (versão ${e.versaoDocumento})\n${JSON.stringify(e.documento)}\nSoma dos itens: ${formatBRL(total)}.\n`;
@@ -138,9 +140,13 @@ export function contextoDaConversa(p: {
     }
   }
 
-  if (e.envio) {
+  if (e.envio && p.orcamento === null) {
+    s += `\n# Envio\nFoi enviada para Aprovações como ${e.envio.referencia}, mas a aprovação foi excluída. Ela pode ser enviada de novo com enviar_para_aprovacao, com a mesma referência.\n`;
+  } else if (e.envio) {
     s += `\n# Envio\nEnviada para Aprovações como ${e.envio.referencia}, última revisão Rev ${String(e.envio.revisao).padStart(2, "0")}${p.orcamento ? `, situação na aprovação: ${p.orcamento.estacao}` : ""}.`;
     s += temRevisaoPendente(e) ? " O documento mudou depois do último envio: há uma revisão nova para mandar com enviar_nova_revisao, quando a pessoa quiser.\n" : " O documento não mudou desde então.\n";
+  } else if (p.orcamento && e.configurador?.situacao !== "aceito") {
+    s += `\n# Envio\nEstá em Aprovações como ${p.orcamento.referencia}, enviada pelo botão de Propostas, fora da conversa (situação na aprovação: ${p.orcamento.estacao}).\n`;
   }
   return s;
 }

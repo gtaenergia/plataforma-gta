@@ -231,6 +231,9 @@ export function ProjetoBtConfigurator({ propostaId, criadoPor }: { propostaId?: 
       if (!res.ok) throw new Error(data.error ?? "Falha ao salvar.");
       const id = data.proposta?.id ?? savedId;
       setSavedId(id);
+      // O número é reservado pela plataforma ao salvar (contagem única do ano): a tela passa a mostrar o de verdade.
+      const numero = Number(data.proposta?.dados?.referenciaSeq);
+      if (numero > 0) setForm((f) => ({ ...f, referenciaSeq: String(numero) }));
       edicao.marcarSalvo();
       if (!silencioso) setStatusMsg("Proposta salva.");
       return id;
@@ -411,7 +414,8 @@ export function ProjetoBtConfigurator({ propostaId, criadoPor }: { propostaId?: 
         <BotoesGerar gerando={gerando ? formato : null} onGerar={gerar} disabled={total <= 0} />
         <BaixarPlanilhaButton serviceKey="projeto-bt" disabled={selecionadas.length === 0} nome={`projeto-bt-${form.clienteNome || "proposta"}`} dados={() => ({
           cliente: form.clienteNome,
-          referencia: form.referenciaSeq ? String(form.referenciaSeq) : undefined,
+          // Antes de salvar, o número da tela é só a previsão: a planilha sai sem ele.
+          referencia: savedId && form.referenciaSeq ? String(form.referenciaSeq) : undefined,
           area: areaM2,
           mult: tipoId === "industrial" ? (params.multIndustrial ?? 1.4) : 1,
           disciplinas: selecionadas.map((d) => ({

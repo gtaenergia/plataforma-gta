@@ -7,6 +7,7 @@ import { SERVICO_IA, rotuloDoServico } from "@/lib/propostas/types";
 import { getOrcamentoStore } from "@/lib/orcamentos/store";
 import { montarFormaPagamento } from "@/lib/condicoes-pagamento";
 import { configuradorDoTipo, tipoDoCatalogo } from "../catalogo";
+import { aprovacaoDaConversa, CONFIGURADOR_DEPOIS_DO_ENVIO, CONFIGURADOR_EM_APROVACOES } from "./aprovacao";
 import { totalDosItens } from "../estado";
 import { MAX_FIGURAS, figuraGraficoSchema, type Figura } from "../figuras";
 import { camposDoConfigurador, descreverCampos, validarCampos } from "../campos-configurador";
@@ -198,7 +199,14 @@ const prepararConfigurador: FerramentaDaConversa = {
     const estado = ctx.conversa.estado;
     const chave = configuradorDoTipo(estado.dados.tipoServico ?? "");
     if (!chave) throw new Recusa("Este tipo de serviço não tem configurador: redija na conversa.");
-    if (estado.configurador?.situacao === "aceito") throw new Recusa("A pessoa já foi para o configurador desta proposta.");
+    if (estado.configurador?.situacao === "aceito") {
+      if (await aprovacaoDaConversa(ctx.conversa)) {
+        throw new Recusa(CONFIGURADOR_EM_APROVACOES);
+      }
+      throw new Recusa("A pessoa já foi para o configurador desta proposta: o botão do painel leva até ele. Para voltar a redigir aqui, o rascunho do configurador precisa ser excluído em Propostas.");
+    }
+    // Decisão do dono (19/12/2026): proposta em Aprovações não troca para o configurador.
+    if (await aprovacaoDaConversa(ctx.conversa)) throw new Recusa(CONFIGURADOR_DEPOIS_DO_ENVIO);
     if (!estado.dados.clienteNome || !estado.dados.cidadeUf) throw new Recusa("Registre antes o cliente e a cidade/UF: o configurador abre com eles.");
     const { campos, problemas } = validarCampos(chave, e.campos);
     const rotulo = tipoDoCatalogo(estado.dados.tipoServico ?? "")?.label ?? chave;
@@ -291,6 +299,15 @@ const atualizarDocumento: FerramentaDaConversa = {
     if (!estado.dados.dataEmissao) estado.dados.dataEmissao = ctx.hoje;
     estado.documento = r.documento;
     const versao = await gravarDocumento(ctx, estado);
+    // Envio cuja aprovação foi excluída: a revisão nova não serve, o caminho é mandar de novo.
+    const aprovacaoDoEnvio = estado.envio ? await getOrcamentoStore().get(estado.envio.orcamentoId) : null;
+    const sobreOEnvio = !estado.envio
+      ? null
+      : !aprovacaoDoEnvio
+        ? "A aprovação do envio anterior foi excluída: quando a pessoa estiver de acordo, ofereça enviar_para_aprovacao (vai com a mesma referência)."
+        : temRevisaoPendente(estado)
+          ? "A proposta já foi enviada: esta versão ainda não está em Aprovações. Ofereça enviar_nova_revisao quando a pessoa estiver de acordo."
+          : null;
     return {
       documento: versao,
       paraOModelo: json({
@@ -298,7 +315,7 @@ const atualizarDocumento: FerramentaDaConversa = {
         versao,
         referencia: referenciaDaConversa(ctx.conversa),
         total: formatBRL(totalDosItens(r.documento.itens)),
-        ...(temRevisaoPendente(estado) ? { envio: "A proposta já foi enviada: esta versão ainda não está em Aprovações. Ofereça enviar_nova_revisao quando a pessoa estiver de acordo." } : {}),
+        ...(sobreOEnvio ? { envio: sobreOEnvio } : {}),
       }),
     };
   },
@@ -411,7 +428,10 @@ const enviarParaAprovacao: FerramentaDaConversa = {
   },
   async executar(_e: unknown, ctx) {
     const c = ctx.conversa;
-    if (c.estado.envio) throw new Recusa("A proposta já foi enviada. Para mandar o texto novo, use enviar_nova_revisao.");
+    // Envio cuja aprovação foi excluída não conta: a proposta pode ir de novo, com a mesma referência.
+    if (c.estado.envio && (await getOrcamentoStore().get(c.estado.envio.orcamentoId))) {
+      throw new Recusa("A proposta já foi enviada. Para mandar o texto novo, use enviar_nova_revisao.");
+    }
     let valor = c.estado.dados.valorTotal ?? 0;
     let servico = c.estado.dados.tipoServico ?? "";
     if (c.estado.configurador?.situacao === "aceito") {
@@ -459,8 +479,9 @@ const enviarNovaRevisao: FerramentaDaConversa = {
     const c = ctx.conversa;
     const envio = c.estado.envio;
     if (!envio) throw new Recusa("A proposta ainda não foi enviada: use enviar_para_aprovacao.");
-    if (!temRevisaoPendente(c.estado)) throw new Recusa("O documento não mudou desde o último envio: não há revisão nova para mandar.");
     const orc = await getOrcamentoStore().get(envio.orcamentoId);
+    if (!orc) throw new Recusa("A aprovação deste envio foi excluída: para mandar a proposta de novo, use enviar_para_aprovacao.");
+    if (!temRevisaoPendente(c.estado)) throw new Recusa("O documento não mudou desde o último envio: não há revisão nova para mandar.");
     if (orc?.estacao === "aprovado") throw new Recusa("A proposta já foi aprovada. Quem aprova precisa reabri-la em Aprovações antes de uma nova revisão.");
     if (orc?.estacao === "cancelado") throw new Recusa("A aprovação desta proposta foi cancelada. Ela precisa ser reaberta em Aprovações antes de uma nova revisão.");
     const valorNovo = c.estado.documento ? totalDosItens(c.estado.documento.itens) : 0;

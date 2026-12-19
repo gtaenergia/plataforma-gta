@@ -4,6 +4,7 @@ import { getCurrentUser } from "@/lib/session";
 import { pareceId } from "@/lib/documentos/envio";
 import { getConversasStore } from "@/lib/proposta-ia/conversa/store";
 import { nomeDoAnexo, registrarAnexo, salvarOriginal } from "@/lib/proposta-ia/conversa/anexos";
+import { limparRestosDaConversa } from "@/lib/proposta-ia/conversa/exclusao";
 import { MAX_ANEXOS_POR_CONVERSA, MAX_BYTES_ANEXO, MAX_BYTES_ENVIO_DIRETO_PELA_ROTA, anexoPublico } from "@/lib/proposta-ia/conversa/tipos";
 
 export const runtime = "nodejs";
@@ -55,6 +56,11 @@ export async function POST(req: Request, ctx: Ctx) {
   try {
     const onde = await salvarOriginal(id, anexoId, nome, arquivo.type || "application/octet-stream", bytes);
     const anexo = await registrarAnexo({ conversaId: id, id: anexoId, nome, bytes, onde, quem: { email: me.email, nome: me.name || me.email } });
+    // A conversa foi excluída enquanto o arquivo subia: o que ficou sai também.
+    if (!(await store.get(id))) {
+      await limparRestosDaConversa(id);
+      return NextResponse.json({ error: "Conversa não encontrada." }, { status: 404 });
+    }
     return NextResponse.json({ anexo: anexoPublico(anexo) }, { status: 201 });
   } catch (e) {
     console.error("Proposta em conversa: o anexo não foi guardado —", e);

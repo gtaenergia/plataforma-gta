@@ -22,11 +22,6 @@ export const MENSAGENS_POR_HORA = 40;
 const nnn = (n: number) => String(n).padStart(3, "0");
 
 /** O ano da referência: o da data de emissão, quando dita; senão o ano em que a conversa abriu. */
-function anoDaReferencia(c: Pick<Conversa, "ano" | "estado">): number {
-  const m = /^(\d{4})-/.exec(c.estado.dados.dataEmissao ?? "");
-  return m ? Number(m[1]) : c.ano;
-}
-
 /**
  * A referência GTA-ANO-CLIENTE-PREFIXO-NNN. Nula enquanto o cliente ou o
  * serviço não foram ditos. Depois do primeiro envio ela não muda mais
@@ -36,7 +31,8 @@ export function referenciaDaConversa(c: Pick<Conversa, "ano" | "seq" | "estado">
   if (c.estado.envio?.referencia) return c.estado.envio.referencia;
   const { clienteNome, tipoServico } = c.estado.dados;
   if (!clienteNome?.trim() || !tipoServico?.trim()) return null;
-  return buildReference(prefixoDoTipo(tipoServico), clienteNome, c.seq, anoDaReferencia(c));
+  // O ano é o da abertura, quando o número foi reservado (decisão do dono, 19/12/2026), e não o da data de emissão.
+  return buildReference(prefixoDoTipo(tipoServico), clienteNome, c.seq, c.ano);
 }
 
 /** O título da conversa: a referência; antes dela, o número reservado. */
@@ -65,6 +61,8 @@ export function faltando(dados: DadosDaProposta): string[] {
 export function configuradorPendente(estado: EstadoDaConversa): string | null {
   const chave = estado.dados.tipoServico ? configuradorDoTipo(estado.dados.tipoServico) : undefined;
   if (!chave) return null;
+  // Já enviada: as alterações seguem como revisão, e a oferta não volta sozinha.
+  if (estado.envio) return null;
   const s = estado.configurador;
   // Recusado (ou aceito) para ESTE serviço: a pessoa já decidiu.
   if (s && s.chave === chave && s.situacao !== "oferecido") return null;
@@ -101,7 +99,7 @@ export function conferirDocumento(
  * mesmo formato da Proposta com IA do formulário (estado.ts), para a prévia,
  * o /api/gerar, o histórico e Aprovações funcionarem sem exceção.
  */
-export function dadosDaPropostaIa(c: Pick<Conversa, "seq" | "estado">, hoje: string): Record<string, unknown> {
+export function dadosDaPropostaIa(c: Pick<Conversa, "ano" | "seq" | "estado">, hoje: string): Record<string, unknown> {
   const d = c.estado.dados;
   return {
     clienteNome: d.clienteNome?.trim() ?? "",
@@ -115,6 +113,8 @@ export function dadosDaPropostaIa(c: Pick<Conversa, "seq" | "estado">, hoje: str
     validadeDias: d.validadeDias ?? VALIDADE_PADRAO,
     dataEmissao: d.dataEmissao ?? hoje,
     referenciaSeq: c.seq,
+    referenciaAno: c.ano,
+    ...(c.estado.envio?.referencia ? { referenciaFixa: c.estado.envio.referencia } : {}),
     descricao: "",
     anexos: [],
     ...(d.negociacaoId ? { negociacaoId: d.negociacaoId } : {}),
@@ -134,6 +134,7 @@ export function resumoDaConversa(c: Conversa): ResumoDaConversa {
     servico: tipoDoCatalogo(tipo)?.label ?? tipo,
     ...(c.propostaId ? { propostaId: c.propostaId } : {}),
     enviada: Boolean(c.estado.envio),
+    ...(c.estado.configurador?.situacao === "aceito" ? { noConfigurador: true } : {}),
     criadoPor: c.criadoPor,
     criadoPorNome: c.criadoPorNome,
     criadoEm: c.criadoEm,

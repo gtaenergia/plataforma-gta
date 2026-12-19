@@ -51,6 +51,7 @@ export function criarServicoConfigurador(cfg: {
         clienteNome: f.clienteNome,
         cidadeUf: f.cidadeUf,
         referenciaSeq: f.referenciaSeq,
+        referenciaAno: f.referenciaAno,
         dataEmissao: f.dataEmissao,
         validadeDias: f.validadeDias,
         formaPagamento: f.formaPagamento,

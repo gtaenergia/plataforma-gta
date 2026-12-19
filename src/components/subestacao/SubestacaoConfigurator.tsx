@@ -275,6 +275,9 @@ export function SubestacaoConfigurator({ propostaId, criadoPor }: { propostaId?:
       if (!res.ok) throw new Error(data.error ?? "Falha ao salvar.");
       const id = data.proposta?.id ?? savedId;
       setSavedId(id);
+      // O número é reservado pela plataforma ao salvar (contagem única do ano): a tela passa a mostrar o de verdade.
+      const numero = Number(data.proposta?.dados?.referenciaSeq);
+      if (numero > 0) setForm((f) => ({ ...f, referenciaSeq: numero }));
       edicao.marcarSalvo();
       if (!silencioso) setStatus("Proposta salva.");
       return id;
@@ -529,7 +532,8 @@ export function SubestacaoConfigurator({ propostaId, criadoPor }: { propostaId?:
           disabled={!preco || !sizing || sizing.trafoKva === 0}
           dados={() => ({
             cliente: form.clienteNome,
-            referencia: `Nº ${form.referenciaSeq}`,
+            // Antes de salvar, o número da tela é só a previsão: a planilha sai sem ele.
+            referencia: savedId ? `Nº ${form.referenciaSeq}` : undefined,
             horas: preco?.horas ?? 0,
             valorHora: params?.valorHora ?? 150,
             art: params?.artProjeto ?? 500,

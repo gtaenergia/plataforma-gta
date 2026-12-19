@@ -15,6 +15,7 @@ import { criarOrcamentoDaProposta, valorEMetaDoForm } from "@/lib/orcamentos/da-
 import { getUsoStore } from "@/lib/assistente/uso-store";
 import type { UsoDeTokens } from "@/lib/assistente/config";
 import { getService } from "@/services/registry";
+import { configuradorDoTipo } from "../catalogo";
 import { getSolarParams } from "@/services/solar/params";
 import { ORIGEM_USO } from "../config";
 import { preparoSchema, type AnexoProposta } from "../estado";
@@ -24,6 +25,7 @@ import { validarCampos } from "../campos-configurador";
 import { garantirNaApi } from "./anexos";
 import { formDaProposta, montarDocx, sincronizarProposta } from "./documento";
 import { conversaDaProposta } from "./migracao";
+import { aprovacaoDaConversa, CONFIGURADOR_DEPOIS_DO_ENVIO } from "./aprovacao";
 import { faltando, temRevisaoPendente } from "./regras";
 import { getConversasStore } from "./store";
 import { cartaoPublico, type CartaoDaConversa, type CartaoPublico, type Conversa, type EstadoDaConversa, type MensagemDaConversa } from "./tipos";
@@ -68,6 +70,27 @@ async function abrirConfigurador(c: Conversa, cartao: CartaoDaConversa, me: User
   const chave = String(cartao.dados.chave ?? "");
   const servico = getService(chave);
   if (!servico) throw new AcaoRecusada("Configurador não encontrado.", 404);
+  // Cartão antigo: o tipo de serviço mudou depois dele.
+  if (chave !== configuradorDoTipo(c.estado.dados.tipoServico ?? "")) {
+    throw new AcaoRecusada("O tipo de serviço mudou depois deste cartão. Peça o configurador de novo na conversa.", 409);
+  }
+  // Já está no configurador (outro cartão do mesmo serviço): só leva de novo para lá, em Aprovações ou não.
+  const atual = c.estado.configurador;
+  if (atual?.situacao === "aceito" && atual.propostaId) {
+    if (atual.chave !== chave) throw new AcaoRecusada("A proposta já está sendo montada em outro configurador.", 409);
+    if (await getPropostaStore().get(atual.propostaId)) {
+      let conversa = c;
+      // A aprovação do envio foi excluída: o envio não vale mais.
+      if (c.estado.envio && !(await aprovacaoDaConversa(c))) {
+        const { envio: _velho, ...semEnvio } = c.estado;
+        void _velho;
+        conversa = await salvar(c, semEnvio);
+      }
+      return { resultado: `${nomeDe(me)} abriu de novo o configurador de ${servico.label}.`, destino: `/nova/${chave}?proposta=${atual.propostaId}`, conversa };
+    }
+  }
+  // Decisão do dono (19/12/2026): em Aprovações, a proposta não troca para o configurador.
+  if (await aprovacaoDaConversa(c)) throw new AcaoRecusada(CONFIGURADOR_DEPOIS_DO_ENVIO, 409);
   const { campos } = validarCampos(chave, (cartao.dados.campos ?? {}) as Record<string, unknown>);
   const hoje = diaEmSaoPaulo(new Date().toISOString());
   const d = c.estado.dados;
@@ -108,7 +131,12 @@ async function abrirConfigurador(c: Conversa, cartao: CartaoDaConversa, me: User
 
   const propostas = getPropostaStore();
   const anterior = c.propostaId ? await propostas.get(c.propostaId) : null;
-  let dados: Record<string, unknown> = { ...dadosComuns(chave, formulario, c.seq, d.negociacaoId || negociacaoDaProposta(anterior?.dados)), ...campos };
+  // O número e o ano são os da conversa (reservados na contagem única quando ela abriu).
+  let dados: Record<string, unknown> = {
+    ...dadosComuns(chave, formulario, c.seq, d.negociacaoId || negociacaoDaProposta(anterior?.dados)),
+    referenciaAno: c.ano,
+    ...campos,
+  };
   const avisos: string[] = [];
 
   if (chave === "solar") {
@@ -139,16 +167,26 @@ async function abrirConfigurador(c: Conversa, cartao: CartaoDaConversa, me: User
     }
   }
 
-  const ano = Number(formulario.dataEmissao.slice(0, 4)) || c.ano;
-  const referencia = buildReference(servico.referencePrefix, formulario.clienteNome, c.seq, ano);
-  // A proposta da conversa vira a do configurador (no lugar); uma já gerada fica no histórico e o configurador abre uma nova.
+  const referencia = buildReference(servico.referencePrefix, formulario.clienteNome, c.seq, c.ano);
+  // A leitura da fatura leva segundos: alguém pode ter mandado a proposta para Aprovações (pelo botão de Propostas) nesse meio-tempo.
+  if (await aprovacaoDaConversa(c)) throw new AcaoRecusada(CONFIGURADOR_DEPOIS_DO_ENVIO, 409);
+  /*
+   * A proposta da conversa vira a do configurador, no lugar: o mesmo registro
+   * e o mesmo número. Vale também para a que já tinha sido gerada (a aprovação
+   * dela foi excluída, senão a troca teria sido recusada acima): criar outra
+   * deixaria duas propostas com o mesmo número. O formulário gerado sai: era
+   * o do documento da conversa, e Aprovações o leria como o do configurador.
+   */
   const salva =
-    anterior && anterior.serviceKey === SERVICO_IA && anterior.status !== "gerada"
-      ? await propostas.update(anterior.id, { serviceKey: chave, cliente: formulario.clienteNome, referencia, status: "rascunho", dados })
+    anterior && anterior.serviceKey === SERVICO_IA
+      ? await propostas.update(anterior.id, { serviceKey: chave, cliente: formulario.clienteNome, referencia, status: "rascunho", dados, formGerado: null })
       : await propostas.create({ serviceKey: chave, cliente: formulario.clienteNome, referencia, status: "rascunho", dados, manual: false, criadoPor: me.email });
   if (!salva) throw new AcaoRecusada("Proposta não encontrada.", 404);
 
-  const estado: EstadoDaConversa = { ...c.estado, configurador: { chave, situacao: "aceito", propostaId: salva.id } };
+  // O envio antigo (a aprovação foi excluída) não vale mais: o documento passa a sair do configurador.
+  const { envio: _envio, ...semEnvio } = c.estado;
+  void _envio;
+  const estado: EstadoDaConversa = { ...semEnvio, configurador: { chave, situacao: "aceito", propostaId: salva.id } };
   const conversa = await salvar(c, estado, salva.id);
   const resultado = [`${nomeDe(me)} abriu o configurador de ${servico.label} com os dados da conversa.`, ...avisos.map((a) => `Conferir: ${a}`)].join("\n");
   return { resultado, destino: `/nova/${chave}?proposta=${salva.id}`, conversa };
@@ -191,7 +229,8 @@ async function propostaParaGerar(c: Conversa, me: User, hoje: string) {
 
 async function enviar(c: Conversa, me: User): Promise<{ resultado: string; destino: string; conversa: Conversa }> {
   if (!(await temPermissao(me, "orcamentos.criar"))) throw new AcaoRecusada("Você não tem permissão para enviar propostas para Aprovações. Peça a quem tem, ou a um administrador.", 403);
-  if (c.estado.envio) throw new AcaoRecusada("A proposta já foi enviada.", 409);
+  // Envio cuja aprovação foi excluída não conta: a proposta vai de novo, com a mesma referência.
+  if (c.estado.envio && (await getOrcamentoStore().get(c.estado.envio.orcamentoId))) throw new AcaoRecusada("A proposta já foi enviada.", 409);
   const hoje = diaEmSaoPaulo(new Date().toISOString());
   const { proposta, form } = await propostaParaGerar(c, me, hoje);
   const doc = await montarDocx(proposta.serviceKey, form, proposta.id);
@@ -225,7 +264,7 @@ async function novaRevisao(c: Conversa, cartao: CartaoDaConversa, me: User): Pro
   if (!temRevisaoPendente(c.estado)) throw new AcaoRecusada("O documento não mudou desde o último envio.", 409);
   const orcStore = getOrcamentoStore();
   const orc = await orcStore.get(envio.orcamentoId);
-  if (!orc) throw new AcaoRecusada("A aprovação desta proposta não existe mais.", 404);
+  if (!orc) throw new AcaoRecusada("A aprovação desta proposta foi excluída. Para mandar a proposta de novo, peça o envio na conversa.", 404);
   // Decisão do dono (16/12/2026): aprovada, só quem aprova reabre antes de uma revisão nova.
   if (orc.estacao === "aprovado") throw new AcaoRecusada("A proposta já foi aprovada. Quem aprova precisa reabri-la em Aprovações antes de uma nova revisão.", 409);
   if (orc.estacao === "cancelado") throw new AcaoRecusada("A aprovação desta proposta foi cancelada. Ela precisa ser reaberta em Aprovações antes de uma nova revisão.", 409);
@@ -297,7 +336,8 @@ export async function resolverCartao(p: { conversaId: string; cartaoId: string; 
     let continuar: string | undefined;
     try {
       if (p.acao === "cancelar") {
-        if (cartao.tipo === "configurador") {
+        // Cartão antigo dispensado depois que a pessoa já foi para o configurador: o estado não volta atrás.
+        if (cartao.tipo === "configurador" && conversa.estado.configurador?.situacao !== "aceito") {
           const chave = String(cartao.dados.chave ?? "");
           await salvar(conversa, { ...conversa.estado, configurador: { chave, situacao: "recusado" } });
           resultado = `${quem.nome} preferiu continuar a proposta aqui, sem o configurador.`;

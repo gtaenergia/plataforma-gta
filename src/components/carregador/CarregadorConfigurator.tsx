@@ -248,6 +248,9 @@ export function CarregadorConfigurator({ propostaId, criadoPor }: { propostaId?:
       if (!res.ok) throw new Error(data.error ?? "Falha ao salvar.");
       const id = data.proposta?.id ?? savedId;
       setSavedId(id);
+      // O número é reservado pela plataforma ao salvar (contagem única do ano): a tela passa a mostrar o de verdade.
+      const numero = Number(data.proposta?.dados?.referenciaSeq);
+      if (numero > 0) setForm((f) => ({ ...f, referenciaSeq: numero }));
       edicao.marcarSalvo();
       if (!silencioso) setStatus("Proposta salva.");
       return id;

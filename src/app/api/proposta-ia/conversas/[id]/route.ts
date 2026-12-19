@@ -5,6 +5,7 @@ import { getOrcamentoStore } from "@/lib/orcamentos/store";
 import { getConversasStore } from "@/lib/proposta-ia/conversa/store";
 import { conversaParaATela } from "@/lib/proposta-ia/conversa/turno";
 import { faltando, temRevisaoPendente } from "@/lib/proposta-ia/conversa/regras";
+import { excluirConversa, ExclusaoRecusada, podeExcluirConversa } from "@/lib/proposta-ia/conversa/exclusao";
 
 export const runtime = "nodejs";
 
@@ -31,7 +32,23 @@ export async function GET(_req: Request, ctx: Ctx) {
       ocupada: conversa.ocupadaAte && new Date(conversa.ocupadaAte).getTime() > Date.now() ? { por: conversa.ocupadaPor } : null,
       criadoPorNome: conversa.criadoPorNome,
       criadoEm: conversa.criadoEm,
+      podeExcluir: podeExcluirConversa(conversa, me),
     },
     ...resto,
   });
+}
+
+/** Exclui a conversa (quem abriu ou administrador; bloqueado em Aprovações). Ver lib/proposta-ia/conversa/exclusao.ts. */
+export async function DELETE(_req: Request, ctx: Ctx) {
+  const me = await getCurrentUser();
+  if (!me) return NextResponse.json({ error: "Não autenticado." }, { status: 401 });
+  const { id } = await ctx.params;
+  if (!pareceId(id)) return NextResponse.json({ error: "Conversa não encontrada." }, { status: 404 });
+  try {
+    await excluirConversa(id, me);
+  } catch (e) {
+    if (e instanceof ExclusaoRecusada) return NextResponse.json({ error: e.message }, { status: e.status });
+    throw e;
+  }
+  return NextResponse.json({ ok: true });
 }

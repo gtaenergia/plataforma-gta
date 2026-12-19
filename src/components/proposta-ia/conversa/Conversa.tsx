@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Check, Download, FileText, Loader2, PanelRightOpen, Printer, X } from "lucide-react";
+import { ArrowLeft, Check, Download, FileText, Loader2, PanelRightOpen, Printer, Trash2, X } from "lucide-react";
 import { Alert, Badge } from "@/components/ui";
 import { segmentar, type Trecho } from "@/lib/assistente/formato";
 import type { AnexoDaConversa, CartaoPublico, EstadoDaConversa, MensagemDaConversa } from "@/lib/proposta-ia/conversa/tipos";
@@ -11,7 +11,7 @@ import { entregarDocumento } from "@/lib/documento/entregar";
 import { LeitorDocx } from "../LeitorDocx";
 import { Composer } from "./Composer";
 import { enviarArquivo, tamanho, type ConfigDoEnvio } from "./envio";
-import { chaveDoPendente } from "./Inicio";
+import { chaveDoPendente, perguntaDeExclusao } from "./Inicio";
 
 export interface DadosIniciais {
   conversa: {
@@ -23,6 +23,8 @@ export interface DadosIniciais {
     revisaoPendente: boolean;
     aprovacao: { id: string; estacao: string; referencia: string } | null;
     ocupada: { por?: string } | null;
+    /** Quem abriu a conversa ou um administrador. */
+    podeExcluir?: boolean;
   };
   mensagens: MensagemDaConversa[];
   cartoes: CartaoPublico[];
@@ -189,6 +191,9 @@ export function Conversa({ inicial, me, envio }: { inicial: DadosIniciais; me: {
   const [imprimindo, setImprimindo] = useState(false);
   const [cartaoOcupado, setCartaoOcupado] = useState<string | null>(null);
   const [verDocumento, setVerDocumento] = useState(false);
+  /** Excluída por alguém (aqui ou em outra tela): a conversa fica só para leitura. */
+  const [excluida, setExcluida] = useState(false);
+  const [excluindo, setExcluindo] = useState(false);
 
   const cancelar = useRef<AbortController | null>(null);
   const fim = useRef<HTMLDivElement>(null);
@@ -209,6 +214,11 @@ export function Conversa({ inicial, me, envio }: { inicial: DadosIniciais; me: {
   const atualizar = useCallback(async () => {
     try {
       const res = await fetch(`/api/proposta-ia/conversas/${id}/mensagens?depoisDe=${ultimaOrdem.current}`, { cache: "no-store" });
+      // Outra pessoa excluiu a conversa: para de consultar e trava a caixa de mensagem.
+      if (res.status === 404) {
+        setExcluida(true);
+        return;
+      }
       if (!res.ok) return;
       const d = await res.json();
       setTitulo(d.titulo);
@@ -229,12 +239,30 @@ export function Conversa({ inicial, me, envio }: { inicial: DadosIniciais; me: {
 
   // Quem está com a conversa aberta vê o que os outros escrevem.
   useEffect(() => {
-    if (respondendo) return;
+    if (respondendo || excluida) return;
     const t = setInterval(() => {
       if (document.visibilityState === "visible") atualizar();
     }, 5000);
     return () => clearInterval(t);
-  }, [respondendo, atualizar]);
+  }, [respondendo, excluida, atualizar]);
+
+  async function excluirConversa() {
+    if (!window.confirm(perguntaDeExclusao(titulo, estado.configurador?.situacao === "aceito"))) return;
+    setErro(null);
+    setExcluindo(true);
+    try {
+      const res = await fetch(`/api/proposta-ia/conversas/${id}`, { method: "DELETE" });
+      // 404: alguém excluiu antes; para quem está aqui, dá no mesmo.
+      if (!res.ok && res.status !== 404) {
+        const d = await res.json().catch(() => ({}));
+        throw new Error(d.error ?? "Não foi possível excluir a conversa.");
+      }
+      router.push("/nova/proposta-ia");
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : "Não foi possível excluir a conversa.");
+      setExcluindo(false);
+    }
+  }
 
   useEffect(() => {
     // A caixa de mensagem fica fixa por cima do fim da conversa: a rolagem para acima dela.
@@ -449,6 +477,18 @@ export function Conversa({ inicial, me, envio }: { inicial: DadosIniciais; me: {
                 <PanelRightOpen className="h-4 w-4" aria-hidden />
                 Documento
               </button>
+              {inicial.conversa.podeExcluir && !excluida && (
+                <button
+                  type="button"
+                  onClick={excluirConversa}
+                  disabled={excluindo || respondendo || Boolean(etapa)}
+                  aria-label="Excluir a conversa"
+                  title="Excluir a conversa"
+                  className="toque inline-flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 transition hover:bg-red-50 hover:text-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400/50 disabled:opacity-50 dark:text-slate-400 dark:hover:bg-red-900/20 dark:hover:text-red-300"
+                >
+                  {excluindo ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Trash2 className="h-4 w-4" aria-hidden />}
+                </button>
+              )}
             </div>
           </div>
         </header>
@@ -492,7 +532,15 @@ export function Conversa({ inicial, me, envio }: { inicial: DadosIniciais; me: {
         </div>
 
         <div ref={rodape} className="sticky bottom-0 bg-[var(--background)] pb-3 pt-1">
-          {erro && (
+          {excluida && (
+            <Alert tone="amber" className="mb-2">
+              Esta conversa foi excluída.{" "}
+              <Link href="/nova/proposta-ia" className="font-medium underline">
+                Voltar para a Proposta com IA
+              </Link>
+            </Alert>
+          )}
+          {erro && !excluida && (
             <Alert tone="red" className="mb-2">
               {erro}
             </Alert>
@@ -502,7 +550,7 @@ export function Conversa({ inicial, me, envio }: { inicial: DadosIniciais; me: {
             aoEnviar={(t, a, aceito) => enviar(t, a, [], aceito)}
             respondendo={respondendo}
             aoParar={() => cancelar.current?.abort()}
-            bloqueado={etapa ?? outroEscrevendo}
+            bloqueado={excluida ? "Esta conversa foi excluída." : (etapa ?? outroEscrevendo)}
           />
         </div>
       </section>

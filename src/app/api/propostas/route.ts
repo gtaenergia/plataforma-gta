@@ -42,6 +42,14 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Dados inválidos.", issues: parsed.error.flatten() }, { status: 422 });
   }
 
-  const proposta = await getPropostaStore().create({ ...parsed.data, criadoPor: user.email });
+  // O número que a tela mostra é só a previsão (/api/propostas/proximo): o
+  // de verdade é reservado agora, na contagem única do ano. Referência
+  // digitada à mão (proposta registrada) fica como veio.
+  const dados = { ...parsed.data.dados };
+  if (!parsed.data.referencia) {
+    delete dados.referenciaSeq;
+    delete dados.referenciaAno;
+  }
+  const proposta = await getPropostaStore().create({ ...parsed.data, dados, criadoPor: user.email });
   return NextResponse.json({ proposta }, { status: 201 });
 }

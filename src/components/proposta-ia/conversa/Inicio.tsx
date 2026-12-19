@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { Trash2 } from "lucide-react";
 import { Alert, Badge } from "@/components/ui";
 import type { ResumoDaConversa } from "@/lib/proposta-ia/conversa/tipos";
 import { Composer } from "./Composer";
@@ -10,6 +11,14 @@ import { enviarArquivo, type ConfigDoEnvio } from "./envio";
 
 /** A mensagem que a tela inicial deixa para a conversa mandar assim que abrir. */
 export const chaveDoPendente = (conversaId: string) => `proposta-conversa:pendente:${conversaId}`;
+
+/** A pergunta antes de excluir uma conversa. O rascunho que foi para o configurador não sai junto: fica em Propostas. */
+export function perguntaDeExclusao(titulo: string, noConfigurador: boolean): string {
+  const oQueSai = noConfigurador
+    ? "As mensagens e os arquivos desta conversa serão excluídos; o rascunho que foi para o configurador continua em Propostas."
+    : "As mensagens, os arquivos e o rascunho da proposta desta conversa também serão excluídos.";
+  return `Excluir a conversa "${titulo}"? ${oQueSai} Não é possível desfazer.`;
+}
 
 const quando = (iso: string) => {
   const d = new Date(iso);
@@ -34,6 +43,8 @@ export function Inicio({ primeiroNome }: { primeiroNome: string }) {
   const [todas, setTodas] = useState(false);
   const [etapa, setEtapa] = useState<string | null>(null);
   const [erro, setErro] = useState<string | null>(null);
+  const [erroLista, setErroLista] = useState<string | null>(null);
+  const [excluindo, setExcluindo] = useState<string | null>(null);
 
   useEffect(() => {
     fetch("/api/proposta-ia/conversas")
@@ -78,6 +89,25 @@ export function Inicio({ primeiroNome }: { primeiroNome: string }) {
     }
   }
 
+  async function excluir(c: ResumoDaConversa) {
+    if (!window.confirm(perguntaDeExclusao(c.titulo, Boolean(c.noConfigurador)))) return;
+    setErroLista(null);
+    setExcluindo(c.id);
+    try {
+      const res = await fetch(`/api/proposta-ia/conversas/${c.id}`, { method: "DELETE" });
+      // 404: alguém excluiu antes; para a lista, dá no mesmo.
+      if (!res.ok && res.status !== 404) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error ?? "Não foi possível excluir a conversa.");
+      }
+      setConversas((atual) => (atual ?? []).filter((x) => x.id !== c.id));
+    } catch (e) {
+      setErroLista(e instanceof Error ? e.message : "Não foi possível excluir a conversa.");
+    } finally {
+      setExcluindo(null);
+    }
+  }
+
   const mostrar = todas ? filtradas : filtradas.slice(0, 8);
 
   return (
@@ -117,6 +147,11 @@ export function Inicio({ primeiroNome }: { primeiroNome: string }) {
             />
           )}
         </div>
+        {erroLista && (
+          <Alert tone="red" className="mt-3">
+            {erroLista}
+          </Alert>
+        )}
         {conversas === null ? (
           <p className="mt-4 hint">Carregando…</p>
         ) : filtradas.length === 0 ? (
@@ -124,8 +159,8 @@ export function Inicio({ primeiroNome }: { primeiroNome: string }) {
         ) : (
           <ul className="mt-3 divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white dark:divide-slate-700 dark:border-slate-700 dark:bg-slate-800">
             {mostrar.map((c) => (
-              <li key={c.id}>
-                <Link href={`/nova/proposta-ia/${c.id}`} className="flex items-start justify-between gap-3 px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-700/50">
+              <li key={c.id} className="flex items-stretch">
+                <Link href={`/nova/proposta-ia/${c.id}`} className="flex min-w-0 flex-1 items-start justify-between gap-3 px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-700/50">
                   <div className="min-w-0">
                     <p className="truncate font-medium text-gta-navy dark:text-slate-100">{c.titulo}</p>
                     <p className="truncate text-sm text-slate-600 dark:text-slate-300">{[c.cliente, c.servico].filter(Boolean).join(" · ") || "Sem cliente ainda"}</p>
@@ -139,6 +174,18 @@ export function Inicio({ primeiroNome }: { primeiroNome: string }) {
                     </Badge>
                   )}
                 </Link>
+                {c.podeExcluir && (
+                  <button
+                    type="button"
+                    onClick={() => excluir(c)}
+                    disabled={excluindo === c.id}
+                    aria-label={`Excluir a conversa "${c.titulo}"`}
+                    title="Excluir"
+                    className="toque inline-flex w-11 shrink-0 items-center justify-center text-slate-500 transition hover:bg-red-50 hover:text-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-red-400/50 disabled:opacity-50 dark:text-slate-400 dark:hover:bg-red-900/20 dark:hover:text-red-300"
+                  >
+                    <Trash2 className="h-4 w-4" aria-hidden />
+                  </button>
+                )}
               </li>
             ))}
           </ul>

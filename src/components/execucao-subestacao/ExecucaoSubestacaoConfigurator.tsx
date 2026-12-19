@@ -174,6 +174,9 @@ export function ExecucaoSubestacaoConfigurator({ propostaId, criadoPor }: { prop
       if (!res.ok) throw new Error(data.error ?? "Falha ao salvar.");
       const id = data.proposta?.id ?? savedId;
       setSavedId(id);
+      // O número é reservado pela plataforma ao salvar (contagem única do ano): a tela passa a mostrar o de verdade.
+      const numero = Number(data.proposta?.dados?.referenciaSeq);
+      if (numero > 0) setForm((f) => ({ ...f, referenciaSeq: numero }));
       edicao.marcarSalvo();
       if (!silencioso) setStatus("Proposta salva.");
       return id;
@@ -343,7 +346,8 @@ export function ExecucaoSubestacaoConfigurator({ propostaId, criadoPor }: { prop
           disabled={valorServico <= 0}
           dados={() => ({
             cliente: form.clienteNome,
-            referencia: form.referenciaSeq ? String(form.referenciaSeq) : undefined,
+            // Antes de salvar, o número da tela é só a previsão: a planilha sai sem ele.
+            referencia: savedId && form.referenciaSeq ? String(form.referenciaSeq) : undefined,
             potenciaKva: form.potenciaKva.trim(),
             tipo: form.tipo,
             custoMateriais: parseBR(form.custoMateriais),

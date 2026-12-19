@@ -7,6 +7,7 @@ import { requirePageUser } from "@/lib/session";
 import { getConversasStore } from "@/lib/proposta-ia/conversa/store";
 import { conversaParaATela } from "@/lib/proposta-ia/conversa/turno";
 import { faltando, temRevisaoPendente } from "@/lib/proposta-ia/conversa/regras";
+import { podeExcluirConversa } from "@/lib/proposta-ia/conversa/exclusao";
 import { MAX_BYTES_ANEXO, MAX_BYTES_ENVIO_DIRETO_PELA_ROTA } from "@/lib/proposta-ia/conversa/tipos";
 
 /**
@@ -39,6 +40,7 @@ export default async function ConversaDaPropostaPage({ params }: { params: Promi
               revisaoPendente: temRevisaoPendente(c.estado),
               aprovacao: orc ? { id: orc.id, estacao: orc.estacao, referencia: orc.referencia } : null,
               ocupada: c.ocupadaAte && new Date(c.ocupadaAte).getTime() > Date.now() ? { por: c.ocupadaPor } : null,
+              podeExcluir: podeExcluirConversa(c, user),
             },
             ...resto,
           }}

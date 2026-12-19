@@ -44,6 +44,13 @@ export interface Novidade {
 
 export const NOVIDADES: Novidade[] = [
   {
+    slug: "numeracao-unica-propostas-2026-12",
+    titulo: "Propostas: numeração única e exclusão de conversas",
+    mensagem:
+      "O número das propostas (o final da referência, como em GTA-2026-CLIENTE-SPDA-042) passou a seguir uma contagem única no ano para todas as propostas, feitas pela Proposta com IA ou por qualquer configurador. Assim o mesmo número nunca sai duas vezes, nem quando duas pessoas montam propostas ao mesmo tempo. O configurador mostra o próximo número ao abrir e o confirma quando a proposta é salva pela primeira vez. Na Proposta com IA, quem abriu a conversa, ou um administrador, pode excluí-la pela lixeira na lista Conversas recentes ou no topo da conversa; as mensagens, os arquivos e o rascunho da proposta saem junto (o rascunho que foi para o configurador continua em Propostas). Proposta que está em Aprovações não é excluída: exclua antes a aprovação.",
+    link: "/nova/proposta-ia",
+  },
+  {
     slug: "proposta-ia-conversa-2026-12",
     titulo: "Novidade: Proposta com IA em forma de conversa",
     mensagem:

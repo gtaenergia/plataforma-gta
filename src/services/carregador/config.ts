@@ -27,6 +27,9 @@ export const carregadorZodSchema = z.object({
   clienteNome: naoVazio("Informe o nome do cliente"),
   cidadeUf: naoVazio("Informe a cidade/UF"),
   referenciaSeq: z.coerce.number().int().min(1),
+  // Ano da referência: o da reserva do número (decisão do dono, 19/12/2026).
+  // Falta nas propostas de antes; aí vale o ano da data de emissão.
+  referenciaAno: z.coerce.number().int().min(2000).max(2999).optional(),
   dataEmissao: naoVazio("Informe a data de emissão"),
   validadeDias: z.coerce.number().int().min(1),
   formaPagamento: naoVazio("Informe a forma de pagamento"),

@@ -17,8 +17,10 @@ export async function GET(req: Request, ctx: Ctx) {
   const me = await getCurrentUser();
   if (!me) return NextResponse.json({ error: "Não autenticado." }, { status: 401 });
   const { id, anexoId } = await ctx.params;
-  const a = pareceId(id) && pareceId(anexoId) ? await getConversasStore().anexo(anexoId) : null;
-  if (!a || a.conversaId !== id) return NextResponse.json({ error: "Anexo não encontrado." }, { status: 404 });
+  const store = getConversasStore();
+  const a = pareceId(id) && pareceId(anexoId) ? await store.anexo(anexoId) : null;
+  // A conversa também precisa existir: se a exclusão falhou depois de apagar a conversa, o registro do anexo não abre mais.
+  if (!a || a.conversaId !== id || !(await store.get(id))) return NextResponse.json({ error: "Anexo não encontrado." }, { status: 404 });
   if (a.semOriginal) return NextResponse.json({ error: "Este arquivo é de uma proposta antiga e não foi guardado na plataforma." }, { status: 410 });
   let corpo: ReadableStream<Uint8Array>;
   try {

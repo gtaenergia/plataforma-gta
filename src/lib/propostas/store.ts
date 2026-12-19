@@ -6,6 +6,7 @@ import { SERVICO_IA, SERVICO_OUTRO, type Proposta } from "./types";
 import { prefixoDoTipo } from "@/lib/proposta-ia/catalogo";
 import { getDbUrl } from "../tasks/postgres-store";
 import { buildReference, clientSlug } from "../format";
+import { anoDe, comNumero, numeroDosDados } from "./numero";
 import { getService } from "@/services/registry";
 
 const prefixo = (serviceKey: string) => getService(serviceKey)?.referencePrefix ?? serviceKey.toUpperCase();
@@ -33,33 +34,32 @@ function prefixoDe(serviceKey: string, dados: Record<string, unknown>): string {
   return prefixo(serviceKey);
 }
 
-/** Maior sequencial já usado por (serviço, ano) a partir das referências existentes. */
-function maiorSeq(items: Proposta[], serviceKey: string, year: number): number {
-  let max = 0;
-  for (const p of items) {
-    if (p.serviceKey !== serviceKey) continue;
-    if (new Date(p.criadoEm).getFullYear() !== year) continue;
-    const m = p.referencia?.match(/-(\d+)$/);
-    const n = m ? parseInt(m[1], 10) : 0;
-    if (n > max) max = n;
-  }
-  return max;
+/** O NNN de uma referência GTA-AAAA-…-NNN do ano pedido (0 = outro ano ou outro formato). */
+function numeroDaReferencia(referencia: string | undefined, ano: number): number {
+  const m = referencia?.match(/^GTA-(\d{4})-.+-(\d{1,6})$/);
+  return m && Number(m[1]) === ano ? parseInt(m[2], 10) : 0;
 }
 
 /**
- * Gera a referência automaticamente (GTA-ANO-CLIENTE-PREFIXO-00N) quando o
- * chamador não informou uma. Usa o seq já presente em `dados.referenciaSeq`
- * (mantendo consistência com o .docx) ou o próximo sequencial do serviço/ano.
+ * Referência automática (GTA-ANO-CLIENTE-PREFIXO-NNN) a partir do número já
+ * gravado em `dados` (o mesmo que vai no .docx). Sem o ano gravado (proposta
+ * de antes da contagem única), vale o ano de hoje.
  */
-function referenciaAuto(
-  serviceKey: string,
-  cliente: string,
-  dados: Record<string, unknown>,
-  proximoSeq: number,
-): string {
-  const seqForm = Number(dados?.referenciaSeq);
-  const seq = Number.isFinite(seqForm) && seqForm > 0 ? seqForm : proximoSeq;
-  return buildReference(prefixoDe(serviceKey, dados), cliente || "cliente", seq, new Date().getFullYear());
+function referenciaAuto(serviceKey: string, cliente: string, dados: Record<string, unknown>): string {
+  const n = numeroDosDados(dados);
+  if (!n) return "";
+  return buildReference(prefixoDe(serviceKey, dados), cliente || "cliente", n.seq, n.ano ?? anoDe());
+}
+
+/**
+ * Proposta nova sem referência digitada e sem número: reserva o número na
+ * contagem única do ano (./numeracao.ts). Carregado só aqui, porque o
+ * contador consulta este armazenamento para achar o piso.
+ */
+async function comNumeroReservado<T extends { serviceKey: string; referencia: string; dados: Record<string, unknown> }>(data: T): Promise<T> {
+  if (data.referencia?.trim() || numeroDosDados(data.dados)) return data;
+  const { reservarNumero } = await import("./numeracao");
+  return { ...data, dados: comNumero(data.serviceKey, data.dados ?? {}, await reservarNumero()) };
 }
 
 /**
@@ -67,14 +67,17 @@ function referenciaAuto(
  * Postgres em produção, arquivo JSON local em desenvolvimento.
  */
 
+export type PatchDaProposta = Partial<Omit<Proposta, "id" | "formGerado">> & { formGerado?: Record<string, unknown> | null };
+
 export interface PropostaStore {
   list(): Promise<Proposta[]>;
   get(id: string): Promise<Proposta | null>;
   create(data: Omit<Proposta, "id" | "criadoEm" | "atualizadoEm">): Promise<Proposta>;
-  update(id: string, patch: Partial<Omit<Proposta, "id">>): Promise<Proposta | null>;
+  /** `formGerado: null` apaga o formulário gerado (a proposta mudou de serviço). */
+  update(id: string, patch: PatchDaProposta): Promise<Proposta | null>;
   remove(id: string): Promise<boolean>;
-  /** Próximo sequencial de referência para o serviço (ano corrente). */
-  nextSeq(serviceKey: string): Promise<number>;
+  /** O maior NNN entre as referências do ano, de qualquer serviço (o piso da contagem única). */
+  maiorNumeroDoAno(ano: number): Promise<number>;
 }
 
 // ------------------------------------------------------------- JSON (dev)
@@ -113,24 +116,26 @@ class JsonPropostaStore implements PropostaStore {
   async get(id: string) {
     return this.readAll().find((p) => p.id === id) ?? null;
   }
-  async create(data: Omit<Proposta, "id" | "criadoEm" | "atualizadoEm">) {
+  async create(entrada: Omit<Proposta, "id" | "criadoEm" | "atualizadoEm">) {
+    const data = await comNumeroReservado(entrada);
     const now = new Date().toISOString();
     return this.mutate((items) => {
-      const referencia = data.referencia?.trim()
-        ? data.referencia
-        : referenciaAuto(data.serviceKey, data.cliente, data.dados, maiorSeq(items, data.serviceKey, new Date().getFullYear()) + 1);
+      const referencia = data.referencia?.trim() ? data.referencia : referenciaAuto(data.serviceKey, data.cliente, data.dados);
       const p: Proposta = { ...data, referencia, id: crypto.randomUUID(), criadoEm: now, atualizadoEm: now };
       return { items: [...items, p], result: p };
     });
   }
-  async nextSeq(serviceKey: string) {
-    return maiorSeq(this.readAll(), serviceKey, new Date().getFullYear()) + 1;
+  async maiorNumeroDoAno(ano: number) {
+    return Math.max(0, ...this.readAll().map((p) => numeroDaReferencia(p.referencia, ano)));
   }
-  async update(id: string, patch: Partial<Omit<Proposta, "id">>) {
+  async update(id: string, patch: PatchDaProposta) {
     return this.mutate((items) => {
       const i = items.findIndex((p) => p.id === id);
       if (i < 0) return { items, result: null };
-      const updated = { ...items[i], ...patch, id, atualizadoEm: new Date().toISOString() };
+      const { formGerado, ...resto } = patch;
+      const updated: Proposta = { ...items[i], ...resto, id, atualizadoEm: new Date().toISOString() };
+      if (formGerado === null) delete updated.formGerado;
+      else if (formGerado !== undefined) updated.formGerado = formGerado;
       const next = [...items];
       next[i] = updated;
       return { items: next, result: updated };
@@ -212,13 +217,12 @@ class PostgresPropostaStore implements PropostaStore {
     const { rows } = await this.pool.sql<Row>`SELECT * FROM propostas WHERE id = ${id}`;
     return rows[0] ? rowToProposta(rows[0]) : null;
   }
-  async create(data: Omit<Proposta, "id" | "criadoEm" | "atualizadoEm">) {
+  async create(entrada: Omit<Proposta, "id" | "criadoEm" | "atualizadoEm">) {
     await this.ensureSchema();
+    const data = await comNumeroReservado(entrada);
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
-    const referencia = data.referencia?.trim()
-      ? data.referencia
-      : referenciaAuto(data.serviceKey, data.cliente, data.dados, await this.nextSeq(data.serviceKey));
+    const referencia = data.referencia?.trim() ? data.referencia : referenciaAuto(data.serviceKey, data.cliente, data.dados);
     await this.pool.sql`
       INSERT INTO propostas (id, service_key, cliente, referencia, status, dados, form_gerado, manual, criado_por, criado_em, atualizado_em)
       VALUES (${id}, ${data.serviceKey}, ${data.cliente}, ${referencia}, ${data.status},
@@ -227,26 +231,20 @@ class PostgresPropostaStore implements PropostaStore {
     `;
     return { ...data, referencia, id, criadoEm: now, atualizadoEm: now };
   }
-  async nextSeq(serviceKey: string) {
+  async maiorNumeroDoAno(ano: number) {
     await this.ensureSchema();
-    const year = new Date().getFullYear();
+    // Pelo ano escrito na referência, e não pela data de criação: é o ano que vai no documento.
     const { rows } = await this.pool.sql<{ referencia: string }>`
-      SELECT referencia FROM propostas
-      WHERE service_key = ${serviceKey} AND date_part('year', criado_em) = ${year}
+      SELECT referencia FROM propostas WHERE referencia LIKE ${`GTA-${ano}-%`}
     `;
-    let max = 0;
-    for (const r of rows) {
-      const m = r.referencia?.match(/-(\d+)$/);
-      const n = m ? parseInt(m[1], 10) : 0;
-      if (n > max) max = n;
-    }
-    return max + 1;
+    return Math.max(0, ...rows.map((r) => numeroDaReferencia(r.referencia, ano)));
   }
-  async update(id: string, patch: Partial<Omit<Proposta, "id">>) {
+  async update(id: string, patch: PatchDaProposta) {
     await this.ensureSchema();
     const atualizadoEm = new Date().toISOString();
     const dadosJson = patch.dados === undefined ? null : JSON.stringify(patch.dados);
-    const formGeradoJson = patch.formGerado === undefined ? null : JSON.stringify(patch.formGerado);
+    const formGeradoJson = patch.formGerado == null ? null : JSON.stringify(patch.formGerado);
+    const apagarForm = patch.formGerado === null;
     const { rows } = await this.pool.sql<Row>`
       UPDATE propostas SET
         service_key = COALESCE(${patch.serviceKey ?? null}::text, service_key),
@@ -254,7 +252,7 @@ class PostgresPropostaStore implements PropostaStore {
         referencia = COALESCE(${patch.referencia ?? null}::text, referencia),
         status = COALESCE(${patch.status ?? null}::text, status),
         dados = COALESCE(${dadosJson}::jsonb, dados),
-        form_gerado = COALESCE(${formGeradoJson}::jsonb, form_gerado),
+        form_gerado = CASE WHEN ${apagarForm}::boolean THEN NULL ELSE COALESCE(${formGeradoJson}::jsonb, form_gerado) END,
         manual = COALESCE(${patch.manual ?? null}::boolean, manual),
         atualizado_em = ${atualizadoEm}
       WHERE id = ${id}

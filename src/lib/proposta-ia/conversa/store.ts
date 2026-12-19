@@ -32,10 +32,13 @@ export interface NovaConversa {
   criadoPorNome: string;
   estado?: EstadoDaConversa;
   propostaId?: string;
-  /** O menor número que pode ser reservado (o maior já usado pelas propostas do ano + 1). */
-  piso?: number;
   /** Proposta antiga trazida para a conversa: tenta manter o número dela. */
   seqPreferido?: { ano: number; seq: number };
+  /**
+   * Reserva o número (sem o preferido, ou com ele já usado por outra conversa).
+   * Padrão: a contagem única das propostas (lib/propostas/numeracao.ts).
+   */
+  reservar?: () => Promise<{ ano: number; seq: number }>;
   agora?: Date;
 }
 
@@ -50,6 +53,12 @@ export interface ConversasStore {
   /** propostaId → conversaId, para as listas de Propostas e Aprovações. */
   conversasDasPropostas(): Promise<Record<string, string>>;
   salvarEstado(id: string, estado: EstadoDaConversa, propostaId?: string): Promise<Conversa | null>;
+  /** Tira o vínculo com a proposta (ela foi excluída em Propostas) e grava o estado sem ela. */
+  desvincularProposta(id: string, estado: EstadoDaConversa): Promise<Conversa | null>;
+  /** Apaga a conversa e o que é dela no registro (mensagens, cartões, anexos). Os arquivos saem à parte. */
+  excluir(id: string): Promise<boolean>;
+  /** O maior número de conversa do ano (o piso da contagem única). */
+  maiorNumeroDoAno(ano: number): Promise<number>;
   /** Reserva a conversa para uma resposta (ou uma ação). Falso = outra pessoa está conversando agora. */
   travar(id: string, email: string, segundos: number): Promise<boolean>;
   soltar(id: string, email: string): Promise<void>;
@@ -72,7 +81,8 @@ export interface ConversasStore {
 
 const UNICO = "23505";
 const ehUnico = (e: unknown) => (e as { code?: string })?.code === UNICO;
-const anoDe = (d: Date) => Number(new Intl.DateTimeFormat("en", { timeZone: "America/Sao_Paulo", year: "numeric" }).format(d));
+/** A reserva padrão: a contagem única das propostas. Carregada na hora porque o contador consulta este armazenamento. */
+const reservaPadrao = (agora: Date) => async () => (await import("@/lib/propostas/numeracao")).reservarNumero(agora);
 const estadoLido = (v: unknown): EstadoDaConversa => {
   const e = (v && typeof v === "object" ? v : {}) as Partial<EstadoDaConversa>;
   return { ...ESTADO_INICIAL, ...e, dados: e.dados ?? {}, figuras: Array.isArray(e.figuras) ? e.figuras : [], versaoDocumento: e.versaoDocumento ?? 0 };
@@ -115,29 +125,35 @@ class JsonConversasStore implements ConversasStore {
 
   async criar(n: NovaConversa) {
     const agora = n.agora ?? new Date();
-    return this.mudar((d) => {
-      const ano = n.seqPreferido?.ano ?? anoDe(agora);
-      const usados = new Set(d.conversas.filter((c) => c.ano === ano).map((c) => c.seq));
-      let seq: number;
-      if (n.seqPreferido && !usados.has(n.seqPreferido.seq)) seq = n.seqPreferido.seq;
-      else seq = Math.max(n.piso ?? 1, ...[...usados].map((s) => s + 1), 1);
-      while (usados.has(seq)) seq++;
-      const estado = n.estado ?? ESTADO_INICIAL;
-      const c: Conversa = {
-        id: crypto.randomUUID(),
-        ano,
-        seq,
-        titulo: tituloDaConversa({ ano, seq, estado }),
-        ...(n.propostaId ? { propostaId: n.propostaId } : {}),
-        estado,
-        criadoPor: n.criadoPor,
-        criadoPorNome: n.criadoPorNome,
-        criadoEm: agora.toISOString(),
-        atualizadoEm: agora.toISOString(),
-      };
-      d.conversas.push(c);
-      return c;
-    });
+    const reservar = n.reservar ?? reservaPadrao(agora);
+    const estado = n.estado ?? ESTADO_INICIAL;
+    let numero = n.seqPreferido ?? null;
+    for (let tentativa = 0; tentativa < 8; tentativa++) {
+      const alvo = numero ?? (await reservar());
+      const criada = await this.mudar((d) => {
+        const mesma = n.propostaId ? d.conversas.find((c) => c.propostaId === n.propostaId) : undefined;
+        if (mesma) return mesma;
+        if (d.conversas.some((c) => c.ano === alvo.ano && c.seq === alvo.seq)) return null;
+        const c: Conversa = {
+          id: crypto.randomUUID(),
+          ano: alvo.ano,
+          seq: alvo.seq,
+          titulo: tituloDaConversa({ ano: alvo.ano, seq: alvo.seq, estado }),
+          ...(n.propostaId ? { propostaId: n.propostaId } : {}),
+          estado,
+          criadoPor: n.criadoPor,
+          criadoPorNome: n.criadoPorNome,
+          criadoEm: agora.toISOString(),
+          atualizadoEm: agora.toISOString(),
+        };
+        d.conversas.push(c);
+        return c;
+      });
+      if (criada) return criada;
+      // Número preferido já usado por outra conversa: segue com um reservado.
+      numero = null;
+    }
+    throw new Error("Não foi possível reservar o número da proposta. Tente de novo.");
   }
   async get(id: string) {
     return this.ler().conversas.find((c) => c.id === id) ?? null;
@@ -161,6 +177,30 @@ class JsonConversasStore implements ConversasStore {
       c.atualizadoEm = new Date().toISOString();
       return { ...c };
     });
+  }
+  async desvincularProposta(id: string, estado: EstadoDaConversa) {
+    return this.mudar((d) => {
+      const c = d.conversas.find((x) => x.id === id);
+      if (!c) return null;
+      c.estado = estado;
+      c.titulo = tituloDaConversa({ ano: c.ano, seq: c.seq, estado });
+      delete c.propostaId;
+      c.atualizadoEm = new Date().toISOString();
+      return { ...c };
+    });
+  }
+  async excluir(id: string) {
+    return this.mudar((d) => {
+      const antes = d.conversas.length;
+      d.conversas = d.conversas.filter((c) => c.id !== id);
+      d.mensagens = d.mensagens.filter((m) => m.conversaId !== id);
+      d.cartoes = d.cartoes.filter((c) => c.conversaId !== id);
+      d.anexos = d.anexos.filter((a) => a.conversaId !== id);
+      return d.conversas.length !== antes;
+    });
+  }
+  async maiorNumeroDoAno(ano: number) {
+    return Math.max(0, ...this.ler().conversas.filter((c) => c.ano === ano).map((c) => c.seq));
   }
   async travar(id: string, email: string, segundos: number) {
     return this.mudar((d) => {
@@ -388,18 +428,13 @@ class PostgresConversasStore implements ConversasStore {
   async criar(n: NovaConversa) {
     await this.esquema();
     const agora = n.agora ?? new Date();
+    const reservar = n.reservar ?? reservaPadrao(agora);
     const estado = n.estado ?? ESTADO_INICIAL;
-    let preferido = n.seqPreferido;
-    // A reserva é a inserção: o índice único (ano, seq) recusa o número que outra conversa pegou no mesmo instante.
+    let numero = n.seqPreferido ?? null;
+    // O índice único (ano, seq) é a segunda barreira: o número vem reservado no
+    // contador, mas o preferido de uma proposta antiga pode já ser de outra conversa.
     for (let tentativa = 0; tentativa < 8; tentativa++) {
-      const ano = preferido?.ano ?? anoDe(agora);
-      let seq: number;
-      if (preferido) {
-        seq = preferido.seq;
-      } else {
-        const { rows } = await this.pool.sql<{ m: number | null }>`SELECT MAX(seq) AS m FROM proposta_conversas WHERE ano = ${ano}`;
-        seq = Math.max(n.piso ?? 1, Number(rows[0]?.m ?? 0) + 1);
-      }
+      const { ano, seq } = numero ?? (await reservar());
       const id = crypto.randomUUID();
       try {
         const { rows } = await this.pool.sql<LinhaConversa>`
@@ -410,12 +445,12 @@ class PostgresConversasStore implements ConversasStore {
         return daConversa(rows[0]);
       } catch (e) {
         if (!ehUnico(e)) throw e;
-        // Número preferido já usado (ou a mesma proposta numa corrida): segue com o próximo livre.
+        // A mesma proposta numa corrida: fica a conversa que já existe.
         if (n.propostaId) {
           const existente = await this.porProposta(n.propostaId);
           if (existente) return existente;
         }
-        preferido = undefined;
+        numero = null;
       }
     }
     throw new Error("Não foi possível reservar o número da proposta. Tente de novo.");
@@ -450,6 +485,32 @@ class PostgresConversasStore implements ConversasStore {
       SET estado = ${JSON.stringify(estado)}, titulo = ${titulo}, proposta_id = COALESCE(${propostaId ?? null}::uuid, proposta_id), atualizado_em = now()
       WHERE id = ${id} RETURNING *`;
     return rows[0] ? daConversa(rows[0]) : null;
+  }
+  async desvincularProposta(id: string, estado: EstadoDaConversa) {
+    await this.esquema();
+    const atual = await this.get(id);
+    if (!atual) return null;
+    const titulo = tituloDaConversa({ ano: atual.ano, seq: atual.seq, estado });
+    const { rows } = await this.pool.sql<LinhaConversa>`
+      UPDATE proposta_conversas SET estado = ${JSON.stringify(estado)}, titulo = ${titulo}, proposta_id = NULL, atualizado_em = now()
+      WHERE id = ${id} RETURNING *`;
+    return rows[0] ? daConversa(rows[0]) : null;
+  }
+  async excluir(id: string) {
+    await this.esquema();
+    // Sem transação (a plataforma não usa): a conversa sai primeiro, e assim
+    // some das listas mesmo que a limpeza do resto falhe no meio.
+    // O resto sai mesmo sem a conversa: limpa o que sobrou de uma exclusão interrompida ou de um envio que chegou depois.
+    const { rowCount } = await this.pool.sql`DELETE FROM proposta_conversas WHERE id = ${id}`;
+    await this.pool.sql`DELETE FROM proposta_conversa_mensagens WHERE conversa_id = ${id}`;
+    await this.pool.sql`DELETE FROM proposta_conversa_cartoes WHERE conversa_id = ${id}`;
+    await this.pool.sql`DELETE FROM proposta_conversa_anexos WHERE conversa_id = ${id}`;
+    return (rowCount ?? 0) > 0;
+  }
+  async maiorNumeroDoAno(ano: number) {
+    await this.esquema();
+    const { rows } = await this.pool.sql<{ m: number | null }>`SELECT MAX(seq) AS m FROM proposta_conversas WHERE ano = ${ano}`;
+    return Number(rows[0]?.m ?? 0);
   }
   async travar(id: string, email: string, segundos: number) {
     await this.esquema();

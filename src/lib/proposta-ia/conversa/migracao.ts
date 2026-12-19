@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import type { User } from "@/lib/users/types";
 import { getPropostaStore } from "@/lib/propostas/store";
 import { SERVICO_IA } from "@/lib/propostas/types";
+import { anoDe, numeroDaProposta } from "@/lib/propostas/numero";
 import { getOrcamentoStore } from "@/lib/orcamentos/store";
 import { nomesDaEquipe } from "@/lib/users/diretorio";
 import { lerDados, todosOsAnexos, type AnexoProposta } from "../estado";
@@ -56,8 +57,10 @@ export async function conversaDaProposta(propostaId: string, me: Pick<User, "ema
         }
       : {}),
   };
-  const ano = Number((d.dataEmissao ?? p.criadoEm).slice(0, 4)) || new Date().getFullYear();
-  const seq = Number(d.referenciaSeq);
+  // O número da proposta (a mesma regra de Propostas e do /api/gerar: o gravado, senão o impresso na referência).
+  const n = numeroDaProposta(p);
+  const ano = n?.ano ?? anoDe();
+  const seq = n?.seq ?? NaN;
   const nomeDe = await nomesDaEquipe();
   const autorNome = nomeDe(p.criadoPor) ?? p.criadoPor;
 
@@ -66,8 +69,7 @@ export async function conversaDaProposta(propostaId: string, me: Pick<User, "ema
     criadoPorNome: autorNome,
     estado,
     propostaId: p.id,
-    // Sem número próprio (o rascunho que o CRM abre), segue a numeração das propostas com IA.
-    piso: await getPropostaStore().nextSeq(SERVICO_IA),
+    // Sem número próprio, ou com ele já usado por outra conversa: reserva na contagem única.
     ...(Number.isInteger(seq) && seq > 0 ? { seqPreferido: { ano, seq } } : {}),
   });
   // Duas pessoas abrindo ao mesmo tempo: só quem criou traz o histórico.

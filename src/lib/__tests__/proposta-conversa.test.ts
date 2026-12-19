@@ -16,8 +16,10 @@ import type { User } from "@/lib/users/types";
 vi.setConfig({ testTimeout: 60_000 });
 
 // O configurador Solar lê a fatura com o cliente da plataforma (criarCliente).
-const h = vi.hoisted(() => ({ cliente: null as unknown }));
+const h = vi.hoisted(() => ({ cliente: null as unknown, usuario: null as unknown }));
 vi.mock("@/lib/proposta-ia/servidor", async (original) => ({ ...(await original<object>()), criarCliente: () => h.cliente }));
+// As rotas de Propostas (exclusão) leem quem está logado.
+vi.mock("@/lib/session", () => ({ getCurrentUser: async () => h.usuario, requirePageUser: async () => h.usuario }));
 
 const AGORA = new Date("2026-12-16T15:00:00.000Z");
 const HOJE = "2026-12-16";
@@ -83,7 +85,7 @@ async function rodarTurno(conversaId: string, cliente: never, textoDaPessoa: str
 async function novaConversa() {
   const { getConversasStore } = await import("@/lib/proposta-ia/conversa/store");
   const { ENGENHEIRO_PADRAO } = await import("@/lib/proposta-ia/conversa/regras");
-  return getConversasStore().criar({ criadoPor: ANA.email, criadoPorNome: ANA.name, estado: { dados: { engenheiroResponsavel: ENGENHEIRO_PADRAO }, figuras: [], versaoDocumento: 0 }, piso: 1, agora: AGORA });
+  return getConversasStore().criar({ criadoPor: ANA.email, criadoPorNome: ANA.name, estado: { dados: { engenheiroResponsavel: ENGENHEIRO_PADRAO }, figuras: [], versaoDocumento: 0 }, agora: AGORA });
 }
 
 const DOC = {
@@ -130,7 +132,7 @@ describe("regras", () => {
     const { dadosDaPropostaIa } = await import("@/lib/proposta-ia/conversa/regras");
     const { montarFormData } = await import("@/lib/proposta-ia/estado");
     const { getService } = await import("@/services/registry");
-    const d = dadosDaPropostaIa({ seq: 12, estado: { dados: { ...DADOS, engenheiroResponsavel: "Tito Alves Pereira" }, documento: { ...DOC, itens: DOC.itens }, figuras: [], versaoDocumento: 1 } }, HOJE);
+    const d = dadosDaPropostaIa({ ano: 2026, seq: 12, estado: { dados: { ...DADOS, engenheiroResponsavel: "Tito Alves Pereira" }, documento: { ...DOC, itens: DOC.itens }, figuras: [], versaoDocumento: 1 } }, HOJE);
     const form = montarFormData(d as never);
     const r = getService("proposta-ia")!.zodSchema.safeParse(form);
     expect(r.success).toBe(true);
@@ -140,15 +142,14 @@ describe("regras", () => {
 });
 
 describe("registro compartilhado", () => {
-  it("números únicos no ano, a partir do piso; o número preferido de uma proposta antiga é mantido se estiver livre", async () => {
+  it("números únicos no ano, na contagem única; o número preferido de uma proposta antiga é mantido se estiver livre", async () => {
     const { getConversasStore } = await import("@/lib/proposta-ia/conversa/store");
     const s = getConversasStore();
     const [a, b] = await Promise.all([
-      s.criar({ criadoPor: ANA.email, criadoPorNome: ANA.name, piso: 40, agora: AGORA }),
-      s.criar({ criadoPor: BRUNO.email, criadoPorNome: BRUNO.name, piso: 40, agora: AGORA }),
+      s.criar({ criadoPor: ANA.email, criadoPorNome: ANA.name, agora: AGORA }),
+      s.criar({ criadoPor: BRUNO.email, criadoPorNome: BRUNO.name, agora: AGORA }),
     ]);
     expect(new Set([a.seq, b.seq]).size).toBe(2);
-    expect(Math.min(a.seq, b.seq)).toBeGreaterThanOrEqual(40);
     const p = await s.criar({ criadoPor: ANA.email, criadoPorNome: ANA.name, seqPreferido: { ano: 2026, seq: 3 }, agora: AGORA });
     expect(p.seq).toBe(3);
     const repetido = await s.criar({ criadoPor: ANA.email, criadoPorNome: ANA.name, seqPreferido: { ano: 2026, seq: 3 }, agora: AGORA });
@@ -470,26 +471,26 @@ describe("cartões", () => {
     const antiga = await getPropostaStore().create({
       serviceKey: "proposta-ia",
       cliente: "Escola Horizonte",
-      referencia: "GTA-2026-ESCOLAHORIZONTE-CONSULT-021",
+      referencia: "GTA-2026-ESCOLAHORIZONTE-CONSULT-721",
       status: "rascunho",
       manual: false,
       criadoPor: BRUNO.email,
       dados: {
         clienteNome: "Escola Horizonte", cidadeUf: "Anápolis/GO", engenheiroResponsavel: "Tito Alves Pereira", tipoServico: "Consultoria técnica", valorTotal: 8000,
-        cond: { modo: "combinar", parcelas: [] }, prazoExecucao: "30 dias", validadeDias: 20, dataEmissao: "2026-11-10", referenciaSeq: 21, descricao: "Consultoria para a reforma elétrica.", anexos: [],
+        cond: { modo: "combinar", parcelas: [] }, prazoExecucao: "30 dias", validadeDias: 20, dataEmissao: "2026-11-10", referenciaSeq: 721, descricao: "Consultoria para a reforma elétrica.", anexos: [],
         rascunho: { ...DOC, titulo: "PROPOSTA TÉCNICA E COMERCIAL — CONSULTORIA TÉCNICA", itens: [{ descricao: "Consultoria", valor: 8000, condicao: "" }] },
         conversa: [{ papel: "pessoa", texto: "Tire a observação de ART.", em: "2026-11-10T12:00:00.000Z" }, { papel: "plataforma", texto: "Observação retirada.", em: "2026-11-10T12:01:00.000Z" }],
       },
     });
     const c = await conversaRedigida();
-    const id = await cartaoDe(c.id, "abrir_conversa_da_proposta", { referencia: "CONSULT-021" });
+    const id = await cartaoDe(c.id, "abrir_conversa_da_proposta", { referencia: "CONSULT-721" });
     const { resolverCartao } = await import("@/lib/proposta-ia/conversa/acoes");
     const r = await resolverCartao({ conversaId: c.id, cartaoId: id, acao: "confirmar", me: ANA });
     expect(r.destino).toMatch(/^\/nova\/proposta-ia\//);
     const { getConversasStore } = await import("@/lib/proposta-ia/conversa/store");
     const migrada = (await getConversasStore().porProposta(antiga.id))!;
-    expect(migrada.seq).toBe(21);
-    expect(migrada.titulo).toBe("GTA-2026-ESCOLAHORIZONTE-CONSULT-021");
+    expect(migrada.seq).toBe(721);
+    expect(migrada.titulo).toBe("GTA-2026-ESCOLAHORIZONTE-CONSULT-721");
     const msgs = await getConversasStore().mensagens(migrada.id);
     expect(msgs.map((m) => [m.papel, m.texto])).toEqual([
       ["registro", "Proposta trazida do formulário anterior. A conversa continua daqui."],
@@ -499,5 +500,373 @@ describe("cartões", () => {
     ]);
     // A conversa de origem não ganha registro: ir a outra conversa não é fato dela.
     expect((await getConversasStore().mensagens(c.id)).at(-1)!.papel).toBe("plataforma");
+  });
+
+  // ---------------------------------------------------------------- numeração única e exclusão (19/12/2026)
+
+  it("contagem única: conversa, configuradores e rascunho do CRM nunca repetem o número no ano, e cada tela recebe no seu formato", async () => {
+    const { getConversasStore } = await import("@/lib/proposta-ia/conversa/store");
+    const { getPropostaStore } = await import("@/lib/propostas/store");
+    const agora = new Date();
+    const nova = () => getConversasStore().criar({ criadoPor: ANA.email, criadoPorNome: ANA.name, agora });
+    const rascunho = (serviceKey: string) =>
+      getPropostaStore().create({ serviceKey, cliente: "Padaria Modelo", referencia: "", status: "rascunho", manual: false, dados: { clienteNome: "Padaria Modelo" }, criadoPor: ANA.email });
+    // O caso que o dono temia: a conversa e o gerador contando separado.
+    const a = await nova();
+    const spda = await rascunho("spda");
+    const mao = await rascunho("mao-de-obra");
+    const b = await nova();
+    const solar = await rascunho("solar");
+    const numeros = [a.seq, Number(spda.dados.referenciaSeq), Number(mao.dados.referenciaSeq), b.seq, Number(solar.dados.referenciaSeq)];
+    expect(new Set(numeros).size).toBe(numeros.length);
+    expect([...numeros].sort((x, y) => x - y)).toEqual(numeros);
+    // Formato da tela: SPDA e Solar leem número; Mão de obra, texto.
+    expect(typeof spda.dados.referenciaSeq).toBe("number");
+    expect(typeof mao.dados.referenciaSeq).toBe("string");
+    expect(spda.dados.referenciaAno).toBe(a.ano);
+    expect(spda.referencia).toBe(`GTA-${a.ano}-PADARIAMODELO-SPDA-${String(spda.dados.referenciaSeq).padStart(3, "0")}`);
+  });
+
+  it("contagem única: reservas ao mesmo tempo saem diferentes, excluir a última não devolve o número e uma referência digitada sobe o piso", async () => {
+    const { reservarNumero, proximoNumero } = await import("@/lib/propostas/numeracao");
+    const { getPropostaStore } = await import("@/lib/propostas/store");
+    const juntas = await Promise.all(Array.from({ length: 12 }, () => reservarNumero()));
+    expect(new Set(juntas.map((n) => n.seq)).size).toBe(12);
+    const ultima = await getPropostaStore().create({ serviceKey: "qgbt", cliente: "X", referencia: "", status: "rascunho", manual: false, dados: {}, criadoPor: ANA.email });
+    await getPropostaStore().remove(ultima.id);
+    expect((await reservarNumero()).seq).toBeGreaterThan(Number(ultima.dados.referenciaSeq));
+    // Registrada à mão com a referência de fora: a contagem segue acima dela.
+    const { ano, seq } = await proximoNumero();
+    const digitado = seq + 500;
+    await getPropostaStore().create({ serviceKey: "outro", cliente: "Y", referencia: `GTA-${ano}-Y-LAUDO-${digitado}`, status: "gerada", manual: true, dados: {}, criadoPor: ANA.email });
+    expect((await proximoNumero()).seq).toBe(digitado + 1);
+    expect((await reservarNumero()).seq).toBe(digitado + 1);
+    // Referência de outro ano não conta.
+    await getPropostaStore().create({ serviceKey: "outro", cliente: "W", referencia: `GTA-${ano - 1}-W-LAUDO-${digitado + 5000}`, status: "gerada", manual: true, dados: {}, criadoPor: ANA.email });
+    expect((await proximoNumero()).seq).toBe(digitado + 2);
+    // O ano é o de Goiânia: 31/12 às 23h30 (já 2027 em UTC) ainda é 2026.
+    const { anoDe } = await import("@/lib/propostas/numero");
+    expect(anoDe(new Date("2027-01-01T02:30:00.000Z"))).toBe(2026);
+  });
+
+  it("rotas de Propostas: o número da tela é só previsão; salvar de novo mantém o da plataforma; o rascunho sem número ganha um", async () => {
+    h.usuario = ANA;
+    const { POST } = await import("@/app/api/propostas/route");
+    const { PATCH } = await import("@/app/api/propostas/[id]/route");
+    const { proximoNumero } = await import("@/lib/propostas/numeracao");
+    const previsto = (await proximoNumero()).seq;
+    const corpo = (dados: Record<string, unknown>) => ({ method: "POST", body: JSON.stringify({ serviceKey: "spda", cliente: "Padaria Modelo", dados }) });
+    const criada = (await (await POST(new Request("http://x/api/propostas", corpo({ clienteNome: "Padaria Modelo", referenciaSeq: 1 })))).json()).proposta;
+    expect(criada.dados.referenciaSeq).toBe(previsto);
+    const ctx = { params: Promise.resolve({ id: criada.id }) };
+    const salva = (await (await PATCH(new Request("http://x", { method: "PATCH", body: JSON.stringify({ dados: { clienteNome: "Padaria Modelo", referenciaSeq: 1 } }) }), ctx)).json()).proposta;
+    expect(salva.dados.referenciaSeq).toBe(previsto);
+    // Rascunho do CRM de antes da contagem única: a referência tem o número da série antiga (004) e a tela manda o 1 dela.
+    // Vale o da referência, com o ano dela, gravado agora.
+    const { getPropostaStore } = await import("@/lib/propostas/store");
+    const antigo = await getPropostaStore().create({ serviceKey: "spda", cliente: "Z", referencia: "GTA-2026-Z-SPDA-004", status: "rascunho", manual: false, dados: { negociacaoId: "n1", referenciaSeq: 1 }, criadoPor: ANA.email });
+    const corrigido = (await (await PATCH(new Request("http://x", { method: "PATCH", body: JSON.stringify({ dados: { clienteNome: "Z", referenciaSeq: 1 } }) }), { params: Promise.resolve({ id: antigo.id }) })).json()).proposta;
+    expect(corrigido.dados).toMatchObject({ referenciaSeq: 4, referenciaAno: 2026 });
+    // A tela abre a proposta de antes com o número que vale, antes de qualquer gravação.
+    const outro = await getPropostaStore().create({ serviceKey: "solar", cliente: "Z", referencia: "GTA-2026-Z-SOLAR-009", status: "rascunho", manual: false, dados: { negociacaoId: "n2" }, criadoPor: ANA.email });
+    const { GET } = await import("@/app/api/propostas/[id]/route");
+    const aberto = (await (await GET(new Request("http://x"), { params: Promise.resolve({ id: outro.id }) })).json()).proposta;
+    expect(aberto.dados).toMatchObject({ referenciaSeq: 9, referenciaAno: 2026, negociacaoId: "n2" });
+    expect((await getPropostaStore().get(outro.id))!.dados.referenciaSeq).toBeUndefined();
+    expect(corrigido.dados.negociacaoId).toBe("n1");
+  });
+
+  it("gerar: o documento sai com o número e o ano guardados na proposta, não com os da tela; o ano é o da reserva", async () => {
+    h.usuario = ANA;
+    const { getPropostaStore } = await import("@/lib/propostas/store");
+    const r = await getPropostaStore().create({ serviceKey: "spda", cliente: "Padaria Modelo", referencia: "", status: "rascunho", manual: false, dados: { clienteNome: "Padaria Modelo" }, criadoPor: ANA.email });
+    const seq = Number(r.dados.referenciaSeq);
+    const ano = Number(r.dados.referenciaAno);
+    const { POST } = await import("@/app/api/gerar/route");
+    const formData = {
+      clienteNome: "Padaria Modelo", cidadeUf: "Goiânia/GO", referenciaSeq: 1, dataEmissao: `${ano + 1}-01-05`, validadeDias: 20, formaPagamento: "A combinar",
+      titulo: "PROPOSTA TÉCNICA E COMERCIAL — SPDA", objeto: "Projeto de SPDA.", prazoExecucao: "20 dias", itens: [{ descricao: "Projeto", valor: "2.000,00" }], observacoes: [],
+    };
+    const res = await POST(new Request("http://x/api/gerar", { method: "POST", body: JSON.stringify({ serviceKey: "spda", formData, propostaId: r.id }) }));
+    expect(res.status).toBe(200);
+    const gerada = (await getPropostaStore().get(r.id))!;
+    // Emitida em janeiro do ano seguinte, a referência continua com o ano em que o número foi reservado.
+    expect(gerada.referencia).toBe(`GTA-${ano}-PADARIAMODELO-SPDA-${String(seq).padStart(3, "0")}`);
+    expect(gerada.formGerado).toMatchObject({ referenciaSeq: seq, referenciaAno: ano });
+
+    // Proposta de antes da contagem única (sem o ano nos dados), reemitida no ano seguinte: o ano e o número
+    // continuam os da referência, e ela não sobe o piso do ano novo.
+    const antiga = await getPropostaStore().create({
+      serviceKey: "spda", cliente: "Padaria Modelo", referencia: `GTA-${ano - 1}-PADARIAMODELO-SPDA-150`, status: "gerada", manual: false,
+      dados: { clienteNome: "Padaria Modelo", referenciaSeq: 150 }, criadoPor: ANA.email,
+    });
+    const { proximoNumero } = await import("@/lib/propostas/numeracao");
+    const antes = (await proximoNumero()).seq;
+    const res2 = await POST(new Request("http://x/api/gerar", { method: "POST", body: JSON.stringify({ serviceKey: "spda", formData: { ...formData, dataEmissao: `${ano}-01-08` }, propostaId: antiga.id }) }));
+    expect(res2.status).toBe(200);
+    const reemitida = (await getPropostaStore().get(antiga.id))!;
+    expect(reemitida.referencia).toBe(`GTA-${ano - 1}-PADARIAMODELO-SPDA-150`);
+    expect(reemitida.dados).toMatchObject({ referenciaSeq: 150, referenciaAno: ano - 1 });
+    expect((await proximoNumero()).seq).toBe(antes);
+  });
+
+  it("o número guardado: com o ano, o dos dados; sem ele, o impresso na referência; sem referência, o dos dados com o ano de criação", async () => {
+    const { numeroDaProposta } = await import("@/lib/propostas/numero");
+    expect(numeroDaProposta({ referencia: "GTA-2026-X-SPDA-004", dados: { referenciaSeq: 9, referenciaAno: 2027 } })).toEqual({ seq: 9, ano: 2027 });
+    expect(numeroDaProposta({ referencia: "GTA-2025-CLIENTE-2-SPDA-004", dados: { referenciaSeq: 1 } })).toEqual({ seq: 4, ano: 2025 });
+    expect(numeroDaProposta({ referencia: "", dados: { referenciaSeq: "7" }, criadoEm: "2025-12-31T23:30:00.000-03:00" })).toEqual({ seq: 7, ano: 2025 });
+    expect(numeroDaProposta({ referencia: "Proposta 12", dados: {} })).toBeNull();
+  });
+
+  it("a revisão de uma proposta enviada sai com a referência que foi para Aprovações, mesmo com o cliente corrigido depois", async () => {
+    const { dadosDaPropostaIa } = await import("@/lib/proposta-ia/conversa/regras");
+    const { montarFormData } = await import("@/lib/proposta-ia/estado");
+    const { getService } = await import("@/services/registry");
+    const estado = {
+      dados: { ...DADOS, clienteNome: "Padaria Modelo Ltda", engenheiroResponsavel: "Tito Alves Pereira" },
+      documento: DOC, figuras: [], versaoDocumento: 2,
+      envio: { orcamentoId: "o1", referencia: "GTA-2026-PADARIAMODELO-TERMO-012", revisao: 0, versaoEnviada: 1, enviadoEm: "", enviadoPor: "" },
+    };
+    const form = montarFormData(dadosDaPropostaIa({ ano: 2026, seq: 12, estado }, HOJE) as never);
+    const servico = getService("proposta-ia")!;
+    const r = servico.zodSchema.safeParse(form);
+    expect(r.success).toBe(true);
+    expect((servico.map(r.data).data as { referencia: string }).referencia).toBe("GTA-2026-PADARIAMODELO-TERMO-012");
+  });
+
+  it("excluir a conversa: só quem abriu ou administrador; em Aprovações, recusa; sem aprovação, sai com o rascunho e os arquivos, e o número não volta", async () => {
+    const c = await conversaRedigida();
+    const { getConversasStore } = await import("@/lib/proposta-ia/conversa/store");
+    const { getPropostaStore } = await import("@/lib/propostas/store");
+    const { salvarOriginal } = await import("@/lib/proposta-ia/conversa/anexos");
+    await salvarOriginal(c.id, "a1", "foto.png", "image/png", Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    const pasta = path.join(process.cwd(), "data", "uploads", "propostas", c.id);
+    expect(fs.existsSync(pasta)).toBe(true);
+    const comDoc = (await getConversasStore().get(c.id))!;
+    expect(comDoc.propostaId).toBeTruthy();
+
+    const { excluirConversa, ExclusaoRecusada } = await import("@/lib/proposta-ia/conversa/exclusao");
+    // Bruno não abriu a conversa e não é administrador.
+    await expect(excluirConversa(c.id, BRUNO)).rejects.toMatchObject({ status: 403 });
+    // Em Aprovações (pelo botão de Propostas, sem passar pela conversa): recusa para todos.
+    const { getOrcamentoStore } = await import("@/lib/orcamentos/store");
+    const orc = await getOrcamentoStore().create({
+      cliente: "Padaria Modelo", fonte: "interno", estacao: "em_revisao", serviceKey: "proposta-ia", propostaId: comDoc.propostaId, descricao: "", comentarios: [], historico: [], anexos: [], criadoPor: ANA.email,
+    } as Parameters<ReturnType<typeof getOrcamentoStore>["create"]>[0]);
+    await expect(excluirConversa(c.id, ANA)).rejects.toBeInstanceOf(ExclusaoRecusada);
+    await expect(excluirConversa(c.id, ANA)).rejects.toThrow(/Aprovações/);
+    await getOrcamentoStore().remove(orc.id);
+
+    await excluirConversa(c.id, ANA);
+    expect(await getConversasStore().get(c.id)).toBeNull();
+    expect(await getConversasStore().mensagens(c.id)).toEqual([]);
+    expect(await getPropostaStore().get(comDoc.propostaId!)).toBeNull();
+    expect(fs.existsSync(pasta)).toBe(false);
+    const depois = await getConversasStore().criar({ criadoPor: ANA.email, criadoPorNome: ANA.name, agora: AGORA });
+    expect(depois.seq).toBeGreaterThan(c.seq);
+  });
+
+  it("excluir em Propostas: o documento de uma conversa recusa; o rascunho do configurador solta a conversa, que pode seguir", async () => {
+    h.usuario = ANA;
+    const { DELETE } = await import("@/app/api/propostas/[id]/route");
+    const ctx = (id: string) => ({ params: Promise.resolve({ id }) });
+    const { getConversasStore } = await import("@/lib/proposta-ia/conversa/store");
+    const redigida = await conversaRedigida();
+    const doc = (await getConversasStore().get(redigida.id))!.propostaId!;
+    const recusa = await DELETE(new Request("http://x", { method: "DELETE" }), ctx(doc));
+    expect(recusa.status).toBe(409);
+    expect((await recusa.json()).error).toContain("Exclua pela conversa");
+
+    const c = await novaConversa();
+    const { cliente } = clienteCom([ferramenta("registrar_dados", { ...DADOS, tipoServico: "SPDA e gerenciamento de risco" }), texto("Anotado.")]);
+    await rodarTurno(c.id, cliente, "SPDA para a Padaria Modelo.");
+    const { resolverCartao } = await import("@/lib/proposta-ia/conversa/acoes");
+    const r = await resolverCartao({ conversaId: c.id, cartaoId: await cartaoDe(c.id, "preparar_configurador", { campos: {} }), acao: "confirmar", me: ANA });
+    const rascunho = r.destino!.split("=")[1];
+    expect((await DELETE(new Request("http://x", { method: "DELETE" }), ctx(rascunho))).status).toBe(200);
+    const solta = (await getConversasStore().get(c.id))!;
+    expect(solta.propostaId).toBeUndefined();
+    expect(solta.estado.configurador).toBeUndefined();
+    expect((await getConversasStore().mensagens(c.id)).at(-1)!.texto).toContain("excluiu em Propostas o rascunho do configurador");
+  });
+
+  it("depois do envio o configurador não abre (nem por cartão antigo); excluída a aprovação, abre no lugar, sem duplicar a proposta", async () => {
+    const c = await novaConversa();
+    const spda = { ...DADOS, tipoServico: "SPDA e gerenciamento de risco" };
+    const um = clienteCom([ferramenta("registrar_dados", spda), texto("Anotado.")]);
+    await rodarTurno(c.id, um.cliente, "SPDA para a Padaria Modelo, R$ 3.500,00.");
+    const { resolverCartao } = await import("@/lib/proposta-ia/conversa/acoes");
+    const antigo = await cartaoDe(c.id, "preparar_configurador", { campos: {} });
+    await resolverCartao({ conversaId: c.id, cartaoId: antigo, acao: "cancelar", me: ANA });
+    const dois = clienteCom([ferramenta("atualizar_documento", { ...DOC, titulo: "PROPOSTA TÉCNICA E COMERCIAL — SPDA" }), texto("Pronto.")]);
+    await rodarTurno(c.id, dois.cliente, "Redija aqui.");
+    await resolverCartao({ conversaId: c.id, cartaoId: await cartaoDe(c.id, "enviar_para_aprovacao"), acao: "confirmar", me: ANA });
+
+    // Em Aprovações: a ferramenta recusa e explica.
+    const tres = clienteCom([ferramenta("preparar_configurador", { campos: {} }), texto("Não dá.")]);
+    await rodarTurno(c.id, tres.cliente, "Quero usar o gerador.");
+    expect(JSON.stringify(tres.pedidos[1].messages.at(-1))).toContain("Aprovações");
+    const { getConversasStore } = await import("@/lib/proposta-ia/conversa/store");
+    const enviada = (await getConversasStore().get(c.id))!;
+    const propostaId = enviada.propostaId!;
+
+    // Excluída a aprovação, o configurador abre com a MESMA proposta (mesmo registro, mesmo número).
+    const { getOrcamentoStore } = await import("@/lib/orcamentos/store");
+    await getOrcamentoStore().remove(enviada.estado.envio!.orcamentoId);
+    const r = await resolverCartao({ conversaId: c.id, cartaoId: await cartaoDe(c.id, "preparar_configurador", { campos: {} }), acao: "confirmar", me: ANA });
+    expect(r.destino).toBe(`/nova/spda?proposta=${propostaId}`);
+    const { getPropostaStore } = await import("@/lib/propostas/store");
+    const p = (await getPropostaStore().get(propostaId))!;
+    expect(p.serviceKey).toBe("spda");
+    expect(p.dados.referenciaSeq).toBe(c.seq);
+    const mesmoNumero = (await getPropostaStore().list()).filter((x) => x.referencia.endsWith(`-${String(c.seq).padStart(3, "0")}`) && x.referencia.startsWith(`GTA-${c.ano}-`));
+    expect(mesmoNumero).toHaveLength(1);
+    // O formulário do documento da conversa não fica: Aprovações o leria como o do configurador.
+    expect(p.formGerado).toBeUndefined();
+    expect(p.status).toBe("rascunho");
+    const depois = (await getConversasStore().get(c.id))!;
+    expect(depois.estado.envio).toBeUndefined();
+    // Já no configurador: a ferramenta não oferece de novo e diz como voltar a redigir aqui.
+    const quatro = clienteCom([ferramenta("preparar_configurador", { campos: {} }), texto("Já está lá.")]);
+    await rodarTurno(c.id, quatro.cliente, "Abra o gerador de novo.");
+    expect(JSON.stringify(quatro.pedidos[1].messages.at(-1))).toContain("precisa ser excluído em Propostas");
+
+    // Excluído o rascunho do configurador em Propostas: o documento já redigido volta a ser a proposta da conversa, com o mesmo número.
+    h.usuario = ANA;
+    const { DELETE } = await import("@/app/api/propostas/[id]/route");
+    expect((await DELETE(new Request("http://x", { method: "DELETE" }), { params: Promise.resolve({ id: propostaId }) })).status).toBe(200);
+    const devolta = (await getConversasStore().get(c.id))!;
+    expect(devolta.estado.configurador).toBeUndefined();
+    expect(devolta.estado.envio).toBeUndefined();
+    expect(devolta.propostaId).toBeTruthy();
+    const doc = (await getPropostaStore().get(devolta.propostaId!))!;
+    expect(doc.serviceKey).toBe("proposta-ia");
+    expect(doc.dados).toMatchObject({ referenciaSeq: c.seq, referenciaAno: c.ano });
+    expect((await getConversasStore().mensagens(c.id)).at(-1)!.texto).toContain("a partir do documento já redigido");
+  });
+
+  it("rascunho do configurador com o envio anterior ainda em Aprovações (estado de antes desta regra): não se exclui; sem a aprovação, a proposta com IA de antes volta", async () => {
+    h.usuario = ANA;
+    const c = await conversaRedigida();
+    const { resolverCartao } = await import("@/lib/proposta-ia/conversa/acoes");
+    await resolverCartao({ conversaId: c.id, cartaoId: await cartaoDe(c.id, "enviar_para_aprovacao"), acao: "confirmar", me: ANA });
+    const { getConversasStore } = await import("@/lib/proposta-ia/conversa/store");
+    const enviada = (await getConversasStore().get(c.id))!;
+    const propostaIa = enviada.propostaId!;
+    // O código de antes deixava trocar para o configurador depois do envio: a conversa passava a apontar para o rascunho.
+    const { getPropostaStore } = await import("@/lib/propostas/store");
+    const rascunho = await getPropostaStore().create({ serviceKey: "spda", cliente: "Padaria Modelo", referencia: "", status: "rascunho", manual: false, dados: { clienteNome: "Padaria Modelo" }, criadoPor: ANA.email });
+    await getConversasStore().salvarEstado(c.id, { ...enviada.estado, configurador: { chave: "spda", situacao: "aceito", propostaId: rascunho.id } }, rascunho.id);
+    const { DELETE } = await import("@/app/api/propostas/[id]/route");
+    const recusa = await DELETE(new Request("http://x", { method: "DELETE" }), { params: Promise.resolve({ id: rascunho.id }) });
+    expect(recusa.status).toBe(409);
+    const { getOrcamentoStore } = await import("@/lib/orcamentos/store");
+    expect((await recusa.json()).error).toContain((await getOrcamentoStore().get(enviada.estado.envio!.orcamentoId))!.referencia);
+    expect(await getPropostaStore().get(rascunho.id)).toBeTruthy();
+
+    await getOrcamentoStore().remove(enviada.estado.envio!.orcamentoId);
+    expect((await DELETE(new Request("http://x", { method: "DELETE" }), { params: Promise.resolve({ id: rascunho.id }) })).status).toBe(200);
+    const depois = (await getConversasStore().get(c.id))!;
+    expect(depois.propostaId).toBe(propostaIa);
+    // O envio era do documento da conversa: fica, e o reenvio sai com a mesma referência.
+    expect(depois.estado.envio?.referencia).toBe(enviada.estado.envio!.referencia);
+    const mesmaReferencia = (await getPropostaStore().list()).filter((x) => x.referencia === enviada.estado.envio!.referencia);
+    expect(mesmaReferencia).toHaveLength(1);
+  });
+
+  it("no configurador, com a aprovação criada pelo botão de Propostas: a conversa sabe que está em Aprovações", async () => {
+    h.usuario = ANA;
+    const c = await novaConversa();
+    const um = clienteCom([ferramenta("registrar_dados", { ...DADOS, tipoServico: "SPDA e gerenciamento de risco" }), texto("Anotado.")]);
+    await rodarTurno(c.id, um.cliente, "SPDA para a Padaria Modelo.");
+    const { resolverCartao } = await import("@/lib/proposta-ia/conversa/acoes");
+    const r = await resolverCartao({ conversaId: c.id, cartaoId: await cartaoDe(c.id, "preparar_configurador", { campos: {} }), acao: "confirmar", me: ANA });
+    const { getPropostaStore } = await import("@/lib/propostas/store");
+    const rascunho = (await getPropostaStore().get(r.destino!.split("=")[1]))!;
+    const { criarOrcamentoDaProposta } = await import("@/lib/orcamentos/da-proposta");
+    const { orcamento } = await criarOrcamentoDaProposta(rascunho, ANA);
+    const dois = clienteCom([texto("Está em Aprovações.")]);
+    await rodarTurno(c.id, dois.cliente, "Onde está a proposta?");
+    const sistema = dois.pedidos[0].system.map((x: { text: string }) => x.text).join("\n");
+    expect(sistema).toContain("montada no configurador (spda) e está em Aprovações");
+    expect(sistema).not.toContain("antes é preciso excluir o rascunho do configurador em Propostas");
+    const { DELETE } = await import("@/app/api/propostas/[id]/route");
+    const recusa = await DELETE(new Request("http://x", { method: "DELETE" }), { params: Promise.resolve({ id: rascunho.id }) });
+    expect(recusa.status).toBe(409);
+    expect((await recusa.json()).error).toContain(orcamento.referencia);
+  });
+
+  it("aprovação excluída sem passar pelo configurador: a conversa envia de novo, com a mesma referência", async () => {
+    const c = await conversaRedigida();
+    const { resolverCartao } = await import("@/lib/proposta-ia/conversa/acoes");
+    await resolverCartao({ conversaId: c.id, cartaoId: await cartaoDe(c.id, "enviar_para_aprovacao"), acao: "confirmar", me: ANA });
+    const { getConversasStore } = await import("@/lib/proposta-ia/conversa/store");
+    const primeira = (await getConversasStore().get(c.id))!.estado.envio!;
+    const { getOrcamentoStore } = await import("@/lib/orcamentos/store");
+    await getOrcamentoStore().remove(primeira.orcamentoId);
+    // Editado o texto, a ferramenta aponta para o envio de novo, não para a revisão.
+    const edita = clienteCom([ferramenta("atualizar_documento", { ...DOC, prazoExecucao: "15 dias" }), texto("Ajustado.")]);
+    await rodarTurno(c.id, edita.cliente, "Mude o prazo para 15 dias.");
+    const resultadoDaEdicao = JSON.stringify(edita.pedidos[1].messages.at(-1));
+    expect(resultadoDaEdicao).toContain("ofereça enviar_para_aprovacao");
+    expect(resultadoDaEdicao).not.toContain("enviar_nova_revisao");
+    expect(edita.pedidos[0].system.map((x: { text: string }) => x.text).join("\n")).toContain("mas a aprovação foi excluída");
+    // A revisão nova não serve (não há aprovação); o envio, sim.
+    const rev = clienteCom([ferramenta("enviar_nova_revisao", { resumo: "Prazo." }), texto("Não dá.")]);
+    await rodarTurno(c.id, rev.cliente, "Mande a revisão.");
+    expect(JSON.stringify(rev.pedidos[1].messages.at(-1))).toContain("use enviar_para_aprovacao");
+    await resolverCartao({ conversaId: c.id, cartaoId: await cartaoDe(c.id, "enviar_para_aprovacao"), acao: "confirmar", me: ANA });
+    const segunda = (await getConversasStore().get(c.id))!.estado.envio!;
+    expect(segunda.orcamentoId).not.toBe(primeira.orcamentoId);
+    expect(segunda.referencia).toBe(primeira.referencia);
+    expect((await getOrcamentoStore().get(segunda.orcamentoId))!.estacao).toBe("em_revisao");
+  });
+
+  it("no configurador e em Aprovações: o cartão antigo leva de volta ao configurador, a ferramenta explica e o rascunho não se exclui", async () => {
+    h.usuario = ANA;
+    const c = await novaConversa();
+    const um = clienteCom([ferramenta("registrar_dados", { ...DADOS, tipoServico: "SPDA e gerenciamento de risco" }), texto("Anotado.")]);
+    await rodarTurno(c.id, um.cliente, "SPDA para a Padaria Modelo.");
+    const { resolverCartao } = await import("@/lib/proposta-ia/conversa/acoes");
+    const cartaoAntigo = await cartaoDe(c.id, "preparar_configurador", { campos: {} });
+    const outro = await cartaoDe(c.id, "preparar_configurador", { campos: {} });
+    const r = await resolverCartao({ conversaId: c.id, cartaoId: cartaoAntigo, acao: "confirmar", me: ANA });
+    const rascunho = r.destino!.split("=")[1];
+    // Gerado no configurador e enviado pela conversa.
+    const { POST } = await import("@/app/api/gerar/route");
+    const formData = {
+      clienteNome: "Padaria Modelo", cidadeUf: "Goiânia/GO", referenciaSeq: 1, dataEmissao: "2026-12-19", validadeDias: 20, formaPagamento: "A combinar",
+      titulo: "PROPOSTA TÉCNICA E COMERCIAL — SPDA", objeto: "Projeto de SPDA.", prazoExecucao: "20 dias", itens: [{ descricao: "Projeto", valor: "2.000,00" }], observacoes: [],
+    };
+    expect((await POST(new Request("http://x/api/gerar", { method: "POST", body: JSON.stringify({ serviceKey: "spda", formData, propostaId: rascunho }) }))).status).toBe(200);
+    await resolverCartao({ conversaId: c.id, cartaoId: await cartaoDe(c.id, "enviar_para_aprovacao"), acao: "confirmar", me: ANA });
+    const { getConversasStore } = await import("@/lib/proposta-ia/conversa/store");
+    expect((await getConversasStore().get(c.id))!.estado).toMatchObject({ configurador: { situacao: "aceito" }, envio: { revisao: 0 } });
+
+    // Outro cartão do mesmo configurador: leva de volta, sem recusa.
+    const de = await resolverCartao({ conversaId: c.id, cartaoId: outro, acao: "confirmar", me: ANA });
+    expect(de.destino).toBe(`/nova/spda?proposta=${rascunho}`);
+    expect((await getConversasStore().get(c.id))!.estado.envio).toBeTruthy();
+    const tres = clienteCom([ferramenta("preparar_configurador", { campos: {} }), texto("Ok.")]);
+    await rodarTurno(c.id, tres.cliente, "Quero voltar ao gerador.");
+    expect(JSON.stringify(tres.pedidos[1].messages.at(-1))).toContain("montada no configurador e está em Aprovações");
+    expect(tres.pedidos[0].system.map((x: { text: string }) => x.text).join("\n")).toContain("a revisão nova segue pela aprovação");
+    const { DELETE } = await import("@/app/api/propostas/[id]/route");
+    expect((await DELETE(new Request("http://x", { method: "DELETE" }), { params: Promise.resolve({ id: rascunho }) })).status).toBe(409);
+  });
+
+  it("arquivo que chega depois da exclusão: o registro e o arquivo que sobraram saem", async () => {
+    const c = await novaConversa();
+    const { getConversasStore } = await import("@/lib/proposta-ia/conversa/store");
+    const { excluirConversa, limparRestosDaConversa } = await import("@/lib/proposta-ia/conversa/exclusao");
+    await excluirConversa(c.id, ANA);
+    const { salvarOriginal, registrarAnexo } = await import("@/lib/proposta-ia/conversa/anexos");
+    const bytes = Buffer.from("conteúdo do memorial", "utf8");
+    const onde = await salvarOriginal(c.id, "b1", "memorial.txt", "text/plain", bytes);
+    const anexo = await registrarAnexo({ conversaId: c.id, id: "b1", nome: "memorial.txt", bytes, onde, quem: { email: ANA.email, nome: ANA.name } });
+    expect(await getConversasStore().anexo(anexo.id)).toBeTruthy();
+    await limparRestosDaConversa(c.id);
+    expect(await getConversasStore().anexo(anexo.id)).toBeNull();
+    expect(fs.existsSync(path.join(process.cwd(), "data", "uploads", "propostas", c.id))).toBe(false);
   });
 });

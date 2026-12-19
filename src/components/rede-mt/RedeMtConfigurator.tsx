@@ -193,6 +193,9 @@ export function RedeMtConfigurator({ propostaId, criadoPor }: { propostaId?: str
       if (!res.ok) throw new Error(data.error ?? "Falha ao salvar.");
       const id = data.proposta?.id ?? savedId;
       setSavedId(id);
+      // O número é reservado pela plataforma ao salvar (contagem única do ano): a tela passa a mostrar o de verdade.
+      const numero = Number(data.proposta?.dados?.referenciaSeq);
+      if (numero > 0) setForm((f) => ({ ...f, referenciaSeq: numero }));
       edicao.marcarSalvo();
       if (!silencioso) setStatus("Proposta salva.");
       return id;
@@ -380,7 +383,8 @@ export function RedeMtConfigurator({ propostaId, criadoPor }: { propostaId?: str
         <BotoesGerar gerando={gerando ? formato : null} onGerar={gerar} disabled={totalCliente <= 0} />
         <BaixarPlanilhaButton serviceKey="rede-mt" nome={`rede-mt-${form.clienteNome || "proposta"}`} dados={() => ({
           cliente: form.clienteNome,
-          referencia: form.referenciaSeq ? String(form.referenciaSeq) : undefined,
+          // Antes de salvar, o número da tela é só a previsão: a planilha sai sem ele.
+          referencia: savedId && form.referenciaSeq ? String(form.referenciaSeq) : undefined,
           custoRows: custoRows.map((r) => ({ etapa: r.etapa, descricao: r.descricao, qtd: parseBR(r.qtd), valorUnit: parseBR(r.valorUnit) })),
           fatorKProjeto: params?.fatorKProjeto ?? preco?.fatorKProjeto ?? 1.889,
           nfProjeto: params?.nfProjeto ?? 0.15,

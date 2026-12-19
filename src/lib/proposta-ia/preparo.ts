@@ -17,14 +17,9 @@ import { blocosDosAnexos, somar, textoDa, type ClienteDaRedacao, type MensagemDa
  * formulário e, no Solar, o que foi lido da fatura de energia.
  */
 
-/**
- * Como cada configurador guarda o nº da referência e a validade: uns como
- * número, outros como o texto do campo. O rascunho tem de vir no formato da
- * tela que o abre, senão o campo volta ao padrão (a Mão de obra só aceita
- * texto). Configurador novo entra numa das duas listas; o teste cobra.
- */
-export const COM_CAMPOS_NUMERICOS = ["solar", "projeto-subestacao", "carregador", "spda", "execucao-subestacao", "rede-mt", "qgbt"];
-export const COM_CAMPOS_DE_TEXTO = ["projeto-bt", "mao-de-obra", "conexao", "laudo-inspecao", "analisador", "limpeza"];
+// As listas moram num arquivo leve: o armazenamento das propostas também as usa.
+export { COM_CAMPOS_DE_TEXTO, COM_CAMPOS_NUMERICOS } from "@/lib/propostas/formato-dos-campos";
+import { COM_CAMPOS_NUMERICOS } from "@/lib/propostas/formato-dos-campos";
 
 /** Os campos de identificação, com o mesmo nome em todos os configuradores. */
 export function dadosComuns(chave: string, f: FormularioPreparo, seq: number, negociacaoId?: string): Record<string, unknown> {
