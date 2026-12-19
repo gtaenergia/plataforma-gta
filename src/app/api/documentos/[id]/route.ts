@@ -4,8 +4,12 @@ import { canonizarCategoria, categoriasDe, dadosDoDocumentoSchema, nomeDoArquivo
 import { getDocumentosStore } from "@/lib/documentos/documentos-store";
 import { arquivoDoEnvio, pareceId } from "@/lib/documentos/envio";
 import { getCurrentUser } from "@/lib/session";
+import { agendarLeituras, enfileirarDocumento } from "@/lib/documentos/leitura-para-assistente";
+import { getLeiturasStore } from "@/lib/documentos/leituras-store";
 
 export const runtime = "nodejs";
+// O arquivo trocado é lido de novo para a assistente depois da resposta (`after()`), no tempo desta função.
+export const maxDuration = 300;
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -57,6 +61,19 @@ export async function PATCH(req: Request, ctx: Ctx) {
       : undefined,
   });
   if (!documento) return NextResponse.json({ error: NAO_ENCONTRADO }, { status: 404 });
+  if (arquivo) {
+    // Arquivo novo: a assistente passa a ler a versão nova (a leitura da anterior para na hora).
+    try {
+      await enfileirarDocumento(id, arquivo.bytes);
+      agendarLeituras({ origem: new URL(req.url).origin, conferir: false });
+    } catch (e) {
+      console.error("Documentos: o arquivo trocado não entrou na fila da leitura —", e);
+      // Sem a fila, a assistente seguiria com o texto do arquivo anterior. Sem a leitura, a próxima conferência põe o documento na fila, do zero.
+      await getLeiturasStore()
+        .remover(id)
+        .catch((erro) => console.error("Documentos: a leitura do arquivo anterior não foi retirada —", erro));
+    }
+  }
   return NextResponse.json({ documento });
 }
 
@@ -68,5 +85,10 @@ export async function DELETE(_req: Request, ctx: Ctx) {
   const { id } = await ctx.params;
   const ok = pareceId(id) ? await getDocumentosStore().remove(id) : false;
   if (!ok) return NextResponse.json({ error: NAO_ENCONTRADO }, { status: 404 });
+  // Sai da assistente junto. Se esta remoção falhar, a próxima conferência da fila tira a leitura órfã,
+  // e a assistente já não a vê: ela só lista leituras de documentos que existem.
+  await getLeiturasStore()
+    .remover(id)
+    .catch((e) => console.error("Documentos: a leitura do documento excluído não saiu —", e));
   return NextResponse.json({ ok });
 }

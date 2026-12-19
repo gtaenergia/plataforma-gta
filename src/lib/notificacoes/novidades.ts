@@ -44,6 +44,14 @@ export interface Novidade {
 
 export const NOVIDADES: Novidade[] = [
   {
+    slug: "documentos-na-assistente-2026-12",
+    titulo: "Assistente: os documentos de Documentos entram na consulta",
+    mensagem:
+      "A assistente passou a ler os documentos de Documentos. Cada documento enviado (PDF, imagem, Word, Excel, PowerPoint ou texto) tem o conteúdo lido automaticamente e passa a ser consultado nas respostas: pergunte, por exemplo, o que diz um procedimento ou quais campos um modelo pede. Os documentos que já estavam lá também são lidos. Trocar o arquivo faz a leitura de novo, e excluir o documento o tira da assistente. Os administradores veem o texto lido, pedem para ler de novo ou tiram um documento da assistente em Painel do administrador, Conhecimento da assistente.",
+    link: "/documentos",
+    disponivel: assistenteHabilitado,
+  },
+  {
     slug: "numeracao-unica-propostas-2026-12",
     titulo: "Propostas: numeração única e exclusão de conversas",
     mensagem:

@@ -5,6 +5,8 @@ import { ESFORCO, MAX_RODADAS, MAX_TOKENS, MODELO, type UsoDeTokens } from "./co
 import { CartaoParaConfirmar, ErroDeConsulta, FERRAMENTAS, acharFerramenta, type CartaoDaAcao, type Quem } from "./ferramentas";
 import { indiceDoConhecimento } from "./conhecimento";
 import { getConhecimentoStore } from "./conhecimento-store";
+import { documentosDaAssistente } from "@/lib/documentos/consulta-da-assistente";
+import { indiceDosDocumentos } from "@/lib/documentos/na-assistente";
 import { INSTRUCOES, contextoDoPedido } from "./prompt";
 
 type MensagemApi = Anthropic.Beta.Messages.BetaMessageParam;
@@ -120,17 +122,29 @@ function paraReenvio(conteudo: Bloco[]): BlocoParam[] {
 }
 
 /**
- * O bloco com a lista da base de conhecimento, ou `null` com a base vazia. Uma
- * falha ao ler a base não derruba a pergunta: a assistente responde sem a lista
- * (e a consulta dela avisa se a base estiver fora do ar).
+ * O bloco com a lista da base de conhecimento e a dos documentos lidos, ou
+ * `null` sem nenhum dos dois. Uma falha ao ler uma lista não derruba a
+ * pergunta: a assistente responde sem ela (e a consulta avisa se a base
+ * estiver fora do ar).
  */
 async function indiceAtual(): Promise<string | null> {
-  try {
-    return indiceDoConhecimento(await getConhecimentoStore().indice());
-  } catch (e) {
-    console.error("Assistente: a lista da base de conhecimento não foi lida —", e);
-    return null;
-  }
+  const [base, documentos] = await Promise.all([
+    getConhecimentoStore()
+      .indice()
+      .then(indiceDoConhecimento)
+      .catch((e) => {
+        console.error("Assistente: a lista da base de conhecimento não foi lida —", e);
+        return null;
+      }),
+    documentosDaAssistente()
+      .then(indiceDosDocumentos)
+      .catch((e) => {
+        console.error("Assistente: a lista dos documentos não foi lida —", e);
+        return null;
+      }),
+  ]);
+  const blocos = [base, documentos].filter((b): b is string => Boolean(b));
+  return blocos.length ? blocos.join("\n\n") : null;
 }
 
 export async function* responder(

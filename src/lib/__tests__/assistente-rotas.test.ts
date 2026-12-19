@@ -177,7 +177,10 @@ describe("Assistente — rota", () => {
   it("limite de perguntas por pessoa, por hora: a seguinte é recusada sem chamar o modelo", async () => {
     const TIAGO: Quem = { id: "u-tiago", email: "tiago@gta.com", name: "Tiago Mendes", role: "member" };
     for (let i = 0; i < LIMITE_POR_HORA; i++) {
-      expect((await como(TIAGO, () => rota.POST(pergunta()))).status).toBe(200);
+      const res = await como(TIAGO, () => rota.POST(pergunta()));
+      expect(res.status).toBe(200);
+      // Lida até o fim: a resposta corre depois do status, e o pedido ao modelo dela tem de entrar antes da conta abaixo.
+      await eventos(res);
     }
     const antes = pedidos.length;
     const res = await como(TIAGO, () => rota.POST(pergunta()));

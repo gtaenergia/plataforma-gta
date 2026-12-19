@@ -128,13 +128,25 @@ export function acharPeloTitulo<T extends { titulo: string }>(arquivos: T[], ped
  * É o que deixa recortar o trecho do texto ORIGINAL a partir de onde a busca
  * (sem acento) achou o termo.
  */
+const letraNormalizada = new Map<string, string>();
 function normalizarPosicao(s: string): string {
-  let saida = "";
+  // Letra a letra, com atalho para o ASCII e memória das outras: os documentos lidos chegam a centenas de milhares de caracteres.
+  const saida = new Array<string>(s.length);
   for (let i = 0; i < s.length; i++) {
-    const n = s[i].normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
-    saida += n.length === 1 ? n : s[i];
+    const c = s.charCodeAt(i);
+    if (c < 128) {
+      saida[i] = c >= 65 && c <= 90 ? String.fromCharCode(c + 32) : s[i];
+      continue;
+    }
+    let n = letraNormalizada.get(s[i]);
+    if (n === undefined) {
+      const x = s[i].normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+      n = x.length === 1 ? x : s[i];
+      letraNormalizada.set(s[i], n);
+    }
+    saida[i] = n;
   }
-  return saida;
+  return saida.join("");
 }
 
 const MAX_RESULTADOS_BUSCA = 5;
@@ -168,7 +180,12 @@ function trechoEm(texto: string, inicio: number, fim: number): { de: number; ate
  * na descrição ou no texto), do mais pertinente para o menos, com alguns
  * trechos do texto em volta do que foi achado. Termos de uma letra não contam.
  */
-export function buscarNoConhecimento(arquivos: ArquivoDeConhecimento[], busca: string): { total: number; arquivos: ResultadoDaBusca[] } {
+export function buscarNoConhecimento<T extends Pick<ArquivoDeConhecimento, "titulo" | "descricao" | "conteudo">>(
+  arquivos: T[],
+  busca: string,
+  /** Campos a mais em cada resultado (os documentos levam o código, para a assistente abri-los). */
+  extra?: (a: T) => Record<string, string>,
+): { total: number; arquivos: (ResultadoDaBusca & Record<string, unknown>)[] } {
   const termos = [...new Set(normalizar(busca).split(/[\s,;.]+/).filter((t) => t.length >= 2))];
   if (termos.length === 0) return { total: 0, arquivos: [] };
 
@@ -204,7 +221,7 @@ export function buscarNoConhecimento(arquivos: ArquivoDeConhecimento[], busca: s
 
   return {
     total: achados.length,
-    arquivos: achados.slice(0, MAX_RESULTADOS_BUSCA).map((x) => ({ titulo: x.a.titulo, descricao: x.a.descricao, trechos: x.trechos })),
+    arquivos: achados.slice(0, MAX_RESULTADOS_BUSCA).map((x) => ({ ...extra?.(x.a), titulo: x.a.titulo, descricao: x.a.descricao, trechos: x.trechos })),
   };
 }
 

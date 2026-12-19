@@ -5,6 +5,10 @@ import { getDocumentosStore } from "@/lib/documentos/documentos-store";
 import { nomesDaEquipe } from "@/lib/users/diretorio";
 import { requirePageUser } from "@/lib/session";
 import { garantirManuaisMovidos } from "@/lib/documentos/manuais-da-ajuda";
+import { agendarLeituras, origemDaPagina } from "@/lib/documentos/leitura-para-assistente";
+
+// A conferência da leitura dos documentos para a assistente segue depois da resposta, no tempo desta função.
+export const maxDuration = 300;
 
 /**
  * Documentos: os modelos e documentos internos da GTA para baixar, separados
@@ -19,6 +23,8 @@ export default async function DocumentosPage() {
   // Os manuais do antigo painel Ajuda entram aqui (ver `manuais-da-ajuda.ts`).
   await garantirManuaisMovidos();
   const [documentos, nomes] = await Promise.all([getDocumentosStore().list(), nomesDaEquipe()]);
+  // Documento que ainda não foi lido para a assistente (ou cuja leitura parou) entra na fila aqui.
+  agendarLeituras({ origem: await origemDaPagina() });
 
   return (
     <div className="min-h-screen">

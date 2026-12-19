@@ -35,10 +35,13 @@ export interface Documento {
  */
 export const TAMANHO_MAXIMO_DOCUMENTO = 4 * 1024 * 1024;
 
+/** Título e categoria numa linha só: quebra de linha e caractere de controle viram espaço (o título entra nas instruções da assistente). */
+const umaLinha = (s: string) => s.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ");
+
 export const dadosDoDocumentoSchema = z.object({
-  titulo: z.string().trim().min(1, "Informe o título").max(120),
+  titulo: z.string().transform(umaLinha).pipe(z.string().trim().min(1, "Informe o título").max(120)),
   descricao: z.string().trim().max(300).default(""),
-  categoria: z.string().trim().max(60, "A categoria passa de 60 caracteres.").default(""),
+  categoria: z.string().transform(umaLinha).pipe(z.string().trim().max(60, "A categoria passa de 60 caracteres.")).default(""),
 });
 
 /** Para comparar sem diferença de maiúscula nem de acento. */

@@ -6,8 +6,11 @@ import { arquivoDoEnvio } from "@/lib/documentos/envio";
 import { nomesDaEquipe } from "@/lib/users/diretorio";
 import { getCurrentUser } from "@/lib/session";
 import { garantirManuaisMovidos } from "@/lib/documentos/manuais-da-ajuda";
+import { agendarLeituras, enfileirarDocumento } from "@/lib/documentos/leitura-para-assistente";
 
 export const runtime = "nodejs";
+// A leitura do documento para a assistente continua depois da resposta (`after()`), no tempo desta função.
+export const maxDuration = 300;
 
 /** Os modelos e documentos internos. Qualquer pessoa autenticada os vê. */
 export async function GET() {
@@ -52,5 +55,13 @@ export async function POST(req: Request) {
     enviadoPor: me.email,
     enviadoPorNome: me.name,
   });
+  // O conteúdo vai para a assistente (ver `lib/documentos/na-assistente.ts`). Falha aqui não desfaz o envio:
+  // o documento sem leitura entra na fila na próxima conferência.
+  try {
+    await enfileirarDocumento(documento.id, arquivo.bytes);
+    agendarLeituras({ origem: new URL(req.url).origin, conferir: false });
+  } catch (e) {
+    console.error("Documentos: o documento novo não entrou na fila da leitura —", e);
+  }
   return NextResponse.json({ documento }, { status: 201 });
 }

@@ -1,8 +1,11 @@
 import { NextResponse } from "next/server";
 import { getOrcamentoStore } from "@/lib/orcamentos/store";
 import { removerAnexo } from "@/lib/orcamentos/anexo-store";
+import { agendarLeituras } from "@/lib/documentos/leitura-para-assistente";
 
 export const runtime = "nodejs";
+// A conferência da leitura dos documentos (abaixo) segue depois da resposta, no tempo desta função.
+export const maxDuration = 300;
 
 /**
  * Limpeza diária de anexos vencidos (retenção): aprovado +7d, cancelado +3d.
@@ -39,6 +42,10 @@ async function limpar(req: Request) {
     }
     await store.setAnexos(orc.id, restantes);
   }
+
+  // De carona na manutenção diária: retoma a leitura dos documentos para a assistente que tenha parado
+  // (ver `lib/documentos/leitura-para-assistente.ts`). Um cron próprio pediria mais uma entrada no vercel.json.
+  agendarLeituras({ origem: new URL(req.url).origin });
 
   return NextResponse.json({ ok: true, orcamentos: expirados.length, anexosRemovidos, anexosFalhos });
 }

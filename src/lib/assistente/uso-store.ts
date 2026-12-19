@@ -24,6 +24,8 @@ import type { UsoDeTokens } from "./config";
 const ORIGENS = {
   assistente: { tabela: "assistente_uso", arquivo: "assistente-uso.json" },
   proposta: { tabela: "proposta_ia_uso", arquivo: "proposta-ia-uso.json" },
+  // A leitura dos documentos de Documentos para a assistente (ver `lib/documentos/leitura-para-assistente.ts`).
+  documentos: { tabela: "documento_leituras_uso", arquivo: "documentos-leituras-uso.json" },
 } as const;
 export type OrigemDeUso = keyof typeof ORIGENS;
 
