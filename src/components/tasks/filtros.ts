@@ -44,6 +44,22 @@ export function paraQuery(f: Filtros): string {
   return p.toString();
 }
 
+/** Rótulos curtos dos filtros para os chips na toolbar. */
+export const ROTULOS_FILTRO: Record<string, string> = {
+  status: "Status",
+  resp: "Responsável",
+  cliente: "Cliente",
+  categoria: "Categoria",
+  demandante: "Demandante",
+};
+
+/** Chaves de filtro (sem busca) que diferem do padrão — para chips e contagem. */
+export function filtrosAtivos(f: Filtros): (keyof typeof ROTULOS_FILTRO)[] {
+  return (Object.keys(ROTULOS_FILTRO) as (keyof Filtros)[]).filter(
+    (k) => f[k] !== FILTROS_PADRAO[k],
+  );
+}
+
 /** `/tarefas` preservando os filtros — para quem volta do detalhe ou do formulário. */
 export function urlDaLista(query: string): string {
   return query ? `/tarefas?${query}` : "/tarefas";

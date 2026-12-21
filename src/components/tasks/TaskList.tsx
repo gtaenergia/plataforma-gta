@@ -1,9 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { MessageSquare, Paperclip, X } from "lucide-react";
+import { MessageSquare, Paperclip, Search, SlidersHorizontal, X } from "lucide-react";
 import {
   PRIORIDADES,
   STATUS_TAREFA,
@@ -24,7 +24,7 @@ import { resolvedorDeNomes, type PessoaNome } from "@/lib/users/nomes";
 import { Alert, Loading } from "@/components/ui";
 import { Paginacao, usePaginacao } from "@/components/Paginacao";
 import { MarcaPrioridade, PontoStatus } from "./marcadores";
-import { lerFiltros, paraQuery, type Filtros } from "./filtros";
+import { FILTROS_PADRAO, ROTULOS_FILTRO, filtrosAtivos, lerFiltros, paraQuery, type Filtros } from "./filtros";
 
 interface Usuario {
   email: string;
@@ -246,70 +246,197 @@ export function TaskList({ usuario }: { usuario: UsuarioDaLista }) {
     }
   }
 
+  const [painelAberto, setPainelAberto] = useState(false);
+  const painelRef = useRef<HTMLDivElement>(null);
+  const btnFiltrosRef = useRef<HTMLButtonElement>(null);
+
+  // Fecha o painel ao clicar fora dele.
+  useEffect(() => {
+    if (!painelAberto) return;
+    function fechar(e: MouseEvent) {
+      if (
+        painelRef.current && !painelRef.current.contains(e.target as Node) &&
+        btnFiltrosRef.current && !btnFiltrosRef.current.contains(e.target as Node)
+      ) setPainelAberto(false);
+    }
+    document.addEventListener("mousedown", fechar);
+    return () => document.removeEventListener("mousedown", fechar);
+  }, [painelAberto]);
+
+  const ativos = filtrosAtivos(filtros);
+  const totalAtivos = ativos.length;
+
+  function labelDoChip(chave: string): string {
+    const v = filtros[chave as keyof Filtros];
+    if (chave === "status") {
+      if (v === "ativas") return "Ativas";
+      if (v === "todas") return "Todas";
+      return STATUS_TAREFA.find((s) => s.value === v)?.label ?? v;
+    }
+    if (chave === "resp") return nomeDe(v);
+    if (chave === "demandante") return demandanteLabel(v as Demandante) || v;
+    return v;
+  }
+
+  function limparTodos() {
+    setFiltros({ ...FILTROS_PADRAO });
+    setPainelAberto(false);
+  }
+
   if (loading) return <Loading>Carregando tarefas…</Loading>;
 
   return (
     <div className="space-y-4">
-      {/* toolbar — `.card` em vez de Tailwind solto: a definição estava
-          duplicada, e mudar o cartão do sistema deixaria a barra para trás. */}
-      <div className="card flex flex-col gap-2 p-4 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
-        <Link href={query ? `/tarefas/nova?${query}` : "/tarefas/nova"} className="btn-primary w-full justify-center sm:w-auto">
-          + Nova tarefa
-        </Link>
-        <select aria-label="Filtrar por status" className="field-input w-full sm:!w-auto" value={fStatus} onChange={(e) => definir("status", e.target.value)}>
-          <option value="ativas">Ativas (padrão)</option>
-          <option value="todas">Todas</option>
-          {STATUS_TAREFA.map((s) => (
-            <option key={s.value} value={s.value}>
-              {s.label}
-            </option>
-          ))}
-        </select>
-        <select aria-label="Filtrar por responsável" className="field-input w-full sm:!w-auto" value={fResp} onChange={(e) => definir("resp", e.target.value)}>
-          <option value="todos">Todos os responsáveis</option>
-          {responsaveis.map((r) => (
-            <option key={r} value={r}>
-              {nomeDe(r)}
-            </option>
-          ))}
-        </select>
-        {clientes.length > 0 && (
-          <select aria-label="Filtrar por cliente" className="field-input w-full sm:!w-auto" value={fCliente} onChange={(e) => definir("cliente", e.target.value)}>
-            <option value="todos">Todos os clientes</option>
-            {clientes.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
+      {/* Toolbar compacta: botão + busca + filtros */}
+      <div className="card p-4">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
+          <Link href={query ? `/tarefas/nova?${query}` : "/tarefas/nova"} className="btn-primary w-full justify-center sm:w-auto">
+            + Nova tarefa
+          </Link>
+          <div className="relative flex-1">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden />
+            <input
+              type="search"
+              aria-label="Buscar por título, descrição ou cliente"
+              className="field-input w-full !pl-9"
+              placeholder="Buscar por título, descrição ou cliente…"
+              value={busca}
+              onChange={(e) => definir("busca", e.target.value)}
+            />
+          </div>
+          <div className="relative">
+            <button
+              ref={btnFiltrosRef}
+              type="button"
+              onClick={() => setPainelAberto((v) => !v)}
+              className={`field-input inline-flex items-center gap-2 whitespace-nowrap ${painelAberto ? "ring-2 ring-gta-indigo/40" : ""}`}
+            >
+              <SlidersHorizontal className="h-4 w-4" aria-hidden />
+              Filtros
+              {totalAtivos > 0 && (
+                <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-gta-indigo px-1.5 text-[11px] font-medium text-white">
+                  {totalAtivos}
+                </span>
+              )}
+            </button>
+
+            {/* Painel dropdown */}
+            {painelAberto && (
+              <div
+                ref={painelRef}
+                className="absolute right-0 top-full z-30 mt-2 w-72 rounded-lg border border-slate-200 bg-white shadow-lg dark:border-slate-700 dark:bg-slate-800"
+              >
+                <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-700">
+                  <span className="text-sm font-medium">Filtros</span>
+                  {totalAtivos > 0 && (
+                    <button type="button" onClick={limparTodos} className="text-xs text-gta-indigo hover:underline">
+                      Limpar tudo
+                    </button>
+                  )}
+                </div>
+                <div className="space-y-3 p-4">
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-500 dark:text-slate-400">Status</label>
+                    <select aria-label="Filtrar por status" className="field-input w-full" value={fStatus} onChange={(e) => definir("status", e.target.value)}>
+                      <option value="ativas">Ativas (padrão)</option>
+                      <option value="todas">Todas</option>
+                      {STATUS_TAREFA.map((s) => (
+                        <option key={s.value} value={s.value}>{s.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-500 dark:text-slate-400">Responsável</label>
+                    <select aria-label="Filtrar por responsável" className="field-input w-full" value={fResp} onChange={(e) => definir("resp", e.target.value)}>
+                      <option value="todos">Todos</option>
+                      {responsaveis.map((r) => (
+                        <option key={r} value={r}>{nomeDe(r)}</option>
+                      ))}
+                    </select>
+                  </div>
+                  {clientes.length > 0 && (
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-slate-500 dark:text-slate-400">Cliente</label>
+                      <select aria-label="Filtrar por cliente" className="field-input w-full" value={fCliente} onChange={(e) => definir("cliente", e.target.value)}>
+                        <option value="todos">Todos</option>
+                        {clientes.map((c) => (
+                          <option key={c} value={c}>{c}</option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-500 dark:text-slate-400">Categoria</label>
+                    <select aria-label="Filtrar por categoria" className="field-input w-full" value={fCategoria} onChange={(e) => definir("categoria", e.target.value)}>
+                      <option value="todos">Todas</option>
+                      {categorias.map((c) => (
+                        <option key={c} value={c}>{c}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-500 dark:text-slate-400">Demandante</label>
+                    <select aria-label="Filtrar por demandante" className="field-input w-full" value={fDemandante} onChange={(e) => definir("demandante", e.target.value)}>
+                      <option value="todos">Todos</option>
+                      {DEMANDANTES.map((d) => (
+                        <option key={d.value} value={d.value}>{d.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Chips dos filtros ativos + contagem */}
+        {(totalAtivos > 0 || busca.trim()) && (
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            {ativos.map((chave) => (
+              <span key={chave} className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-xs dark:border-slate-600 dark:bg-slate-700/60">
+                <span className="text-slate-500 dark:text-slate-400">{ROTULOS_FILTRO[chave]}:</span>
+                <span className="font-medium">{labelDoChip(chave)}</span>
+                <button
+                  type="button"
+                  onClick={() => definir(chave as keyof Filtros, FILTROS_PADRAO[chave as keyof Filtros])}
+                  className="ml-0.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                  aria-label={`Remover filtro ${ROTULOS_FILTRO[chave]}`}
+                >
+                  <X className="h-3 w-3" aria-hidden />
+                </button>
+              </span>
             ))}
-          </select>
+            {busca.trim() && (
+              <span className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-xs dark:border-slate-600 dark:bg-slate-700/60">
+                <span className="text-slate-500 dark:text-slate-400">Busca:</span>
+                <span className="max-w-[120px] truncate font-medium">&ldquo;{busca.trim()}&rdquo;</span>
+                <button
+                  type="button"
+                  onClick={() => definir("busca", "")}
+                  className="ml-0.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                  aria-label="Remover busca"
+                >
+                  <X className="h-3 w-3" aria-hidden />
+                </button>
+              </span>
+            )}
+            {totalAtivos > 0 && (
+              <button type="button" onClick={limparTodos} className="text-xs text-gta-indigo hover:underline">
+                Limpar filtros
+              </button>
+            )}
+            <span className="ml-auto hint">
+              {visiveis.length} tarefa{visiveis.length === 1 ? "" : "s"}
+            </span>
+          </div>
         )}
-        <select aria-label="Filtrar por categoria" className="field-input w-full sm:!w-auto" value={fCategoria} onChange={(e) => definir("categoria", e.target.value)}>
-          <option value="todos">Todas as categorias</option>
-          {categorias.map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
-        </select>
-        <select aria-label="Filtrar por demandante" className="field-input w-full sm:!w-auto" value={fDemandante} onChange={(e) => definir("demandante", e.target.value)}>
-          <option value="todos">Todos os demandantes</option>
-          {DEMANDANTES.map((d) => (
-            <option key={d.value} value={d.value}>
-              {d.label}
-            </option>
-          ))}
-        </select>
-        <input
-          type="search"
-          aria-label="Buscar por título, descrição ou cliente"
-          className="field-input w-full sm:!w-56"
-          placeholder="Buscar…"
-          value={busca}
-          onChange={(e) => definir("busca", e.target.value)}
-        />
-        <span className="hint sm:ml-auto">
-          {visiveis.length} tarefa{visiveis.length === 1 ? "" : "s"}
-        </span>
+        {totalAtivos === 0 && !busca.trim() && (
+          <div className="mt-2 text-right">
+            <span className="hint">
+              {visiveis.length} tarefa{visiveis.length === 1 ? "" : "s"}
+            </span>
+          </div>
+        )}
       </div>
 
       {erro && <Alert tone="red">{erro}</Alert>}
