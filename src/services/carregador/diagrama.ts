@@ -92,7 +92,6 @@ export function svgUnifilarEV(d: DiagramaEVInput): { svg: string; largura: numbe
 
   const COL = 200;
   const largura = Math.max(640, pontos * COL + 240);
-  const altura = 720;
   const cx0 = largura / 2;
 
   // Cabeçalho
@@ -125,22 +124,39 @@ export function svgUnifilarEV(d: DiagramaEVInput): { svg: string; largura: numbe
     centros.push(pontos === 1 ? cx0 : barX0 + 40 + ((barX1 - barX0 - 80) * i) / Math.max(1, pontos - 1));
   }
 
+  let maxY = yBarramento;
+
   for (let i = 0; i < pontos; i++) {
     const cx = centros[i];
     const tagPonto = pontos > 1 ? ` (Ponto ${i + 1})` : "";
 
-    // Linha do barramento ao disjuntor
+    // Linha do barramento ao quadro de proteção
     let y = yBarramento;
     partes.push(`<line x1="${cx}" y1="${y}" x2="${cx}" y2="${y + 20}" stroke="#1A2F4A" stroke-width="1.6"/>`);
     y += 20;
 
+    // Quadro de proteção IP65 (borda tracejada, NBR 17019 — circuito exclusivo)
+    const qTop = y - 10;
+    const qH = 28 + 16 + 16 + 28 + 20;
+    partes.push(`<rect x="${cx - 50}" y="${qTop}" width="180" height="${qH}" rx="4" fill="none" stroke="#5B4FCF" stroke-width="1" stroke-dasharray="6 3"/>`);
+    partes.push(txt(cx - 44, qTop - 3, `Quadro IP65${tagPonto}`, { size: 7.5, anchor: "start", cor: "#5B4FCF", peso: 600 }));
+
     // Disjuntor
     partes.push(simboloDisjuntor(cx, y, `${s.disjuntorA} A · ${s.polos}P`, `Curva C${tagPonto}`));
     y += 28;
-    partes.push(`<line x1="${cx}" y1="${y}" x2="${cx}" y2="${y + 20}" stroke="#1A2F4A" stroke-width="1.6"/>`);
-    y += 20;
+    partes.push(`<line x1="${cx}" y1="${y}" x2="${cx}" y2="${y + 16}" stroke="#1A2F4A" stroke-width="1.6"/>`);
+    y += 16;
 
-    // DR
+    // DPS (ramificação lateral) — antes do DR (NBR 5410 §6.3.5: protege o DR contra surtos)
+    const dpsX = cx + 55;
+    partes.push(`<line x1="${cx}" y1="${y}" x2="${dpsX - 20}" y2="${y}" stroke="#1A2F4A" stroke-width="1.2"/>`);
+    partes.push(simboloDPS(dpsX, y - 12, `${s.nDps}× Cl. II`));
+    partes.push(txt(dpsX + 26, y - 8, "275 V / 40 kA", { size: 7, anchor: "start", cor: "#64748B" }));
+    partes.push(simboloAterramento(dpsX, y + 12));
+    partes.push(`<line x1="${cx}" y1="${y}" x2="${cx}" y2="${y + 16}" stroke="#1A2F4A" stroke-width="1.6"/>`);
+    y += 16;
+
+    // DR — após o DPS (NBR 17019: nunca Tipo AC; Tipo A com RDC-DD integrado ou Tipo B)
     const drLabel = `DR Tipo ${s.drTipo} · ${s.disjuntorA} A`;
     const drSub = `30 mA · ${s.polos}P (NBR 17019)`;
     partes.push(simboloDR(cx, y, drLabel, drSub));
@@ -148,17 +164,11 @@ export function svgUnifilarEV(d: DiagramaEVInput): { svg: string; largura: numbe
     partes.push(`<line x1="${cx}" y1="${y}" x2="${cx}" y2="${y + 20}" stroke="#1A2F4A" stroke-width="1.6"/>`);
     y += 20;
 
-    // DPS (ramificação lateral)
-    const dpsX = cx + 90;
-    partes.push(`<line x1="${cx}" y1="${y}" x2="${dpsX - 20}" y2="${y}" stroke="#1A2F4A" stroke-width="1.2"/>`);
-    partes.push(simboloDPS(dpsX, y - 12, `${s.nDps} × Classe II`));
-    // Aterramento do DPS
-    partes.push(simboloAterramento(dpsX, y + 12));
-
     // Condutor (trecho vertical com indicações)
     partes.push(`<line x1="${cx}" y1="${y}" x2="${cx}" y2="${y + 100}" stroke="#1A2F4A" stroke-width="1.6"/>`);
-    const condutorLabel = `${s.nCondutores} × ${secFmt(s.secaoMm2)} mm² HEPR`;
-    const eletrodutoLabel = `Eletroduto ${s.eletroduto}`;
+    const condDesc = mono ? "F+N+PE" : "3F+N+PE";
+    const condutorLabel = `${condDesc} ${secFmt(s.secaoMm2)} mm² HEPR`;
+    const eletrodutoLabel = `Eletroduto galv. ${s.eletroduto}`;
     partes.push(txt(cx - 10, y + 20, condutorLabel, { size: 8.5, anchor: "end", peso: 600 }));
     partes.push(txt(cx - 10, y + 34, eletrodutoLabel, { size: 8, anchor: "end", cor: "#475569" }));
     partes.push(txt(cx - 10, y + 48, `${nf(d.distanciaM, 0)} m · In ${nf(s.correnteNominal, 1)} A`, { size: 8, anchor: "end", cor: "#475569" }));
@@ -170,18 +180,22 @@ export function svgUnifilarEV(d: DiagramaEVInput): { svg: string; largura: numbe
       `Ponto de recarga EV${tagPonto}`,
       `${d.potenciaKw.replace(".", ",")} kW · ${mono ? "Monofásico" : "Trifásico"}`,
       `Ib ${nf(s.correnteProjeto, 1)} A (In × 1,25)`,
+      `Circuito exclusivo (NBR 17019)`,
     ]));
 
     // Aterramento dedicado (ao lado da carga)
     const aterrX = cx - 90;
     partes.push(`<line x1="${cx}" y1="${y + 50}" x2="${aterrX}" y2="${y + 50}" stroke="#1A2F4A" stroke-width="1.2" stroke-dasharray="4 3"/>`);
     partes.push(simboloAterramento(aterrX, y + 50));
-    partes.push(txt(aterrX, y + 80, "Aterramento", { size: 7.5, cor: "#475569" }));
-    partes.push(txt(aterrX, y + 92, "dedicado", { size: 7.5, cor: "#475569" }));
+    partes.push(txt(aterrX, y + 80, "Aterramento dedicado", { size: 7.5, cor: "#475569" }));
+    partes.push(txt(aterrX, y + 92, 'Haste 5/8" × 2,40 m', { size: 7.5, cor: "#475569" }));
+
+    maxY = Math.max(maxY, y + 104);
   }
 
   // Rodapé
-  const yRodape = altura - 56;
+  const yRodape = maxY + 30;
+  const altura = yRodape + 56;
   partes.push(`<line x1="20" y1="${yRodape}" x2="${largura - 20}" y2="${yRodape}" stroke="#E2E8F0" stroke-width="0.8"/>`);
   partes.push(txt(30, yRodape + 18, "NBR 5410:2004 · NBR 17019:2022 · IEC 61851 (Modo 3)", { size: 8, anchor: "start", cor: "#64748B" }));
   partes.push(txt(30, yRodape + 32, "Diagrama esquemático — a instalação real pode exigir adaptações conforme o local.", { size: 8, anchor: "start", cor: "#64748B" }));
