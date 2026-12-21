@@ -467,6 +467,13 @@ export const NOVIDADES: Novidade[] = [
       "Ao montar uma proposta você vê a conta inteira aberta: faturamento da GTA separado do que é repasse (o kit solar, o equipamento), cada parcela de custo com nome, imposto, lucro e margem. Serve para decidir se o trabalho vale a pena antes de mandar — nada disso vai para o documento do cliente. Visível para quem tem permissão financeira.",
     link: "/",
   },
+  {
+    slug: "diagrama-unifilar-carregador-ev-2026-12",
+    titulo: "Novidade: diagrama unifilar do carregador veicular",
+    mensagem:
+      "O configurador de carregador veicular agora gera um diagrama unifilar em SVG com todos os componentes do circuito: disjuntor, DR (tipo conforme NBR 17019), DPS, condutores, eletroduto e aterramento dedicado. Basta clicar em \"Diagrama unifilar\" depois de dimensionar — o arquivo SVG baixa automaticamente e pode ser impresso como PDF.",
+    link: "/nova/carregador",
+  },
 ];
 
 interface NovidadeStore {

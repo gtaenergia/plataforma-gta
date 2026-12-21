@@ -5,7 +5,7 @@ import { BotoesGerar } from "@/components/documento/BotoesGerar";
 import { entregarDocumento, MENSAGEM_PDF, type FormatoDocumento } from "@/lib/documento/entregar";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { X } from "lucide-react";
+import { FileText, X } from "lucide-react";
 import { CarregadorParamsForm } from "./CarregadorParamsForm";
 import { CopyButton } from "@/components/CopyButton";
 import { CondicoesPagamento, montarFormaPagamento, COND_PADRAO, type CondPag } from "@/components/CondicoesPagamento";
@@ -17,7 +17,8 @@ import { Campo } from "@/components/Campo";
 import { useEdicaoPendente } from "@/components/useAvisoNaoSalvo";
 import { DetalhamentoPreco, EquipeResponsavelCard, useEquipeResponsavel, type EquipeSalva } from "@/components/equipe/EquipeResponsavel";
 import { precoInformado } from "@/lib/propostas/rascunho";
-import { parseBR } from "@/lib/format";
+import { buildReference, parseBR } from "@/lib/format";
+import { svgUnifilarEV } from "@/services/carregador/diagrama";
 
 const nf = (v: number, d = 2) =>
   (Number.isFinite(v) ? v : 0).toLocaleString("pt-BR", { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -562,6 +563,25 @@ export function CarregadorConfigurator({ propostaId, criadoPor }: { propostaId?:
           fatorK: params?.fatorK ?? 1.65,
           aliqImpostos: params?.aliqImpostos ?? 0.0701,
         })} />
+        <button className="btn-secondary" disabled={!sizing} onClick={() => {
+          if (!sizing) return;
+          const ref = buildReference("EV", form.clienteNome, form.referenciaSeq, new Date().getFullYear());
+          const g = svgUnifilarEV({
+            cliente: form.clienteNome || "Cliente",
+            referencia: ref,
+            potenciaKw: form.potenciaKw,
+            sizing,
+            qtdPontos: Math.max(1, form.qtdPontos),
+            distanciaM: parseBR(form.distanciaM),
+          });
+          const blob = new Blob([g.svg], { type: "image/svg+xml" });
+          const url = URL.createObjectURL(blob);
+          const a = Object.assign(document.createElement("a"), { href: url, download: `Diagrama Unifilar EV — ${form.clienteNome || "proposta"}.svg` });
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(url), 4000);
+        }}>
+          <FileText className="inline-block mr-1 h-4 w-4" />Diagrama unifilar
+        </button>
         <button className="btn-link" onClick={() => router.push("/propostas")}>Ver propostas</button>
         {status && <span className="text-sm text-green-600 dark:text-green-400">{status}</span>}
       </div>

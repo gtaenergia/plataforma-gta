@@ -1,0 +1,196 @@
+/**
+ * Diagrama unifilar do carregador veicular (EV) em SVG.
+ *
+ * Segue o mesmo estilo visual dos diagramas do Quadro de Cargas
+ * (`src/lib/engenharia/quadro/diagramas.ts`): SVG puro, cores da GTA,
+ * simbologia simplificada NBR 5410.
+ */
+
+import type { SizingEV } from "./engine";
+
+export interface DiagramaEVInput {
+  /** Nome do cliente (cabeçalho). */
+  cliente: string;
+  /** Referência da proposta (ex.: "EV-SILVA-001/2026"). */
+  referencia: string;
+  /** Potência do carregador (texto, ex.: "7,4 kW"). */
+  potenciaKw: string;
+  /** Dados do dimensionamento. */
+  sizing: SizingEV;
+  /** Quantidade de pontos de recarga. */
+  qtdPontos: number;
+  /** Distância em metros. */
+  distanciaM: number;
+}
+
+const F = "Roboto, Arial, Helvetica, sans-serif";
+const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+const txt = (
+  x: number, y: number, s: string,
+  o: { size?: number; cor?: string; anchor?: "start" | "middle" | "end"; peso?: number } = {},
+) =>
+  `<text x="${x}" y="${y}" font-family="${F}" font-size="${o.size ?? 9}" fill="${o.cor ?? "#1F2937"}" text-anchor="${o.anchor ?? "middle"}"${o.peso ? ` font-weight="${o.peso}"` : ""}>${esc(s)}</text>`;
+
+const nf = (v: number, d = 1) =>
+  (Number.isFinite(v) ? v : 0).toLocaleString("pt-BR", { minimumFractionDigits: d, maximumFractionDigits: d });
+
+const secFmt = (v: number) => v.toLocaleString("pt-BR", { maximumFractionDigits: 1 });
+
+function simboloDisjuntor(cx: number, y: number, label: string, sublabel: string): string {
+  return [
+    `<rect x="${cx - 24}" y="${y}" width="48" height="28" rx="3" fill="#FFFFFF" stroke="#1A2F4A" stroke-width="1.4"/>`,
+    `<line x1="${cx - 12}" y1="${y + 22}" x2="${cx + 10}" y2="${y + 6}" stroke="#1A2F4A" stroke-width="1.8"/>`,
+    txt(cx + 30, y + 12, label, { size: 9, anchor: "start", peso: 600 }),
+    txt(cx + 30, y + 24, sublabel, { size: 7.5, anchor: "start", cor: "#64748B" }),
+  ].join("");
+}
+
+function simboloDR(cx: number, y: number, label: string, sublabel: string): string {
+  return [
+    `<rect x="${cx - 24}" y="${y}" width="48" height="28" rx="3" fill="#FFFFFF" stroke="#1A2F4A" stroke-width="1.4"/>`,
+    `<line x1="${cx - 12}" y1="${y + 22}" x2="${cx + 10}" y2="${y + 6}" stroke="#1A2F4A" stroke-width="1.8"/>`,
+    `<circle cx="${cx + 14}" cy="${y + 14}" r="5" fill="none" stroke="#1A2F4A" stroke-width="1"/>`,
+    txt(cx + 30, y + 12, label, { size: 9, anchor: "start", peso: 600 }),
+    txt(cx + 30, y + 24, sublabel, { size: 7.5, anchor: "start", cor: "#64748B" }),
+  ].join("");
+}
+
+function simboloDPS(cx: number, y: number, label: string): string {
+  return [
+    `<rect x="${cx - 20}" y="${y}" width="40" height="24" rx="3" fill="#FFFFFF" stroke="#1A2F4A" stroke-width="1.2"/>`,
+    `<path d="M${cx - 6} ${y + 6} L${cx + 2} ${y + 12} L${cx - 6} ${y + 18}" fill="none" stroke="#F26522" stroke-width="1.6"/>`,
+    txt(cx + 26, y + 15, label, { size: 8, anchor: "start", cor: "#475569" }),
+  ].join("");
+}
+
+function simboloAterramento(cx: number, y: number): string {
+  return [
+    `<line x1="${cx}" y1="${y}" x2="${cx}" y2="${y + 12}" stroke="#1A2F4A" stroke-width="1.6"/>`,
+    `<line x1="${cx - 14}" y1="${y + 12}" x2="${cx + 14}" y2="${y + 12}" stroke="#1A2F4A" stroke-width="2"/>`,
+    `<line x1="${cx - 9}" y1="${y + 17}" x2="${cx + 9}" y2="${y + 17}" stroke="#1A2F4A" stroke-width="1.6"/>`,
+    `<line x1="${cx - 5}" y1="${y + 22}" x2="${cx + 5}" y2="${y + 22}" stroke="#1A2F4A" stroke-width="1.2"/>`,
+  ].join("");
+}
+
+function caixaCarga(cx: number, y: number, linhas: string[]): string {
+  const w = 150;
+  const h = 16 + linhas.length * 14;
+  return [
+    `<rect x="${cx - w / 2}" y="${y}" width="${w}" height="${h}" rx="6" fill="#FFFFFF" stroke="#1A2F4A" stroke-width="1.4"/>`,
+    ...linhas.map((l, i) =>
+      txt(cx, y + 14 + i * 14, l, { size: i === 0 ? 9 : 8, peso: i === 0 ? 700 : 400, cor: i === 0 ? "#1A2F4A" : "#475569" }),
+    ),
+  ].join("");
+}
+
+export function svgUnifilarEV(d: DiagramaEVInput): { svg: string; largura: number; altura: number } {
+  const s = d.sizing;
+  const mono = s.tensao <= 220;
+  const pontos = Math.max(1, d.qtdPontos);
+  const partes: string[] = [];
+
+  const COL = 200;
+  const largura = Math.max(640, pontos * COL + 240);
+  const altura = 720;
+  const cx0 = largura / 2;
+
+  // Cabeçalho
+  partes.push(`<rect x="0" y="0" width="${largura}" height="60" fill="#1A2F4A"/>`);
+  partes.push(txt(30, 24, "DIAGRAMA UNIFILAR — CARREGADOR VEICULAR (EV)", { size: 13, cor: "#FFFFFF", peso: 700, anchor: "start" }));
+  partes.push(txt(30, 44, `${d.cliente} — ${d.referencia}`, { size: 10, cor: "#C9D3E6", anchor: "start" }));
+  partes.push(txt(largura - 30, 24, `${d.potenciaKw.replace(".", ",")} kW · ${mono ? "Monofásico 220 V" : "Trifásico 380 V"}`, { size: 10, cor: "#FFFFFF", peso: 600, anchor: "end" }));
+  partes.push(txt(largura - 30, 44, `${pontos} ponto${pontos > 1 ? "s" : ""} · ${nf(d.distanciaM, 0)} m`, { size: 9, cor: "#C9D3E6", anchor: "end" }));
+
+  // Origem (rede / QD geral)
+  const yOrigem = 90;
+  partes.push(`<rect x="${cx0 - 100}" y="${yOrigem}" width="200" height="40" rx="6" fill="#1A2F4A"/>`);
+  partes.push(txt(cx0, yOrigem + 17, "REDE / QUADRO GERAL", { size: 10, cor: "#FFFFFF", peso: 700 }));
+  partes.push(txt(cx0, yOrigem + 33, `${mono ? "Fase + Neutro" : "3 Fases + Neutro"} · ${s.tensao} V`, { size: 8.5, cor: "#C9D3E6" }));
+
+  // Linha vertical da origem ao barramento
+  const yBarramento = 150;
+  partes.push(`<line x1="${cx0}" y1="${yOrigem + 40}" x2="${cx0}" y2="${yBarramento}" stroke="#1A2F4A" stroke-width="2"/>`);
+
+  // Barramento de alimentação
+  const barLargura = Math.max(300, pontos * COL + 60);
+  const barX0 = cx0 - barLargura / 2;
+  const barX1 = cx0 + barLargura / 2;
+  partes.push(`<line x1="${barX0}" y1="${yBarramento}" x2="${barX1}" y2="${yBarramento}" stroke="#F26522" stroke-width="4"/>`);
+  partes.push(txt(barX1 + 10, yBarramento + 4, "Barramento", { size: 8, anchor: "start", cor: "#F26522", peso: 600 }));
+
+  // Circuitos terminais (1 por ponto de recarga)
+  const centros: number[] = [];
+  for (let i = 0; i < pontos; i++) {
+    centros.push(pontos === 1 ? cx0 : barX0 + 40 + ((barX1 - barX0 - 80) * i) / Math.max(1, pontos - 1));
+  }
+
+  for (let i = 0; i < pontos; i++) {
+    const cx = centros[i];
+    const tagPonto = pontos > 1 ? ` (Ponto ${i + 1})` : "";
+
+    // Linha do barramento ao disjuntor
+    let y = yBarramento;
+    partes.push(`<line x1="${cx}" y1="${y}" x2="${cx}" y2="${y + 20}" stroke="#1A2F4A" stroke-width="1.6"/>`);
+    y += 20;
+
+    // Disjuntor
+    partes.push(simboloDisjuntor(cx, y, `${s.disjuntorA} A · ${s.polos}P`, `Curva C${tagPonto}`));
+    y += 28;
+    partes.push(`<line x1="${cx}" y1="${y}" x2="${cx}" y2="${y + 20}" stroke="#1A2F4A" stroke-width="1.6"/>`);
+    y += 20;
+
+    // DR
+    const drLabel = `DR Tipo ${s.drTipo} · ${s.disjuntorA} A`;
+    const drSub = `30 mA · ${s.polos}P (NBR 17019)`;
+    partes.push(simboloDR(cx, y, drLabel, drSub));
+    y += 28;
+    partes.push(`<line x1="${cx}" y1="${y}" x2="${cx}" y2="${y + 20}" stroke="#1A2F4A" stroke-width="1.6"/>`);
+    y += 20;
+
+    // DPS (ramificação lateral)
+    const dpsX = cx + 90;
+    partes.push(`<line x1="${cx}" y1="${y}" x2="${dpsX - 20}" y2="${y}" stroke="#1A2F4A" stroke-width="1.2"/>`);
+    partes.push(simboloDPS(dpsX, y - 12, `${s.nDps} × Classe II`));
+    // Aterramento do DPS
+    partes.push(simboloAterramento(dpsX, y + 12));
+
+    // Condutor (trecho vertical com indicações)
+    partes.push(`<line x1="${cx}" y1="${y}" x2="${cx}" y2="${y + 100}" stroke="#1A2F4A" stroke-width="1.6"/>`);
+    const condutorLabel = `${s.nCondutores} × ${secFmt(s.secaoMm2)} mm² HEPR`;
+    const eletrodutoLabel = `Eletroduto ${s.eletroduto}`;
+    partes.push(txt(cx - 10, y + 20, condutorLabel, { size: 8.5, anchor: "end", peso: 600 }));
+    partes.push(txt(cx - 10, y + 34, eletrodutoLabel, { size: 8, anchor: "end", cor: "#475569" }));
+    partes.push(txt(cx - 10, y + 48, `${nf(d.distanciaM, 0)} m · In ${nf(s.correnteNominal, 1)} A`, { size: 8, anchor: "end", cor: "#475569" }));
+    partes.push(txt(cx - 10, y + 62, `ΔV ${nf(s.quedaPct * 100, 2)}%`, { size: 8, anchor: "end", cor: s.quedaAcimaDoLimite ? "#C62828" : "#475569" }));
+    y += 100;
+
+    // Carga (ponto de recarga)
+    partes.push(caixaCarga(cx, y, [
+      `Ponto de recarga EV${tagPonto}`,
+      `${d.potenciaKw.replace(".", ",")} kW · ${mono ? "Monofásico" : "Trifásico"}`,
+      `Ib ${nf(s.correnteProjeto, 1)} A (In × 1,25)`,
+    ]));
+
+    // Aterramento dedicado (ao lado da carga)
+    const aterrX = cx - 90;
+    partes.push(`<line x1="${cx}" y1="${y + 50}" x2="${aterrX}" y2="${y + 50}" stroke="#1A2F4A" stroke-width="1.2" stroke-dasharray="4 3"/>`);
+    partes.push(simboloAterramento(aterrX, y + 50));
+    partes.push(txt(aterrX, y + 80, "Aterramento", { size: 7.5, cor: "#475569" }));
+    partes.push(txt(aterrX, y + 92, "dedicado", { size: 7.5, cor: "#475569" }));
+  }
+
+  // Rodapé
+  const yRodape = altura - 56;
+  partes.push(`<line x1="20" y1="${yRodape}" x2="${largura - 20}" y2="${yRodape}" stroke="#E2E8F0" stroke-width="0.8"/>`);
+  partes.push(txt(30, yRodape + 18, "NBR 5410:2004 · NBR 17019:2022 · IEC 61851 (Modo 3)", { size: 8, anchor: "start", cor: "#64748B" }));
+  partes.push(txt(30, yRodape + 32, "Diagrama esquemático — a instalação real pode exigir adaptações conforme o local.", { size: 8, anchor: "start", cor: "#64748B" }));
+  partes.push(txt(largura - 30, yRodape + 18, "GTA Energia", { size: 9, anchor: "end", cor: "#1A2F4A", peso: 700 }));
+  partes.push(txt(largura - 30, yRodape + 32, `Gerado em ${new Date().toLocaleDateString("pt-BR")}`, { size: 8, anchor: "end", cor: "#64748B" }));
+
+  return {
+    svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${largura}" height="${altura}" viewBox="0 0 ${largura} ${altura}"><rect width="${largura}" height="${altura}" fill="#FFFFFF"/>${partes.join("")}</svg>`,
+    largura,
+    altura,
+  };
+}
