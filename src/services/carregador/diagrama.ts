@@ -38,8 +38,10 @@ const secFmt = (v: number) => v.toLocaleString("pt-BR", { maximumFractionDigits:
 
 function simboloDisjuntor(cx: number, y: number, label: string, sublabel: string): string {
   return [
-    `<rect x="${cx - 24}" y="${y}" width="48" height="28" rx="3" fill="#FFFFFF" stroke="#1A2F4A" stroke-width="1.4"/>`,
-    `<line x1="${cx - 12}" y1="${y + 22}" x2="${cx + 10}" y2="${y + 6}" stroke="#1A2F4A" stroke-width="1.8"/>`,
+    `<rect x="${cx - 24}" y="${y}" width="48" height="28" rx="4" fill="#FFFFFF" stroke="#1A2F4A" stroke-width="1.2"/>`,
+    `<circle cx="${cx - 7}" cy="${y + 20}" r="2" fill="#1A2F4A"/>`,
+    `<line x1="${cx - 7}" y1="${y + 20}" x2="${cx + 8}" y2="${y + 7}" stroke="#1A2F4A" stroke-width="2" stroke-linecap="round"/>`,
+    `<line x1="${cx + 6}" y1="${y + 5}" x2="${cx + 6}" y2="${y + 11}" stroke="#1A2F4A" stroke-width="1.5" stroke-linecap="round"/>`,
     txt(cx + 30, y + 12, label, { size: 9, anchor: "start", peso: 600 }),
     txt(cx + 30, y + 24, sublabel, { size: 7.5, anchor: "start", cor: "#64748B" }),
   ].join("");
@@ -47,9 +49,11 @@ function simboloDisjuntor(cx: number, y: number, label: string, sublabel: string
 
 function simboloDR(cx: number, y: number, label: string, sublabel: string): string {
   return [
-    `<rect x="${cx - 24}" y="${y}" width="48" height="28" rx="3" fill="#FFFFFF" stroke="#1A2F4A" stroke-width="1.4"/>`,
-    `<line x1="${cx - 12}" y1="${y + 22}" x2="${cx + 10}" y2="${y + 6}" stroke="#1A2F4A" stroke-width="1.8"/>`,
-    `<circle cx="${cx + 14}" cy="${y + 14}" r="5" fill="none" stroke="#1A2F4A" stroke-width="1"/>`,
+    `<rect x="${cx - 24}" y="${y}" width="48" height="28" rx="4" fill="#FFFFFF" stroke="#1A2F4A" stroke-width="1.2"/>`,
+    `<circle cx="${cx - 7}" cy="${y + 20}" r="2" fill="#1A2F4A"/>`,
+    `<line x1="${cx - 7}" y1="${y + 20}" x2="${cx + 8}" y2="${y + 7}" stroke="#1A2F4A" stroke-width="2" stroke-linecap="round"/>`,
+    `<line x1="${cx + 6}" y1="${y + 5}" x2="${cx + 6}" y2="${y + 11}" stroke="#1A2F4A" stroke-width="1.5" stroke-linecap="round"/>`,
+    `<circle cx="${cx + 16}" cy="${y + 14}" r="6" fill="none" stroke="#5B4FCF" stroke-width="1.4"/>`,
     txt(cx + 30, y + 12, label, { size: 9, anchor: "start", peso: 600 }),
     txt(cx + 30, y + 24, sublabel, { size: 7.5, anchor: "start", cor: "#64748B" }),
   ].join("");
@@ -57,18 +61,18 @@ function simboloDR(cx: number, y: number, label: string, sublabel: string): stri
 
 function simboloDPS(cx: number, y: number, label: string): string {
   return [
-    `<rect x="${cx - 20}" y="${y}" width="40" height="24" rx="3" fill="#FFFFFF" stroke="#1A2F4A" stroke-width="1.2"/>`,
-    `<path d="M${cx - 6} ${y + 6} L${cx + 2} ${y + 12} L${cx - 6} ${y + 18}" fill="none" stroke="#F26522" stroke-width="1.6"/>`,
+    `<rect x="${cx - 20}" y="${y}" width="40" height="24" rx="4" fill="#FFFFFF" stroke="#1A2F4A" stroke-width="1.2"/>`,
+    `<path d="M${cx - 4} ${y + 4} L${cx + 3} ${y + 10} L${cx - 3} ${y + 13} L${cx + 4} ${y + 19}" fill="none" stroke="#F26522" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`,
     txt(cx + 26, y + 15, label, { size: 8, anchor: "start", cor: "#475569" }),
   ].join("");
 }
 
 function simboloAterramento(cx: number, y: number): string {
   return [
-    `<line x1="${cx}" y1="${y}" x2="${cx}" y2="${y + 12}" stroke="#1A2F4A" stroke-width="1.6"/>`,
-    `<line x1="${cx - 14}" y1="${y + 12}" x2="${cx + 14}" y2="${y + 12}" stroke="#1A2F4A" stroke-width="2"/>`,
-    `<line x1="${cx - 9}" y1="${y + 17}" x2="${cx + 9}" y2="${y + 17}" stroke="#1A2F4A" stroke-width="1.6"/>`,
-    `<line x1="${cx - 5}" y1="${y + 22}" x2="${cx + 5}" y2="${y + 22}" stroke="#1A2F4A" stroke-width="1.2"/>`,
+    `<line x1="${cx}" y1="${y}" x2="${cx}" y2="${y + 10}" stroke="#1A2F4A" stroke-width="1.8"/>`,
+    `<line x1="${cx - 14}" y1="${y + 10}" x2="${cx + 14}" y2="${y + 10}" stroke="#1A2F4A" stroke-width="2.2"/>`,
+    `<line x1="${cx - 9}" y1="${y + 16}" x2="${cx + 9}" y2="${y + 16}" stroke="#1A2F4A" stroke-width="1.8"/>`,
+    `<line x1="${cx - 5}" y1="${y + 22}" x2="${cx + 5}" y2="${y + 22}" stroke="#1A2F4A" stroke-width="1.4"/>`,
   ].join("");
 }
 
@@ -208,7 +212,9 @@ export function svgUnifilarEV(d: DiagramaEVInput): { svg: string; largura: numbe
     x: lx1, label: "Disjuntor",
     draw: [
       `<rect x="${lx1 - 12}" y="${legY}" width="24" height="14" rx="2" fill="#FFF" stroke="#1A2F4A" stroke-width="1"/>`,
-      `<line x1="${lx1 - 6}" y1="${legY + 11}" x2="${lx1 + 5}" y2="${legY + 3}" stroke="#1A2F4A" stroke-width="1.4"/>`,
+      `<circle cx="${lx1 - 4}" cy="${legY + 10}" r="1.3" fill="#1A2F4A"/>`,
+      `<line x1="${lx1 - 4}" y1="${legY + 10}" x2="${lx1 + 5}" y2="${legY + 4}" stroke="#1A2F4A" stroke-width="1.4" stroke-linecap="round"/>`,
+      `<line x1="${lx1 + 4}" y1="${legY + 3}" x2="${lx1 + 4}" y2="${legY + 6}" stroke="#1A2F4A" stroke-width="1" stroke-linecap="round"/>`,
     ].join(""),
   });
 
@@ -218,8 +224,10 @@ export function svgUnifilarEV(d: DiagramaEVInput): { svg: string; largura: numbe
     x: lx2, label: "Diferencial (DR)",
     draw: [
       `<rect x="${lx2 - 12}" y="${legY}" width="24" height="14" rx="2" fill="#FFF" stroke="#1A2F4A" stroke-width="1"/>`,
-      `<line x1="${lx2 - 6}" y1="${legY + 11}" x2="${lx2 + 5}" y2="${legY + 3}" stroke="#1A2F4A" stroke-width="1.4"/>`,
-      `<circle cx="${lx2 + 7}" cy="${legY + 7}" r="3" fill="none" stroke="#1A2F4A" stroke-width="0.8"/>`,
+      `<circle cx="${lx2 - 4}" cy="${legY + 10}" r="1.3" fill="#1A2F4A"/>`,
+      `<line x1="${lx2 - 4}" y1="${legY + 10}" x2="${lx2 + 5}" y2="${legY + 4}" stroke="#1A2F4A" stroke-width="1.4" stroke-linecap="round"/>`,
+      `<line x1="${lx2 + 4}" y1="${legY + 3}" x2="${lx2 + 4}" y2="${legY + 6}" stroke="#1A2F4A" stroke-width="1" stroke-linecap="round"/>`,
+      `<circle cx="${lx2 + 8}" cy="${legY + 7}" r="3.5" fill="none" stroke="#5B4FCF" stroke-width="1"/>`,
     ].join(""),
   });
 
@@ -229,7 +237,7 @@ export function svgUnifilarEV(d: DiagramaEVInput): { svg: string; largura: numbe
     x: lx3, label: "DPS",
     draw: [
       `<rect x="${lx3 - 12}" y="${legY}" width="24" height="14" rx="2" fill="#FFF" stroke="#1A2F4A" stroke-width="1"/>`,
-      `<path d="M${lx3 - 4} ${legY + 3} L${lx3} ${legY + 7} L${lx3 - 4} ${legY + 11}" fill="none" stroke="#F26522" stroke-width="1.2"/>`,
+      `<path d="M${lx3 - 3} ${legY + 2} L${lx3 + 2} ${legY + 6} L${lx3 - 2} ${legY + 8} L${lx3 + 3} ${legY + 12}" fill="none" stroke="#F26522" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>`,
     ].join(""),
   });
 
@@ -238,10 +246,10 @@ export function svgUnifilarEV(d: DiagramaEVInput): { svg: string; largura: numbe
   legItems.push({
     x: lx4, label: "Aterramento",
     draw: [
-      `<line x1="${lx4}" y1="${legY}" x2="${lx4}" y2="${legY + 6}" stroke="#1A2F4A" stroke-width="1.2"/>`,
-      `<line x1="${lx4 - 7}" y1="${legY + 6}" x2="${lx4 + 7}" y2="${legY + 6}" stroke="#1A2F4A" stroke-width="1.4"/>`,
-      `<line x1="${lx4 - 4}" y1="${legY + 9}" x2="${lx4 + 4}" y2="${legY + 9}" stroke="#1A2F4A" stroke-width="1"/>`,
-      `<line x1="${lx4 - 2}" y1="${legY + 12}" x2="${lx4 + 2}" y2="${legY + 12}" stroke="#1A2F4A" stroke-width="0.8"/>`,
+      `<line x1="${lx4}" y1="${legY}" x2="${lx4}" y2="${legY + 5}" stroke="#1A2F4A" stroke-width="1.4"/>`,
+      `<line x1="${lx4 - 7}" y1="${legY + 5}" x2="${lx4 + 7}" y2="${legY + 5}" stroke="#1A2F4A" stroke-width="1.6"/>`,
+      `<line x1="${lx4 - 4}" y1="${legY + 9}" x2="${lx4 + 4}" y2="${legY + 9}" stroke="#1A2F4A" stroke-width="1.2"/>`,
+      `<line x1="${lx4 - 2}" y1="${legY + 13}" x2="${lx4 + 2}" y2="${legY + 13}" stroke="#1A2F4A" stroke-width="0.9"/>`,
     ].join(""),
   });
 
