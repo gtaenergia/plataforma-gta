@@ -6,6 +6,8 @@ import { hashPassword, gerarSenhaProvisoria } from "@/lib/users/password";
 import { decidirMudancaDeAcesso } from "@/lib/financeiro/acesso-regras";
 import { alertarSocios } from "@/lib/financeiro/alertas";
 import { auditar, auditarSemFalhar } from "@/lib/financeiro/auditoria";
+import { getLoginLimiteStore } from "@/lib/login/store";
+import { desligarAvisosDe } from "@/lib/push/store";
 
 export const runtime = "nodejs";
 
@@ -47,6 +49,11 @@ export async function POST(req: Request, ctx: Ctx) {
 
   const senhaProvisoria = parsed.data.novaSenha?.trim() || gerarSenhaProvisoria();
   await store.setPassword(id, hashPassword(senhaProvisoria), true);
+  // A senha é outra: as tentativas erradas da anterior não podem segurar a
+  // pessoa na porta com a nova na mão.
+  await getLoginLimiteStore()
+    .limparDaConta(alvo.email)
+    .catch(() => undefined);
   if (alvo.financeiro === true) {
     await alertarSocios(
       "Financeiro: senha redefinida",
@@ -54,5 +61,6 @@ export async function POST(req: Request, ctx: Ctx) {
       [alvo.email],
     );
   }
+  await desligarAvisosDe(alvo.email); // depois do alerta, que vai também para o celular do alvo
   return NextResponse.json({ ok: true, senhaProvisoria });
 }

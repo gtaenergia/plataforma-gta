@@ -12,6 +12,7 @@ import type { InscricaoPush } from "@/lib/push/types";
 
 const enviados: { endpoint: string; corpo: string }[] = [];
 let proximoErro: { statusCode: number } | null = null;
+let semResposta = "";
 let erroDeConfiguracao: string | null = null;
 const removidos: string[] = [];
 let inscricoes: InscricaoPush[] = [];
@@ -25,6 +26,7 @@ vi.mock("web-push", () => ({
     }),
     sendNotification: vi.fn(async (sub: { endpoint: string }, corpo: string) => {
       if (proximoErro) throw proximoErro;
+      if (sub.endpoint === semResposta) await new Promise(() => undefined);
       enviados.push({ endpoint: sub.endpoint, corpo });
     }),
   },
@@ -39,6 +41,16 @@ vi.mock("@/lib/push/store", () => ({
       return true;
     },
     contarPara: async () => inscricoes.length,
+  }),
+}));
+
+let conta: { active: boolean } | null | "fora do ar" = { active: true };
+vi.mock("@/lib/users/store", () => ({
+  users: async () => ({
+    getByEmail: async () => {
+      if (conta === "fora do ar") throw new Error("banco fora");
+      return conta;
+    },
   }),
 }));
 
@@ -70,6 +82,7 @@ beforeEach(() => {
   removidos.length = 0;
   proximoErro = null;
   erroDeConfiguracao = null;
+  conta = { active: true };
   inscricoes = [inscricao("https://fcm.googleapis.com/aparelho-1")];
   process.env.VAPID_PUBLIC_KEY = "publica-de-teste";
   process.env.VAPID_PRIVATE_KEY = "privada-de-teste";
@@ -124,6 +137,38 @@ describe("enviarPush", () => {
     const { enviarPush } = await carregar();
     await enviarPush(notificacao);
     expect(removidos).toEqual([]);
+  });
+
+  it("quem saiu da empresa não recebe, salvo o alerta de que a conta foi desativada", async () => {
+    const { enviarPush } = await carregar();
+    for (const saiu of [{ active: false }, null]) {
+      conta = saiu;
+      await enviarPush(notificacao);
+    }
+    expect(enviados).toHaveLength(0);
+    await enviarPush({ ...notificacao, tipo: "financeiro_seguranca" });
+    expect(enviados).toHaveLength(1);
+    conta = "fora do ar";
+    await enviarPush(notificacao);
+    expect(enviados).toHaveLength(2);
+  });
+
+  it("um serviço que nunca responde não segura quem espera, nem os outros aparelhos", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      semResposta = "https://fcm.googleapis.com/mudo";
+      inscricoes = [inscricao(semResposta), inscricao("https://fcm.googleapis.com/celular")];
+      const { enviarPush } = await carregar();
+      const envio = enviarPush(notificacao);
+      await vi.advanceTimersByTimeAsync(10_000);
+      await expect(envio).resolves.toBeUndefined();
+      expect(enviados.map((e) => e.endpoint)).toEqual(["https://fcm.googleapis.com/celular"]);
+      expect(removidos).toEqual([]);
+    } finally {
+      semResposta = "";
+      vi.useRealTimers();
+    }
   });
 
   it("não lança quando o envio falha", async () => {

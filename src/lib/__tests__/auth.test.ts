@@ -6,6 +6,9 @@ import {
   precisaRenovar,
   maxAgeRestante,
   passwordFingerprint,
+  emitirAparelho,
+  lerAparelho,
+  APARELHO_MAX_SECONDS,
   REMEMBER_MAX_SECONDS,
 } from "../auth";
 
@@ -127,5 +130,39 @@ describe("janela deslizante e teto absoluto", () => {
     vi.useFakeTimers();
     vi.setSystemTime(Date.now() + 13 * 60 * 60 * 1000); // +13h > janela de 12h
     expect(await verifySession(token)).toBeNull();
+  });
+});
+
+describe("aparelho conhecido", () => {
+  it("vale para a conta que entrou, e só para ela", async () => {
+    const t = await emitirAparelho("Ana@GTA.com");
+    expect(await lerAparelho(t, "ana@gta.com")).toMatch(/^[\w-]{16}$/);
+    expect(await lerAparelho(t, "outra@gta.com")).toBeNull();
+    expect(await lerAparelho(undefined, "ana@gta.com")).toBeNull();
+    expect(await lerAparelho("lixo.lixo", "ana@gta.com")).toBeNull();
+  });
+
+  it("a mesma sessão renovada é sempre o mesmo aparelho", async () => {
+    // Senão, um cookie copiado renderia quantos aparelhos se quisesse, cada um
+    // com tentativas de senha novas.
+    const id = async (email: string, s?: { mx: number; pv: string }) => lerAparelho(await emitirAparelho(email, s), email);
+    const sessao = { mx: 1_800_000_000, pv: "abc" };
+    expect(await id("ana@gta.com", sessao)).toMatch(/^[\w-]{16}$/);
+    expect(await id("ana@gta.com", sessao)).toBe(await id("Ana@gta.com", sessao));
+    expect(await id("ana@gta.com", sessao)).not.toBe(await id("ana@gta.com", { ...sessao, mx: 1 }));
+    expect(await id("ana@gta.com", sessao)).not.toBe(await id("bia@gta.com", sessao));
+    expect(await id("ana@gta.com")).not.toBe(await id("ana@gta.com"));
+  });
+
+  it("vence", async () => {
+    const t = await emitirAparelho("ana@gta.com");
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.now() + (APARELHO_MAX_SECONDS + 60) * 1000);
+    expect(await lerAparelho(t, "ana@gta.com")).toBeNull();
+  });
+
+  it("não serve como sessão, nem a sessão como aparelho", async () => {
+    expect(await verifySession(await emitirAparelho(user.email))).toBeNull();
+    expect(await lerAparelho(await signSession(user), user.email)).toBeNull();
   });
 });

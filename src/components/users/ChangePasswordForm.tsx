@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 
 import { Alert } from "@/components/ui";
 import { Campo } from "@/components/Campo";
+import { restaurarAvisosDesteAparelho } from "@/lib/push/navegador";
 /**
  * Formulário de troca de senha.
  * - `requireCurrent`: pede a senha atual (troca voluntária em /conta).
@@ -40,6 +41,7 @@ export function ChangePasswordForm({
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error ?? "Falha ao alterar a senha.");
       setOk(true);
+      void restaurarAvisosDesteAparelho();
       setSenhaAtual("");
       setNovaSenha("");
       setConfirmar("");

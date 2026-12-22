@@ -200,6 +200,31 @@ const rowToUser = (r: Row): User => ({
   atualizadoEm: new Date(r.atualizado_em).toISOString(),
 });
 
+/**
+ * UPDATE só com os campos que vieram no patch.
+ *
+ * Antes a linha inteira era lida, mesclada e regravada: salvar a foto de perfil
+ * no mesmo instante em que o administrador desativava a conta (ou tirava o
+ * Financeiro) devolvia o acesso com os valores lidos antes.
+ *
+ * Os nomes de coluna são fixos aqui; do patch só saem valores, por parâmetro.
+ */
+export function sqlDeAtualizacao(id: string, patch: UserPatch, agora: string): { sql: string; valores: unknown[] } {
+  const campos: [coluna: string, valor: unknown][] = [["atualizado_em", agora]];
+  if (patch.name !== undefined) campos.push(["name", patch.name]);
+  if (patch.role !== undefined) campos.push(["role", patch.role]);
+  if (patch.active !== undefined) campos.push(["active", patch.active]);
+  if (patch.comercial !== undefined) campos.push(["comercial", patch.comercial]);
+  if (patch.financeiro !== undefined) campos.push(["financeiro", patch.financeiro]);
+  if (patch.avatarUrl !== undefined) campos.push(["avatar_url", patch.avatarUrl]);
+  // null limpa o cargo; ausente não altera.
+  if (patch.cargoId !== undefined) campos.push(["cargo_id", patch.cargoId]);
+  return {
+    sql: `UPDATE users SET ${campos.map(([c], i) => `${c} = $${i + 2}`).join(", ")} WHERE id = $1 RETURNING *`,
+    valores: [id, ...campos.map(([, v]) => v)],
+  };
+}
+
 class PostgresUserStore implements UserStore {
   private pool: VercelPool;
   private ready: Promise<void> | null = null;
@@ -238,7 +263,13 @@ class PostgresUserStore implements UserStore {
             )
           `,
         )
-        .then(() => undefined);
+        .then(() => undefined)
+        // Falha passageira do banco na partida não pode ficar guardada: o login
+        // desta instância só voltaria quando ela fosse reciclada.
+        .catch((e) => {
+          this.ready = null;
+          throw e;
+        });
     }
     return this.ready;
   }
@@ -297,18 +328,9 @@ class PostgresUserStore implements UserStore {
   }
   async update(id: string, patch: UserPatch) {
     await this.ensureSchema();
-    const cur = await this.getById(id);
-    if (!cur) return null;
-    const merged = { ...cur, ...patch };
-    const cargoId = merged.cargoId ?? null; // null (limpar) -> sem cargo
-    const atualizadoEm = new Date().toISOString();
-    await this.pool.sql`
-      UPDATE users SET name = ${merged.name}, role = ${merged.role}, cargo_id = ${cargoId},
-        comercial = ${merged.comercial ?? false}, financeiro = ${merged.financeiro ?? false}, active = ${merged.active}, avatar_url = ${merged.avatarUrl ?? null},
-        atualizado_em = ${atualizadoEm}
-      WHERE id = ${id}
-    `;
-    return { ...cur, ...patch, cargoId: cargoId ?? undefined, atualizadoEm };
+    const { sql, valores } = sqlDeAtualizacao(id, patch, new Date().toISOString());
+    const { rows } = await this.pool.query<Row>(sql, valores);
+    return rows[0] ? rowToUser(rows[0]) : null;
   }
   async setPassword(id: string, passwordHash: string, mustChangePassword: boolean) {
     await this.ensureSchema();
@@ -352,12 +374,16 @@ function getUserStore(): UserStore {
 }
 
 /** Usuários iniciais a partir de APP_USERS (viram admin). Sem depender de auth.ts. */
-function seedSource(): { email: string; name: string; password: string }[] {
+function seedSource(): { email: string; name: string; password: string; trocar?: boolean }[] {
   const raw = process.env.APP_USERS;
   if (raw) {
     try {
       const parsed = JSON.parse(raw) as { email: string; name?: string; password: string }[];
-      if (Array.isArray(parsed)) return parsed.map((u) => ({ email: u.email, name: u.name ?? u.email, password: u.password }));
+      if (Array.isArray(parsed)) {
+        // A senha está em texto puro numa variável de ambiente: vale só para o
+        // primeiro acesso.
+        return parsed.map((u) => ({ email: u.email, name: u.name ?? u.email, password: u.password, trocar: true }));
+      }
     } catch {
       // ignora JSON inválido
     }
@@ -377,7 +403,7 @@ async function seed(store: UserStore): Promise<void> {
         name: s.name,
         passwordHash: hashPassword(s.password),
         role: "admin",
-        mustChangePassword: false,
+        mustChangePassword: s.trocar === true,
         active: true,
       });
     } catch {
@@ -389,7 +415,12 @@ async function seed(store: UserStore): Promise<void> {
 /** Acessa o store garantindo a semeadura inicial (idempotente). */
 export async function users(): Promise<UserStore> {
   const store = getUserStore();
-  if (!g.__gtaUserSeed) g.__gtaUserSeed = seed(store);
+  if (!g.__gtaUserSeed) {
+    g.__gtaUserSeed = seed(store).catch((e) => {
+      g.__gtaUserSeed = undefined; // a próxima chamada tenta de novo
+      throw e;
+    });
+  }
   await g.__gtaUserSeed;
   return store;
 }

@@ -11,6 +11,7 @@ import { ItemInstalarAplicativo, JanelaInstalarAplicativo } from "./pwa/Instalar
 import type { PlataformaInstalavel } from "@/lib/pwa/instalacao";
 import { LINKS_DO_MENU_DO_USUARIO } from "@/lib/produtos/menu-do-usuario";
 import { itemAtivo, produtoDaRota, produtosVisiveis } from "@/lib/produtos/registry";
+import { pausarAvisosDesteAparelho } from "@/lib/push/navegador";
 
 /**
  * `avatarUrl` chega por prop, e não por fetch. A versão anterior buscava
@@ -77,6 +78,7 @@ export function AppHeaderCliente({
   }
 
   async function logout() {
+    await pausarAvisosDesteAparelho(); // antes: precisa da sessão
     await fetch("/api/logout", { method: "POST" });
     // A conversa com o assistente fica só nesta aba, e sai junto com a sessão.
     try {

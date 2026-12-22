@@ -17,6 +17,14 @@ export async function requireApi(): Promise<Guard> {
   return { me };
 }
 
+/** Só administrador. Para o que nenhuma permissão de cargo delega. */
+export async function requireAdminApi(): Promise<Guard> {
+  const me = await getCurrentUser();
+  if (!me) return { error: NextResponse.json({ error: "Não autenticado." }, { status: 401 }) };
+  if (me.role !== "admin") return { error: NextResponse.json({ error: "Acesso restrito a administradores." }, { status: 403 }) };
+  return { me };
+}
+
 export async function requirePermissaoApi(chave: PermissaoKey): Promise<Guard> {
   const me = await getCurrentUser();
   if (!me) return { error: NextResponse.json({ error: "Não autenticado." }, { status: 401 }) };

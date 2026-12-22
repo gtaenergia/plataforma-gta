@@ -108,6 +108,17 @@ describe("quem pode mexer na porta do Financeiro", () => {
     expect(decidirMudancaDeAcesso(tito, todos, gabriel, "revogar")).toEqual({ ok: true });
   });
 
+  it("nunca fica sem um administrador com acesso, que é quem administra a porta", () => {
+    expect(decidirMudancaDeAcesso(tito, todos, tito, "revogar").ok).toBe(false);
+    const outro = u("outro", { role: "admin", financeiro: true });
+    expect(decidirMudancaDeAcesso(tito, [...todos, outro], tito, "revogar")).toEqual({ ok: true });
+  });
+
+  it("administrador sem acesso não tira a administração dos sócios", () => {
+    expect(decidirMudancaDeAcesso(adminTi, todos, tito, "rebaixar").ok).toBe(false);
+    expect(decidirMudancaDeAcesso(tito, todos, tito, "rebaixar")).toEqual({ ok: true });
+  });
+
   it("membro comum não mexe em nada", () => {
     expect(decidirMudancaDeAcesso(gabriel, todos, u("matheus"), "conceder").ok).toBe(false);
   });

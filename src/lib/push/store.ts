@@ -15,9 +15,9 @@ import { getDbUrl } from "../tasks/postgres-store";
  */
 
 export interface PushStore {
-  /** Inscrições de uma pessoa — todos os aparelhos dela. */
+  /** Aparelhos que recebem os avisos da pessoa (os pausados ficam de fora). */
   listPara(email: string): Promise<InscricaoPush[]>;
-  /** Cria ou atualiza pelo endpoint. */
+  /** Cria ou atualiza pelo endpoint, já recebendo avisos. */
   salvar(data: NovaInscricao): Promise<void>;
   /**
    * Remove um aparelho SEM conferir o dono. Só para a limpeza automática de
@@ -27,6 +27,20 @@ export interface PushStore {
   remover(endpoint: string): Promise<boolean>;
   /** Remove só se a inscrição pertencer a esta pessoa. É o caminho da API. */
   removerDoDono(endpoint: string, email: string): Promise<boolean>;
+  /** Suspende os avisos num aparelho, se ele for desta pessoa. */
+  pausar(endpoint: string, email: string): Promise<void>;
+  /**
+   * Retoma os avisos num aparelho, se ele for desta pessoa (true). Se for de
+   * outra, SUSPENDE: ela deixou a sessão vencer sem sair, e os avisos dela
+   * continuariam aparecendo para quem acabou de entrar.
+   */
+  retomar(endpoint: string, email: string): Promise<boolean>;
+  /** Suspende todos os aparelhos da pessoa: senha trocada ou conta desativada. */
+  pausarTodasDe(email: string): Promise<void>;
+  /** Apaga todos os aparelhos da pessoa: conta excluída. */
+  removerTodasDe(email: string): Promise<void>;
+  /** Deixa só os `maximo` aparelhos mais recentes da pessoa; saem primeiro os pausados. */
+  podar(email: string, maximo: number): Promise<void>;
   /** Quantos aparelhos a pessoa tem ativos — alimenta o interruptor em /conta. */
   contarPara(email: string): Promise<number>;
 }
@@ -35,7 +49,7 @@ const norm = (email: string) => email.trim().toLowerCase();
 
 // ------------------------------------------------------------- JSON (dev)
 
-class JsonPushStore implements PushStore {
+export class JsonPushStore implements PushStore {
   private queue: Promise<unknown> = Promise.resolve();
   constructor(private file: string) {}
 
@@ -65,7 +79,7 @@ class JsonPushStore implements PushStore {
 
   async listPara(email: string) {
     const alvo = norm(email);
-    return this.readAll().filter((i) => norm(i.email) === alvo);
+    return this.readAll().filter((i) => norm(i.email) === alvo && !i.pausada);
   }
   async salvar(data: NovaInscricao) {
     await this.mutate((items) => {
@@ -86,6 +100,46 @@ class JsonPushStore implements PushStore {
       return { items: next, result: next.length !== items.length };
     });
   }
+  async pausar(endpoint: string, email: string) {
+    const alvo = norm(email);
+    await this.mutate((items) => ({
+      items: items.map((i) => (i.endpoint === endpoint && norm(i.email) === alvo ? { ...i, pausada: true } : i)),
+      result: undefined,
+    }));
+  }
+  async retomar(endpoint: string, email: string) {
+    const alvo = norm(email);
+    return this.mutate((items) => {
+      const i = items.find((x) => x.endpoint === endpoint);
+      const minha = !!i && norm(i.email) === alvo;
+      if (i) {
+        i.pausada = !minha;
+        if (minha) i.criadoEm = new Date().toISOString();
+      }
+      return { items, result: minha };
+    });
+  }
+  async pausarTodasDe(email: string) {
+    const alvo = norm(email);
+    await this.mutate((items) => ({ items: items.map((i) => (norm(i.email) === alvo ? { ...i, pausada: true } : i)), result: undefined }));
+  }
+  async podar(email: string, maximo: number) {
+    const alvo = norm(email);
+    await this.mutate((items) => {
+      const saem = new Set(
+        items
+          .filter((i) => norm(i.email) === alvo)
+          .sort((a, b) => Number(a.pausada ?? false) - Number(b.pausada ?? false) || b.criadoEm.localeCompare(a.criadoEm))
+          .slice(maximo)
+          .map((i) => i.endpoint),
+      );
+      return { items: items.filter((i) => !saem.has(i.endpoint)), result: undefined };
+    });
+  }
+  async removerTodasDe(email: string) {
+    const alvo = norm(email);
+    await this.mutate((items) => ({ items: items.filter((i) => norm(i.email) !== alvo), result: undefined }));
+  }
   async contarPara(email: string) {
     return (await this.listPara(email)).length;
   }
@@ -100,6 +154,7 @@ interface Row {
   email: string;
   aparelho: string;
   criado_em: string;
+  pausada: boolean;
 }
 const rowTo = (r: Row): InscricaoPush => ({
   endpoint: r.endpoint,
@@ -108,7 +163,23 @@ const rowTo = (r: Row): InscricaoPush => ({
   email: r.email,
   aparelho: r.aparelho ?? "",
   criadoEm: new Date(r.criado_em).toISOString(),
+  pausada: r.pausada === true,
 });
+
+/** $1 endereço do aparelho · $2 e-mail de quem está na sessão · $3 agora. */
+const SQL_RETOMAR = `
+  UPDATE push_subscriptions SET
+    pausada = (lower(email) <> $2),
+    criado_em = CASE WHEN lower(email) = $2 THEN $3::timestamptz ELSE criado_em END
+  WHERE endpoint = $1
+  RETURNING lower(email) = $2 AS minha`;
+
+/** $1 e-mail · $2 quantos ficam. */
+export const SQL_PODAR = `
+  DELETE FROM push_subscriptions WHERE endpoint IN (
+    SELECT endpoint FROM push_subscriptions WHERE lower(email) = $1
+    ORDER BY pausada, criado_em DESC OFFSET $2::int
+  )`;
 
 class PostgresPushStore implements PushStore {
   private pool: VercelPool;
@@ -129,6 +200,7 @@ class PostgresPushStore implements PushStore {
         )
       `
         .then(() => this.pool.sql`CREATE INDEX IF NOT EXISTS push_subscriptions_email_idx ON push_subscriptions (lower(email))`)
+        .then(() => this.pool.sql`ALTER TABLE push_subscriptions ADD COLUMN IF NOT EXISTS pausada boolean NOT NULL DEFAULT false`)
         .then(() => undefined)
         // Blip transitório no cold start não pode virar rejeição cacheada para sempre.
         .catch((e) => {
@@ -141,7 +213,7 @@ class PostgresPushStore implements PushStore {
   async listPara(email: string) {
     await this.ensureSchema();
     const { rows } = await this.pool.sql<Row>`
-      SELECT * FROM push_subscriptions WHERE lower(email) = ${norm(email)}
+      SELECT * FROM push_subscriptions WHERE lower(email) = ${norm(email)} AND NOT pausada
     `;
     return rows.map(rowTo);
   }
@@ -156,7 +228,9 @@ class PostgresPushStore implements PushStore {
         p256dh = EXCLUDED.p256dh,
         auth = EXCLUDED.auth,
         email = EXCLUDED.email,
-        aparelho = EXCLUDED.aparelho
+        aparelho = EXCLUDED.aparelho,
+        criado_em = EXCLUDED.criado_em,
+        pausada = false
     `;
   }
   async remover(endpoint: string) {
@@ -171,10 +245,31 @@ class PostgresPushStore implements PushStore {
     `;
     return (rowCount ?? 0) > 0;
   }
+  async pausar(endpoint: string, email: string) {
+    await this.ensureSchema();
+    await this.pool.sql`UPDATE push_subscriptions SET pausada = true WHERE endpoint = ${endpoint} AND lower(email) = ${norm(email)}`;
+  }
+  async retomar(endpoint: string, email: string) {
+    await this.ensureSchema();
+    const { rows } = await this.pool.query<{ minha: boolean }>(SQL_RETOMAR, [endpoint, norm(email), new Date().toISOString()]);
+    return rows[0]?.minha === true;
+  }
+  async pausarTodasDe(email: string) {
+    await this.ensureSchema();
+    await this.pool.sql`UPDATE push_subscriptions SET pausada = true WHERE lower(email) = ${norm(email)}`;
+  }
+  async podar(email: string, maximo: number) {
+    await this.ensureSchema();
+    await this.pool.query(SQL_PODAR, [norm(email), maximo]);
+  }
+  async removerTodasDe(email: string) {
+    await this.ensureSchema();
+    await this.pool.sql`DELETE FROM push_subscriptions WHERE lower(email) = ${norm(email)}`;
+  }
   async contarPara(email: string) {
     await this.ensureSchema();
     const { rows } = await this.pool.sql<{ n: number }>`
-      SELECT count(*)::int AS n FROM push_subscriptions WHERE lower(email) = ${norm(email)}
+      SELECT count(*)::int AS n FROM push_subscriptions WHERE lower(email) = ${norm(email)} AND NOT pausada
     `;
     return rows[0]?.n ?? 0;
   }
@@ -189,4 +284,26 @@ export function getPushStore(): PushStore {
       : new JsonPushStore(path.join(process.cwd(), "data", "push-subscriptions.json"));
   }
   return g.__gtaPushStore;
+}
+
+/**
+ * Suspende os avisos em todos os aparelhos da pessoa. A sessão cai com a troca
+ * da senha, mas a inscrição de push não depende dela: sem isto, um aparelho
+ * inscrito por quem não devia seguiria recebendo os avisos. Cada um volta no
+ * próximo login feito nele, com a senha nova.
+ *
+ * Chamar DEPOIS de avisar os sócios: o alerta de "senha redefinida" precisa
+ * chegar ao celular justamente de quem é o alvo.
+ */
+export async function desligarAvisosDe(email: string): Promise<void> {
+  await getPushStore()
+    .pausarTodasDe(email)
+    .catch((e) => console.error("Push: falha ao desligar os aparelhos —", e));
+}
+
+/** Conta excluída: os aparelhos saem com ela. */
+export async function apagarAvisosDe(email: string): Promise<void> {
+  await getPushStore()
+    .removerTodasDe(email)
+    .catch((e) => console.error("Push: falha ao apagar os aparelhos —", e));
 }

@@ -2,16 +2,18 @@
 const nextConfig = {
   // docxtemplater/pizzip precisam ser tratados como externos no servidor
   serverExternalPackages: ["docxtemplater", "pizzip"],
+  // Nenhuma tela usa next/image. Desligar fecha /_next/image, que fica fora do
+  // login e já teve falha grave de execução de código (GHSA-2xp9-vwfh-vxw4 e
+  // GHSA-2464-fhr4-w9xw).
+  images: { unoptimized: true },
   /**
    * Cabeçalhos de segurança.
    *
    * A Vercel já envia `Strict-Transport-Security`; o resto não vinha ninguém.
    *
-   * A CSP aqui é DELIBERADAMENTE parcial. Um `default-src`/`script-src`
-   * completo exigiria nonce em cada script embutido — inclusive o que aplica o
-   * tema antes da primeira pintura — e uma CSP mal calibrada não avisa: ela
-   * quebra a tela em silêncio no navegador de alguém. As diretivas abaixo não
-   * dependem de nonce e não têm como quebrar nada:
+   * A CSP daqui vale só para as respostas da API. A das páginas sai do
+   * middleware, porque leva um nonce por requisição (ver src/lib/csp.ts); os
+   * dois lugares não podem se sobrepor, ou o navegador aplicaria as duas.
    *
    * - `frame-ancestors 'none'` impede que a plataforma seja embutida num
    *   iframe invisível para roubar cliques em "Aprovar orçamento";
@@ -46,12 +48,17 @@ const nextConfig = {
         ],
       },
       {
-        source: "/:path*",
+        source: "/api/:path*",
         headers: [
           {
             key: "Content-Security-Policy",
             value: "frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'",
           },
+        ],
+      },
+      {
+        source: "/:path*",
+        headers: [
           // Redundante com frame-ancestors, para navegador antigo que só
           // entende este.
           { key: "X-Frame-Options", value: "DENY" },

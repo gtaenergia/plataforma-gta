@@ -2,6 +2,7 @@ import webpush from "web-push";
 import type { NovaNotificacao } from "../notificacoes/types";
 import { payloadDe } from "./politica";
 import { getPushStore } from "./store";
+import { users } from "../users/store";
 
 /**
  * Entrega das notificações push.
@@ -91,6 +92,38 @@ export function motivoPushIndisponivel(): string {
 const MORTA = new Set([404, 410]);
 
 /**
+ * Quem espera por aqui é a aprovação de um orçamento ou o aviso diário: um
+ * serviço que não responde não pode segurá-los. O `timeout` do `web-push` conta
+ * só o tempo PARADO, e um servidor que pingasse um byte por vez o driblaria;
+ * por isso o teto do envio inteiro.
+ */
+const TEMPO_LIMITE_MS = 10_000;
+
+function comTempoLimite<T>(envio: Promise<T>): Promise<T> {
+  let relogio: ReturnType<typeof setTimeout>;
+  const teto = new Promise<never>((_, recusar) => {
+    relogio = setTimeout(() => recusar(new Error("tempo esgotado")), TEMPO_LIMITE_MS);
+  });
+  return Promise.race([envio, teto]).finally(() => clearTimeout(relogio));
+}
+
+/**
+ * O celular de quem saiu da empresa não recebe mais nada: a inscrição dele pode
+ * ter ficado de antes de a desativação desligar os aparelhos.
+ *
+ * O alerta de segurança do Financeiro é exceção: ele vai de propósito para quem
+ * ACABOU de ser desativado, que é quem precisa saber.
+ */
+async function podeReceber(n: NovaNotificacao): Promise<boolean> {
+  if (n.tipo === "financeiro_seguranca") return true;
+  try {
+    return (await (await users()).getByEmail(n.paraEmail))?.active === true;
+  } catch {
+    return true; // cadastro fora do ar não pode calar os avisos
+  }
+}
+
+/**
  * Envia para todos os aparelhos do destinatário.
  *
  * Best-effort, como o `notificar()`: push é efeito colateral, e falhar em
@@ -104,19 +137,21 @@ export async function enviarPush(n: NovaNotificacao): Promise<void> {
 
     const store = getPushStore();
     const inscricoes = await store.listPara(n.paraEmail);
-    if (inscricoes.length === 0) return;
+    if (inscricoes.length === 0 || !(await podeReceber(n))) return;
 
     const corpo = JSON.stringify(payload);
     await Promise.all(
       inscricoes.map(async (i) => {
         try {
-          await webpush.sendNotification(
-            { endpoint: i.endpoint, keys: { p256dh: i.p256dh, auth: i.auth } },
-            corpo,
-            // TTL de um dia: um aviso de prazo não tem serventia na semana que
-            // vem, e o serviço de push descarta sozinho se o aparelho não
-            // voltar até lá.
-            { TTL: 60 * 60 * 24 },
+          await comTempoLimite(
+            webpush.sendNotification(
+              { endpoint: i.endpoint, keys: { p256dh: i.p256dh, auth: i.auth } },
+              corpo,
+              // TTL de um dia: um aviso de prazo não tem serventia na semana que
+              // vem, e o serviço de push descarta sozinho se o aparelho não
+              // voltar até lá.
+              { TTL: 60 * 60 * 24, timeout: TEMPO_LIMITE_MS },
+            ),
           );
         } catch (e) {
           const status = (e as { statusCode?: number })?.statusCode;

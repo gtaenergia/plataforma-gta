@@ -24,14 +24,17 @@ type Quem = Pick<User, "id" | "email" | "role" | "active" | "financeiro">;
  *   administrador pode dar o primeiro acesso.
  * - Depois disso, só quem TEM acesso mexe na porta — e a contagem inclui
  *   contas desativadas, para que desativar os sócios não reabra a instalação.
+ * - Tirar a administração de quem tem acesso também conta: com todos os sócios
+ *   rebaixados, ninguém mais poderia dar ou retirar o acesso.
  * - Nunca fica sem ninguém: não dá para tirar o acesso, desativar ou excluir a
- *   última pessoa ativa com acesso.
+ *   última pessoa ativa com acesso, nem o último administrador que o tem (só
+ *   administrador com acesso administra a porta).
  */
 export function decidirMudancaDeAcesso(
   me: Quem,
   todos: Quem[],
   alvo: Quem | null,
-  mudanca: "conceder" | "revogar" | "senha" | "desativar" | "excluir",
+  mudanca: "conceder" | "revogar" | "senha" | "desativar" | "excluir" | "rebaixar",
 ): { ok: true } | { ok: false; erro: string } {
   if (me.role !== "admin") return { ok: false, erro: "Acesso restrito a administradores." };
   const jaConfigurado = todos.some((u) => u.financeiro === true);
@@ -45,13 +48,17 @@ export function decidirMudancaDeAcesso(
   if (tira && alvo && temAcessoFinanceiro(alvo)) {
     const ativosComAcesso = todos.filter((u) => temAcessoFinanceiro(u));
     if (ativosComAcesso.length <= 1) return { ok: false, erro: "Deve haver ao menos uma pessoa ativa com acesso ao Financeiro." };
+    if (!ativosComAcesso.some((u) => u.role === "admin" && u.id !== alvo.id)) {
+      return { ok: false, erro: "Deve haver ao menos um administrador ativo com acesso ao Financeiro." };
+    }
   }
   return { ok: true };
 }
 
 /**
- * A requisição veio da própria plataforma? Barreira contra CSRF nas rotas que
- * mudam dinheiro, por cima do SameSite do cookie.
+ * A requisição veio da própria plataforma? Barreira contra CSRF, por cima do
+ * SameSite do cookie. Vale para toda rota de API que muda algo (middleware) e,
+ * de novo, dentro do Financeiro.
  *
  * Navegadores atuais mandam `Sec-Fetch-Site`; os antigos, `Origin`. Sem
  * nenhum dos dois não é navegador — e cliente que não é navegador não carrega
@@ -63,7 +70,9 @@ export function origemConfiavel(req: Pick<Request, "headers" | "url">): boolean 
   const origem = req.headers.get("origin");
   if (!origem) return true;
   try {
-    return new URL(origem).host === new URL(req.url).host;
+    // `Host` é o endereço que o navegador pediu; numa requisição vinda de outro
+    // site, ele não tem como ser trocado por quem montou a página.
+    return new URL(origem).host === (req.headers.get("host") ?? new URL(req.url).host);
   } catch {
     return false;
   }

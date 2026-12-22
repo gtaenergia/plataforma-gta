@@ -3,11 +3,11 @@ import { cookies } from "next/headers";
 import { z } from "zod";
 import { passwordFingerprint } from "@/lib/auth";
 import { requireApiFinanceiro } from "@/lib/financeiro/acesso";
-import { alertarSocios } from "@/lib/financeiro/alertas";
 import { auditarSemFalhar } from "@/lib/financeiro/auditoria";
 import { CADEADO_COOKIE, emitirCadeado, opcoesCookie } from "@/lib/financeiro/cadeado";
-import { FALHAS_LIVRES, bloqueadoAte, falhasVigentes, ipDaRequisicao, segundosRestantes } from "@/lib/login/limite";
-import { getLoginLimiteStore, type TentativaLogin } from "@/lib/login/store";
+import { registrarSenhaErrada } from "@/lib/financeiro/senha-errada";
+import { contagensDaSenhaDaConta, reservarTentativa } from "@/lib/login/freio";
+import { ipDaRequisicao } from "@/lib/login/limite";
 import { verifyPassword } from "@/lib/users/password";
 
 export const runtime = "nodejs";
@@ -36,47 +36,21 @@ export async function POST(req: Request) {
   const parsed = corpoSchema.safeParse(body);
   if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Digite sua senha." }, { status: 422 });
 
-  const freio = getLoginLimiteStore();
-  const chaves = [`fin:email:${me.email.toLowerCase()}`, `fin:ip:${ipDaRequisicao(req.headers)}`];
-  const agora = Date.now();
-  let estado = new Map<string, TentativaLogin>();
-  try {
-    estado = await freio.ler(chaves);
-  } catch {
-    /* banco do freio fora do ar: segue, a senha ainda é exigida */
-  }
-  const espera = Math.max(0, ...chaves.map((c) => segundosRestantes(estado.get(c)?.bloqueadoAteMs ?? 0, agora)));
-  if (espera > 0) {
+  const freio = await reservarTentativa(contagensDaSenhaDaConta({ email: me.email, ip: ipDaRequisicao(req.headers) }));
+  if (!freio.liberado) {
     return NextResponse.json(
-      { error: `Muitas tentativas erradas. Tente de novo em ${espera} segundo(s).` },
-      { status: 429, headers: { "Retry-After": String(espera) } },
+      { error: `Muitas tentativas erradas. Tente de novo em ${freio.espera} segundo(s).` },
+      { status: 429, headers: { "Retry-After": String(freio.espera) } },
     );
   }
 
   if (!verifyPassword(parsed.data.senha, me.passwordHash)) {
-    let falhasConta = 0;
-    await Promise.all(
-      chaves.map(async (c) => {
-        const atual = estado.get(c);
-        const vigentes = falhasVigentes(atual?.falhas ?? 0, atual?.ultimaFalhaMs ?? 0, agora) + 1;
-        if (c.startsWith("fin:email:")) falhasConta = vigentes;
-        await freio.gravar(c, { falhas: vigentes, bloqueadoAteMs: bloqueadoAte(vigentes, agora), ultimaFalhaMs: agora }).catch(() => undefined);
-      }),
-    );
-    await auditarSemFalhar(me, req, { acao: "cadeado.falha", alvo: me.email, resumo: `Senha errada (${falhasConta}ª seguida)`, antes: undefined, depois: undefined });
-    if (falhasConta === FALHAS_LIVRES + 1) {
-      await auditarSemFalhar(me, req, { acao: "cadeado.bloqueio", alvo: me.email, resumo: `${falhasConta} senhas erradas seguidas`, antes: undefined, depois: undefined });
-      await alertarSocios(
-        "Financeiro: senhas erradas em sequência",
-        `Alguém errou a senha do Financeiro ${falhasConta} vezes seguidas na conta de ${me.name || me.email}. Se não foi essa pessoa, troque a senha dela agora.`,
-        [me.email],
-      );
-    }
+    await registrarSenhaErrada(me, req, freio.falhas, "no Financeiro");
     return NextResponse.json({ error: "Senha incorreta." }, { status: 401 });
   }
 
-  await freio.limpar(chaves).catch(() => undefined);
-  const agoraSeg = Math.floor(agora / 1000);
+  await freio.acertou();
+  const agoraSeg = Math.floor(Date.now() / 1000);
   const token = { e: me.email, pv: await passwordFingerprint(me.passwordHash), ini: agoraSeg, ult: agoraSeg };
   (await cookies()).set(CADEADO_COOKIE, emitirCadeado(token), opcoesCookie(token, agoraSeg));
   await auditarSemFalhar(me, req, { acao: "cadeado.aberto", alvo: me.email, resumo: "Abriu o Financeiro com a senha", antes: undefined, depois: undefined });

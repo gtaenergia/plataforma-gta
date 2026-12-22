@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requirePermissaoApi } from "@/lib/rbac/guards";
+import { requireAdminApi } from "@/lib/rbac/guards";
 import { cargos } from "@/lib/cargos/store";
 import { atualizarCargoSchema } from "@/lib/cargos/types";
 import { users } from "@/lib/users/store";
@@ -10,7 +10,7 @@ type Ctx = { params: Promise<{ id: string }> };
 
 /** Edita nome/permissões de um cargo. */
 export async function PATCH(req: Request, ctx: Ctx) {
-  const guard = await requirePermissaoApi("cargos.administrar");
+  const guard = await requireAdminApi();
   if ("error" in guard) return guard.error;
   const { id } = await ctx.params;
 
@@ -33,7 +33,7 @@ export async function PATCH(req: Request, ctx: Ctx) {
 
 /** Remove um cargo — bloqueia se houver usuários usando-o. */
 export async function DELETE(_req: Request, ctx: Ctx) {
-  const guard = await requirePermissaoApi("cargos.administrar");
+  const guard = await requireAdminApi();
   if ("error" in guard) return guard.error;
   const { id } = await ctx.params;
 

@@ -163,4 +163,53 @@ export async function verifySession(token: string | undefined): Promise<SessionP
   }
 }
 
+// ----- aparelho conhecido ---------------------------------------------------
+
+/**
+ * Marca o navegador em que a pessoa já entrou com a senha certa.
+ *
+ * NÃO dá acesso a nada: só evita que alguém de fora tranque a conta dela. O
+ * freio do login conta também por e-mail, para segurar quem tenta de muitos
+ * IPs — e só isso deixava qualquer um bloquear um colega errando a senha dele
+ * de propósito, uma vez a cada 15 minutos. O aparelho conhecido tem contagem
+ * própria e fica fora dessa soma por e-mail; o limite do IP continua valendo.
+ */
+export const APARELHO_COOKIE = "gta_aparelho";
+export const APARELHO_MAX_SECONDS = 60 * 60 * 24 * 180; // 180 dias
+
+/** Rótulo próprio na assinatura: nunca serve como sessão, nem o contrário. */
+const ROTULO_APARELHO = "aparelho:v1:";
+
+/**
+ * `sessao`: na renovação da sessão, o id sai dela, e a mesma sessão é sempre o
+ * mesmo aparelho. Sorteado a cada vez, um cookie copiado renderia quantos
+ * aparelhos se quisesse — cada um com tentativas novas.
+ */
+export async function emitirAparelho(email: string, sessao?: Pick<SessionPayload, "mx" | "pv">): Promise<string> {
+  const id = b64url(
+    sessao
+      ? (await hmac(`${ROTULO_APARELHO}id:${email.trim().toLowerCase()}|${sessao.mx}|${sessao.pv}`)).slice(0, 12)
+      : crypto.getRandomValues(new Uint8Array(12)),
+  );
+  const dados = { e: email.trim().toLowerCase(), i: id, c: Math.floor(Date.now() / 1000) };
+  const body = b64url(new TextEncoder().encode(JSON.stringify(dados)));
+  return `${body}.${b64url(await hmac(ROTULO_APARELHO + body))}`;
+}
+
+/** Id do aparelho, se o cookie é nosso, é desta conta e não venceu. */
+export async function lerAparelho(token: string | undefined, email: string): Promise<string | null> {
+  if (!token) return null;
+  const [body, sig] = token.split(".");
+  if (!body || !sig) return null;
+  if (!timingSafeEqual(b64url(await hmac(ROTULO_APARELHO + body)), sig)) return null;
+  try {
+    const d = JSON.parse(new TextDecoder().decode(b64urlDecode(body))) as { e?: unknown; i?: unknown; c?: unknown };
+    if (typeof d.i !== "string" || typeof d.c !== "number" || d.e !== email.trim().toLowerCase()) return null;
+    if (d.c + APARELHO_MAX_SECONDS < Math.floor(Date.now() / 1000)) return null;
+    return d.i;
+  } catch {
+    return null;
+  }
+}
+
 export { SESSION_TTL_SECONDS };

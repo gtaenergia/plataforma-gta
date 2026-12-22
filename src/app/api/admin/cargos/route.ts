@@ -1,13 +1,16 @@
 import { NextResponse } from "next/server";
-import { requirePermissaoApi } from "@/lib/rbac/guards";
+import { requireAdminApi } from "@/lib/rbac/guards";
 import { cargos } from "@/lib/cargos/store";
 import { criarCargoSchema } from "@/lib/cargos/types";
 
 export const runtime = "nodejs";
 
+// Só administrador, como a tela (/admin/cargos). Quem pudesse editar cargos sem
+// ser administrador daria a si mesmo todas as outras permissões.
+
 /** Lista os cargos. */
 export async function GET() {
-  const guard = await requirePermissaoApi("cargos.administrar");
+  const guard = await requireAdminApi();
   if ("error" in guard) return guard.error;
   const store = await cargos();
   return NextResponse.json({ cargos: await store.list() });
@@ -15,7 +18,7 @@ export async function GET() {
 
 /** Cria um cargo com um conjunto de permissões. */
 export async function POST(req: Request) {
-  const guard = await requirePermissaoApi("cargos.administrar");
+  const guard = await requireAdminApi();
   if ("error" in guard) return guard.error;
 
   let body: unknown;

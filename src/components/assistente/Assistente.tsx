@@ -19,7 +19,7 @@ export async function Assistente() {
     // Um tropeço aqui não pode derrubar a página inteira: o assistente só não aparece.
     console.error("Assistente: não foi possível identificar a sessão —", e);
   }
-  if (!me || me.mustChangePassword) return null;
+  if (!me) return null;
   // `key`: outra pessoa na mesma aba começa com o painel e a conversa zerados.
   return <AssistenteChat key={me.id} chave={me.id} primeiroNome={me.name.trim().split(/\s+/)[0] ?? ""} />;
 }

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getCurrentUser } from "@/lib/session";
+import { MAX_APARELHOS, enderecoDePushValido } from "@/lib/push/endereco";
 import { motivoPushIndisponivel, pushDisponivel } from "@/lib/push/enviar";
 import { getPushStore } from "@/lib/push/store";
 
@@ -22,6 +23,7 @@ const inscricaoSchema = z.object({
 });
 
 const cancelamentoSchema = z.object({ endpoint: z.string().trim().url().max(1000) });
+const pausaSchema = cancelamentoSchema.extend({ pausar: z.boolean() });
 
 export async function GET() {
   const user = await getCurrentUser();
@@ -48,11 +50,36 @@ export async function POST(req: Request) {
 
   const parsed = inscricaoSchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: "Inscrição inválida." }, { status: 400 });
+  if (!enderecoDePushValido(parsed.data.endpoint)) {
+    console.error("Push: serviço não reconhecido —", new URL(parsed.data.endpoint).hostname);
+    return NextResponse.json({ error: "O serviço de avisos deste navegador não é reconhecido." }, { status: 400 });
+  }
 
   // O dono vem da SESSÃO, nunca do corpo: senão qualquer autenticado
   // inscreveria o próprio aparelho para receber os avisos de outra pessoa.
-  await getPushStore().salvar({ ...parsed.data, email: user.email });
+  const store = getPushStore();
+  await store.salvar({ ...parsed.data, email: user.email });
+  await store.podar(user.email, MAX_APARELHOS);
   return NextResponse.json({ ok: true });
+}
+
+/**
+ * Suspende os avisos deste aparelho (ao sair) ou os retoma (ao entrar).
+ * `ligado` é a resposta que vale para a tela: a inscrição do navegador continua
+ * existindo com o aviso suspenso, ou quando o aparelho é de outra conta.
+ */
+export async function PATCH(req: Request) {
+  const user = await getCurrentUser();
+  if (!user) return NextResponse.json({ error: "Não autenticado." }, { status: 401 });
+
+  const parsed = pausaSchema.safeParse(await req.json().catch(() => null));
+  if (!parsed.success) return NextResponse.json({ error: "Endpoint inválido." }, { status: 400 });
+  const store = getPushStore();
+  if (parsed.data.pausar) {
+    await store.pausar(parsed.data.endpoint, user.email);
+    return NextResponse.json({ ligado: false });
+  }
+  return NextResponse.json({ ligado: await store.retomar(parsed.data.endpoint, user.email) });
 }
 
 export async function DELETE(req: Request) {

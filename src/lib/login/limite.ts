@@ -14,16 +14,31 @@
  * infraestrutura, não ele. Devolver 429 na hora com `Retry-After` custa
  * quase nada e nega a tentativa do mesmo jeito.
  *
- * ## Por que contar por e-mail E por IP
+ * ## As três contagens do login
  *
- * Só por IP, um ataque distribuído passa. Só por e-mail, qualquer um tranca a
- * conta de um colega de fora (negação de serviço). Contando os dois e tomando
- * a penalidade maior, nenhum dos dois buracos fica aberto — e o teto de 15
- * minutos garante que o bloqueio sempre se desfaz sozinho.
+ * - **pessoa** (e-mail + IP, ou e-mail + aparelho conhecido): a rígida. Para
+ *   quem insiste numa conta.
+ * - **IP**: para quem testa a mesma senha em várias contas.
+ * - **e-mail, vindo de qualquer lugar**: para o ataque espalhado por muitos
+ *   IPs. Sozinha, deixaria qualquer um trancar a conta de um colega de fora —
+ *   por isso não vale para aparelho em que a pessoa já entrou (ver
+ *   `emitirAparelho` em lib/auth.ts).
+ *
+ * O teto de 15 minutos garante que o bloqueio sempre se desfaz sozinho.
  */
 
-/** Tentativas erradas toleradas antes de qualquer penalidade. */
+/** Tentativas erradas toleradas POR PESSOA antes de qualquer penalidade. */
 export const FALHAS_LIVRES = 4;
+
+/**
+ * Tolerância POR IP. Maior que a da conta porque o escritório inteiro sai para
+ * a internet com o mesmo IP: com 4, uma pessoa errando a senha trancava a
+ * entrada de todos os colegas. Quem ataca UMA conta continua parando na 5ª.
+ */
+export const FALHAS_LIVRES_IP = 20;
+
+/** Tolerância por e-mail somando todas as origens (só para aparelho desconhecido). */
+export const FALHAS_LIVRES_EMAIL = 10;
 
 /** Primeira penalidade, em segundos. Dobra a cada falha seguinte. */
 export const PENALIDADE_BASE = 30;
@@ -39,17 +54,31 @@ export const PENALIDADE_TETO = 15 * 60;
 export const JANELA_ESQUECIMENTO = 60 * 60;
 
 /** Segundos de bloqueio depois de `falhas` tentativas erradas seguidas. */
-export function penalidadeSegundos(falhas: number): number {
-  if (!Number.isFinite(falhas) || falhas <= FALHAS_LIVRES) return 0;
-  const dobras = falhas - FALHAS_LIVRES - 1;
+export function penalidadeSegundos(falhas: number, livres = FALHAS_LIVRES): number {
+  if (!Number.isFinite(falhas) || falhas <= livres) return 0;
+  const dobras = falhas - livres - 1;
   // `2 ** dobras` estoura rápido; o teto entra antes de virar Infinity.
   if (dobras > 30) return PENALIDADE_TETO;
   return Math.min(PENALIDADE_BASE * 2 ** dobras, PENALIDADE_TETO);
 }
 
 /** Instante (ms) até o qual a chave fica bloqueada. */
-export function bloqueadoAte(falhas: number, agoraMs: number): number {
-  return agoraMs + penalidadeSegundos(falhas) * 1000;
+export function bloqueadoAte(falhas: number, agoraMs: number, livres = FALHAS_LIVRES): number {
+  return agoraMs + penalidadeSegundos(falhas, livres) * 1000;
+}
+
+/**
+ * A mesma regra em forma de tabela: posição `n - 1` = penalidade da n-ésima
+ * falha; a última posição é o teto e vale para todas as seguintes. É o que o
+ * banco usa para contar e bloquear num comando só, sem repetir a conta em SQL.
+ */
+export function tabelaDePenalidades(livres = FALHAS_LIVRES): number[] {
+  const tabela: number[] = [];
+  for (let n = 1; ; n++) {
+    const p = penalidadeSegundos(n, livres);
+    tabela.push(p);
+    if (p >= PENALIDADE_TETO) return tabela;
+  }
 }
 
 /** Segundos que faltam para liberar — 0 quando já passou. */

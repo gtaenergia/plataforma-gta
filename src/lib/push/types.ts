@@ -20,10 +20,18 @@ export interface InscricaoPush {
   email: string;
   /** Só para a pessoa reconhecer o aparelho na lista ("Chrome no Android"). */
   aparelho: string;
+  /** Último registro deste aparelho (não a primeira vez). */
   criadoEm: string;
+  /**
+   * Avisos suspensos: a pessoa saiu, a senha mudou ou a conta foi desativada.
+   * Fica guardada, em vez de apagada, para voltar sozinha no próximo login — e
+   * só para a própria dona: quem entrar com outra conta no mesmo navegador não
+   * passa a receber avisos que nunca ligou.
+   */
+  pausada?: boolean;
 }
 
-export type NovaInscricao = Omit<InscricaoPush, "criadoEm">;
+export type NovaInscricao = Omit<InscricaoPush, "criadoEm" | "pausada">;
 
 /** O que o service worker recebe e transforma em notificação do sistema. */
 export interface PayloadPush {

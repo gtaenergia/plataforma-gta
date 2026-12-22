@@ -6,6 +6,7 @@ import { decidirMudancaDeAcesso, temAcessoFinanceiro } from "@/lib/financeiro/ac
 import { alertarSocios } from "@/lib/financeiro/alertas";
 import { auditar, auditarSemFalhar } from "@/lib/financeiro/auditoria";
 import { getConversasStore } from "@/lib/assistente/conversas-store";
+import { apagarAvisosDe, desligarAvisosDe } from "@/lib/push/store";
 
 export const runtime = "nodejs";
 
@@ -52,8 +53,9 @@ export async function PATCH(req: Request, ctx: Ctx) {
     }
   }
 
-  // Porta do Financeiro: dar/tirar o acesso, ou desativar/reativar quem o tem,
-  // só por quem já tem acesso (ver decidirMudancaDeAcesso).
+  // Porta do Financeiro: dar/tirar o acesso, desativar/reativar quem o tem ou
+  // tirar dele a administração, só por quem já tem acesso (ver
+  // decidirMudancaDeAcesso).
   const todos = await store.list();
   const querFin = parsed.data.financeiro;
   const mudancaFin =
@@ -65,7 +67,9 @@ export async function PATCH(req: Request, ctx: Ctx) {
         ? "desativar"
         : parsed.data.active === true && !alvo.active && alvo.financeiro === true
           ? "conceder"
-          : null;
+          : parsed.data.role === "member" && alvo.role === "admin" && alvo.financeiro === true
+            ? "rebaixar"
+            : null;
   if (mudancaFin) {
     const decisao = decidirMudancaDeAcesso(me!, todos, alvo, mudancaFin);
     if (!decisao.ok) {
@@ -74,11 +78,11 @@ export async function PATCH(req: Request, ctx: Ctx) {
     }
     // Rastro antes da mudança: sem auditoria, sem porta aberta.
     await auditar(me!, req, {
-      acao: mudancaFin === "conceder" ? "acesso.concedido" : "acesso.revogado",
+      acao: mudancaFin === "conceder" ? "acesso.concedido" : mudancaFin === "rebaixar" ? "acesso.rebaixado" : "acesso.revogado",
       alvo: alvo.email,
-      resumo: `${mudancaFin === "desativar" ? "desativou a conta de" : mudancaFin === "conceder" ? "acesso para" : "tirou o acesso de"} ${alvo.name}`,
-      antes: { financeiro: alvo.financeiro === true, active: alvo.active },
-      depois: { financeiro: querFin ?? alvo.financeiro === true, active: parsed.data.active ?? alvo.active },
+      resumo: `${{ desativar: "desativou a conta de", conceder: "acesso para", rebaixar: "tirou a administração de", revogar: "tirou o acesso de" }[mudancaFin]} ${alvo.name}`,
+      antes: { financeiro: alvo.financeiro === true, active: alvo.active, role: alvo.role },
+      depois: { financeiro: querFin ?? alvo.financeiro === true, active: parsed.data.active ?? alvo.active, role: parsed.data.role ?? alvo.role },
     });
   }
 
@@ -95,15 +99,19 @@ export async function PATCH(req: Request, ctx: Ctx) {
   if (mudancaFin) {
     const quem = me!.name || me!.email;
     await alertarSocios(
-      mudancaFin === "conceder" ? "Financeiro: novo acesso" : "Financeiro: acesso retirado",
+      mudancaFin === "conceder" ? "Financeiro: novo acesso" : mudancaFin === "rebaixar" ? "Financeiro: administração retirada" : "Financeiro: acesso retirado",
       mudancaFin === "conceder"
         ? `${quem} deu acesso ao Financeiro para ${alvo.name}.`
         : mudancaFin === "desativar"
           ? `${quem} desativou a conta de ${alvo.name}, que tinha acesso ao Financeiro.`
+          : mudancaFin === "rebaixar"
+          ? `${quem} tirou de ${alvo.name}, que tem acesso ao Financeiro, a função de administrador.`
           : `${quem} tirou o acesso de ${alvo.name} ao Financeiro.`,
       [alvo.email],
     );
   }
+  // Depois do alerta, que vai também para o celular do alvo.
+  if (parsed.data.active === false) await desligarAvisosDe(alvo.email);
   return NextResponse.json({ user: atualizado ? toPublicUser(atualizado) : null });
 }
 
@@ -138,6 +146,7 @@ export async function DELETE(req: Request, ctx: Ctx) {
   }
 
   await store.remove(id);
+  await apagarAvisosDe(alvo.email);
   // As conversas guardadas do assistente eram só dela: saem com a conta.
   await getConversasStore()
     .excluirDaPessoa(alvo.email)

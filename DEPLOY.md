@@ -74,8 +74,13 @@ Exemplo de `APP_USERS` (troque por nomes/senhas reais e fortes):
  {"email":"gabriel@gta.com","password":"TROQUE-forte-2","name":"Gabriel"}]
 ```
 
-> ⚠️ Em produção, **sem `AUTH_SECRET` e `APP_USERS` ninguém entra** — isso é
-> proposital, para não expor a senha de teste. Nunca use `gta123` em produção.
+> ⚠️ Em produção, **sem `AUTH_SECRET` ninguém entra**, e **sem `APP_USERS`
+> ninguém entra pela primeira vez** — isso é proposital, para não expor a senha
+> de teste. Nunca use `gta123` em produção.
+>
+> `APP_USERS` só serve para criar as primeiras contas, com o banco vazio. Elas
+> entram com senha provisória e definem a própria no primeiro acesso. Depois
+> disso, **apague a variável na Vercel** (passo 7): ela guarda senhas em texto.
 
 ## Passo 6 — Publicar
 
@@ -88,6 +93,9 @@ Exemplo de `APP_USERS` (troque por nomes/senhas reais e fortes):
 1. Abra a URL, faça login com um usuário do `APP_USERS`.
 2. Gere uma proposta (baixa o `.docx`) e crie uma tarefa.
 3. As tarefas agora ficam no banco (persistem entre acessos e reinícios).
+4. Com as contas criadas e as senhas trocadas, apague `APP_USERS` em **Settings →
+   Environment Variables**. Os usuários novos são criados em **Usuários**, no
+   Painel do administrador.
 
 ---
 

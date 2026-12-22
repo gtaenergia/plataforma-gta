@@ -4,6 +4,9 @@ import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 
 import { Alert, AuthShell } from "@/components/ui";
+import { destinoSeguro } from "@/lib/login/destino";
+import { restaurarAvisosDesteAparelho } from "@/lib/push/navegador";
+
 export default function LoginPage() {
   return (
     <Suspense fallback={null}>
@@ -37,8 +40,10 @@ function LoginForm() {
       if (!res.ok) {
         throw new Error(data.error ?? "Falha ao entrar.");
       }
+      if (!data.mustChangePassword) void restaurarAvisosDesteAparelho();
       // Primeiro acesso (ou senha resetada): força a definição de nova senha.
-      router.replace(data.mustChangePassword ? "/trocar-senha" : params.get("next") || "/");
+      // O `next` vem da URL: passa pelo filtro antes de virar navegação.
+      router.replace(data.mustChangePassword ? "/trocar-senha" : destinoSeguro(params.get("next")));
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao entrar.");

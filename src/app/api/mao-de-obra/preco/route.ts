@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireApi } from "@/lib/rbac/guards";
-import { temPermissao } from "@/lib/rbac/resolve";
+import { requirePermissaoApi } from "@/lib/rbac/guards";
 import { getConfigMaoDeObra } from "@/lib/mao-de-obra/config";
 import { calcularComposicao } from "@/lib/mao-de-obra/motor";
 import { linhaMaoDeObraSchema } from "@/lib/mao-de-obra/types";
@@ -12,16 +11,11 @@ export const dynamic = "force-dynamic";
 /**
  * Preço de um serviço cobrado por hora.
  *
- * O cálculo acontece AQUI, e não no navegador, por um motivo de desenho: quem
- * não tem `financeiro.ver` nunca recebe o R$/h das funções, então não teria
- * como calcular. Fazer o servidor calcular sempre deixa um caminho só — e o
- * corte da informação sensível fica sendo o que a resposta OMITE, não o que a
- * tela esconde.
- *
- * - Sem `financeiro.ver`: só o preço final. É o que a pessoa precisa para
- *   saber o que está propondo ao cliente.
- * - Com `financeiro.ver`: a composição inteira — custo, imposto, lucro, markup
- *   e o valor de cada linha.
+ * Só com `financeiro.ver`. Já houve uma resposta reduzida, só com o preço, para
+ * quem não tem a permissão — mas o preço de UMA hora de UMA função é o custo
+ * dividido por uma taxa conhecida: bastava chamar com imposto e margem zero para
+ * ler o R$/h que a rota dizia esconder. Preço por função e hora não tem como
+ * sair sem entregar o custo.
  */
 
 const corpoSchema = z.object({
@@ -32,7 +26,7 @@ const corpoSchema = z.object({
 });
 
 export async function POST(req: Request) {
-  const guard = await requireApi();
+  const guard = await requirePermissaoApi("financeiro.ver");
   if ("error" in guard) return guard.error;
 
   let body: unknown;
@@ -53,13 +47,6 @@ export async function POST(req: Request) {
 
   if (composicao.impedimento) {
     return NextResponse.json({ impedimento: composicao.impedimento, precoCent: 0 });
-  }
-
-  const podeVerFinanceiro = await temPermissao(guard.me, "financeiro.ver");
-  if (!podeVerFinanceiro) {
-    // Só o preço. Custo, imposto, lucro e markup ficam de fora da RESPOSTA —
-    // omitir na tela deixaria o dado a um F12 de distância.
-    return NextResponse.json({ precoCent: composicao.precoCent, incompleta: composicao.incompleta });
   }
 
   return NextResponse.json({

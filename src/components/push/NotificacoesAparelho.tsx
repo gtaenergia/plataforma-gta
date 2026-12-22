@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { BellRing, BellOff } from "lucide-react";
 import { Alert, Loading } from "@/components/ui";
+import { registrarInscricao, restaurarAvisosDesteAparelho } from "@/lib/push/navegador";
 
 /**
  * Liga e desliga a notificação push NESTE aparelho.
@@ -37,23 +38,6 @@ function chaveParaBytes(base64url: string): Uint8Array<ArrayBuffer> {
   const bytes = new Uint8Array(new ArrayBuffer(bin.length));
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   return bytes;
-}
-
-/** Caminho inverso: as chaves do aparelho saem como ArrayBuffer. */
-function bytesParaBase64(buffer: ArrayBuffer | null): string {
-  if (!buffer) return "";
-  const bytes = new Uint8Array(buffer);
-  let bin = "";
-  for (const b of bytes) bin += String.fromCharCode(b);
-  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-/** "Chrome no Android" — só para a pessoa reconhecer o aparelho depois. */
-function descreverAparelho(): string {
-  const ua = navigator.userAgent;
-  const navegador = /Edg\//.test(ua) ? "Edge" : /Chrome\//.test(ua) ? "Chrome" : /Firefox\//.test(ua) ? "Firefox" : /Safari\//.test(ua) ? "Safari" : "Navegador";
-  const sistema = /Android/.test(ua) ? "Android" : /iPhone|iPad|iPod/.test(ua) ? "iPhone" : /Windows/.test(ua) ? "Windows" : /Mac OS/.test(ua) ? "Mac" : "";
-  return sistema ? `${navegador} no ${sistema}` : navegador;
 }
 
 export function NotificacoesAparelho() {
@@ -95,9 +79,9 @@ export function NotificacoesAparelho() {
       setEstado("bloqueado");
       return;
     }
-    const reg = await navigator.serviceWorker.getRegistration("/sw.js");
-    const inscricao = await reg?.pushManager.getSubscription();
-    setEstado(inscricao ? "ligado" : "desligado");
+    // Quem responde é o servidor: o navegador pode ter inscrição com o aviso
+    // suspenso, ou ligada por outra conta neste mesmo aparelho.
+    setEstado((await restaurarAvisosDesteAparelho({ insistir: false })) ? "ligado" : "desligado");
   }, []);
 
   useEffect(() => {
@@ -122,16 +106,7 @@ export function NotificacoesAparelho() {
         userVisibleOnly: true,
         applicationServerKey: chaveParaBytes(chave),
       });
-      const r = await fetch("/api/push", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          endpoint: inscricao.endpoint,
-          p256dh: bytesParaBase64(inscricao.getKey("p256dh")),
-          auth: bytesParaBase64(inscricao.getKey("auth")),
-          aparelho: descreverAparelho(),
-        }),
-      });
+      const r = await registrarInscricao(inscricao);
       if (!r.ok) {
         // Inscrição que o servidor não guardou é inscrição que nunca receberá
         // nada — desfaz para não deixar o aparelho achando que está ligado.

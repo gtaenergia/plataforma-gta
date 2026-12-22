@@ -53,7 +53,13 @@ export const ROLE_LABEL: Record<Role, string> = {
   member: "Membro",
 };
 
-const senha = z.string().min(8, "A senha deve ter ao menos 8 caracteres").max(128);
+/**
+ * Teto do que se aceita CONFERIR como senha. Folga sobre os 128 de quem cria,
+ * para nunca trancar fora uma senha já cadastrada.
+ */
+export const SENHA_MAX = 200;
+
+const senha = z.string().min(8, "A senha deve ter ao menos 8 caracteres").max(128, "A senha pode ter no máximo 128 caracteres");
 
 // Na criação: "" (sem cargo) vira undefined.
 const cargoIdCreate = z
@@ -92,7 +98,7 @@ export const updateUserSchema = z.object({
 
 /** Usuário troca a própria senha. `senhaAtual` é dispensada na troca obrigatória. */
 export const changePasswordSchema = z.object({
-  senhaAtual: z.string().optional(),
+  senhaAtual: z.string().max(SENHA_MAX).optional(),
   novaSenha: senha,
 });
 

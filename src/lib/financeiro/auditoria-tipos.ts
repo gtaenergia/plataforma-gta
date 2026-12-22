@@ -21,6 +21,7 @@ export type AcaoAuditoria =
   | "importar"
   | "acesso.concedido"
   | "acesso.revogado"
+  | "acesso.rebaixado"
   | "acesso.negado"
   | "senha.redefinida";
 
@@ -42,6 +43,7 @@ export const ACAO_TEXTO: Record<AcaoAuditoria, string> = {
   importar: "Importou dados",
   "acesso.concedido": "Deu acesso ao Financeiro",
   "acesso.revogado": "Tirou acesso ao Financeiro",
+  "acesso.rebaixado": "Tirou a administração de quem tem acesso",
   "acesso.negado": "Tentou mexer no acesso ao Financeiro (negado)",
   "senha.redefinida": "Redefiniu a senha de quem tem acesso",
 };

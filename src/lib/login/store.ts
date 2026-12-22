@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createPool, type VercelPool } from "@vercel/postgres";
-import { JANELA_ESQUECIMENTO } from "./limite";
+import { FALHAS_LIVRES, JANELA_ESQUECIMENTO, bloqueadoAte, chaveEmail, falhasVigentes, tabelaDePenalidades } from "./limite";
 import { getDbUrl } from "../tasks/postgres-store";
 
 /**
@@ -15,8 +15,13 @@ import { getDbUrl } from "../tasks/postgres-store";
  * ganharia tentativas de graça só por bater de novo. No banco, a contagem
  * vale para toda a aplicação.
  *
- * O custo é uma escrita por tentativa ERRADA. Login certo não escreve nada,
- * só apaga o que houver.
+ * ## Por que reservar ANTES de conferir a senha
+ *
+ * A primeira versão lia a contagem, conferia a senha e só então gravava. Com
+ * 60 tentativas ao mesmo tempo, as 60 liam "zero falhas" e as 60 eram avaliadas
+ * — o freio só funcionava contra quem tentasse uma por vez (medido em
+ * 22/12/2026). Agora `reservar` conta e decide num comando atômico: a tentativa
+ * ocupa a vaga antes da conferência, e quem acerta devolve a sua.
  */
 
 export interface TentativaLogin {
@@ -26,17 +31,40 @@ export interface TentativaLogin {
   ultimaFalhaMs: number;
 }
 
+/** Uma tentativa contada. Guarda o que é preciso para desfazê-la por inteiro. */
+export interface Reserva {
+  /** Total de falhas, já com esta tentativa. */
+  falhas: number;
+  /** Instante desta tentativa. */
+  agoraMs: number;
+  /** Instante da falha anterior. null = não havia. */
+  anteriorMs: number | null;
+}
+
 export interface LoginLimiteStore {
   ler(chaves: readonly string[]): Promise<Map<string, TentativaLogin>>;
-  gravar(chave: string, dados: TentativaLogin): Promise<void>;
+  /**
+   * Conta uma tentativa — ou devolve null se a chave está bloqueada (nesse
+   * caso, nada é contado). Atômico: tentativas simultâneas entram em fila.
+   */
+  reservar(chave: string, agoraMs: number, livres?: number): Promise<Reserva | null>;
+  /**
+   * Desfaz a própria tentativa (quem acertou não é falha): a contagem, o
+   * bloqueio que ela abriu e a data. Sem os dois últimos, com o IP do
+   * escritório acima da tolerância, cada login CERTO bloquearia o colega
+   * seguinte e renovaria a janela de esquecimento.
+   */
+  devolver(chave: string, reserva: Reserva, livres?: number): Promise<void>;
   limpar(chaves: readonly string[]): Promise<void>;
+  /** Esquece as tentativas da conta, de qualquer IP ou aparelho, inclusive no cadeado. */
+  limparDaConta(email: string): Promise<void>;
 }
 
 const VAZIO: TentativaLogin = { falhas: 0, bloqueadoAteMs: 0, ultimaFalhaMs: 0 };
 
 // ------------------------------------------------------------- JSON (dev)
 
-class JsonLoginLimiteStore implements LoginLimiteStore {
+export class JsonLoginLimiteStore implements LoginLimiteStore {
   private queue: Promise<unknown> = Promise.resolve();
   constructor(private file: string) {}
 
@@ -66,8 +94,35 @@ class JsonLoginLimiteStore implements LoginLimiteStore {
     const todos = this.readAll();
     return new Map(chaves.map((c) => [c, todos[c] ?? VAZIO]));
   }
-  async gravar(chave: string, dados: TentativaLogin) {
-    await this.mutate((d) => ({ ...d, [chave]: dados }));
+  async reservar(chave: string, agoraMs: number, livres = FALHAS_LIVRES) {
+    let reserva: Reserva | null = null;
+    await this.mutate((d) => {
+      const atual = d[chave] ?? VAZIO;
+      if (atual.bloqueadoAteMs > agoraMs) return d;
+      const falhas = falhasVigentes(atual.falhas, atual.ultimaFalhaMs, agoraMs) + 1;
+      reserva = { falhas, agoraMs, anteriorMs: d[chave] ? atual.ultimaFalhaMs : null };
+      return { ...d, [chave]: { falhas, bloqueadoAteMs: bloqueadoAte(falhas, agoraMs, livres), ultimaFalhaMs: agoraMs } };
+    });
+    return reserva;
+  }
+  async devolver(chave: string, reserva: Reserva, livres = FALHAS_LIVRES) {
+    const { agoraMs, anteriorMs } = reserva;
+    await this.mutate((d) => {
+      const atual = d[chave];
+      if (!atual) return d;
+      const falhas = Math.max(0, atual.falhas - 1);
+      // Ninguém tentou depois. A data sozinha não basta: duas tentativas podem
+      // cair no mesmo milissegundo.
+      const minha = atual.ultimaFalhaMs === agoraMs && atual.falhas === reserva.falhas;
+      return {
+        ...d,
+        [chave]: {
+          falhas,
+          bloqueadoAteMs: minha || falhas <= livres ? 0 : atual.bloqueadoAteMs,
+          ultimaFalhaMs: minha ? (anteriorMs ?? agoraMs) : atual.ultimaFalhaMs,
+        },
+      };
+    });
   }
   async limpar(chaves: readonly string[]) {
     await this.mutate((d) => {
@@ -75,6 +130,12 @@ class JsonLoginLimiteStore implements LoginLimiteStore {
       for (const c of chaves) delete next[c];
       return next;
     });
+  }
+  async limparDaConta(email: string) {
+    const c = chaveEmail(email);
+    await this.mutate((d) =>
+      Object.fromEntries(Object.entries(d).filter(([k]) => k !== c && k !== `fin:${c}` && !k.startsWith(`${c}|`))),
+    );
   }
 }
 
@@ -86,6 +147,50 @@ interface Row {
   bloqueado_ate: string | null;
   ultima_falha: string;
 }
+
+/**
+ * $1 chave · $2 agora · $3 janela de esquecimento (s) · $4 tabela de penalidades (s).
+ *
+ * `anterior` é a data que `SQL_DEVOLVER` repõe se a senha estiver certa. A
+ * subconsulta lê a linha como estava quando o comando COMEÇOU; se outra
+ * tentativa passou na frente enquanto esta esperava a trava, a contagem não
+ * bate, volta null, e a data fica a de agora.
+ */
+export const SQL_RESERVAR = `
+  INSERT INTO login_attempts (chave, falhas, bloqueado_ate, ultima_falha)
+  VALUES ($1, 1, NULL, $2::timestamptz)
+  ON CONFLICT (chave) DO UPDATE SET (falhas, bloqueado_ate, ultima_falha) = (
+    SELECT c.n, CASE WHEN c.pena > 0 THEN $2::timestamptz + c.pena * interval '1 second' END, $2::timestamptz
+    FROM (
+      SELECT t.n, ($4::int[])[LEAST(t.n, cardinality($4::int[]))] AS pena
+      FROM (
+        SELECT CASE
+          WHEN login_attempts.ultima_falha < $2::timestamptz - $3::int * interval '1 second' THEN 1
+          ELSE login_attempts.falhas + 1
+        END AS n
+      ) t
+    ) c
+  )
+  WHERE login_attempts.bloqueado_ate IS NULL OR login_attempts.bloqueado_ate <= $2::timestamptz
+  RETURNING falhas, (
+    SELECT a.ultima_falha FROM login_attempts a
+    WHERE a.chave = $1 AND (login_attempts.falhas = 1 OR a.falhas = login_attempts.falhas - 1)
+  ) AS anterior`;
+
+/**
+ * $1 chave · $2 tolerância · $3 instante da reserva · $4 falha anterior (ou null)
+ * · $5 contagem da reserva. Data e contagem iguais às da reserva: ninguém tentou
+ * depois, então o bloqueio e a data são os que ela mesma gravou.
+ */
+export const SQL_DEVOLVER = `
+  UPDATE login_attempts SET
+    falhas = GREATEST(falhas - 1, 0),
+    bloqueado_ate = CASE WHEN (ultima_falha = $3::timestamptz AND falhas = $5::int) OR falhas - 1 <= $2::int THEN NULL ELSE bloqueado_ate END,
+    ultima_falha = CASE WHEN ultima_falha = $3::timestamptz AND falhas = $5::int THEN COALESCE($4::timestamptz, ultima_falha) ELSE ultima_falha END
+  WHERE chave = $1`;
+
+/** $1 chave da pessoa (`chaveEmail`). */
+export const SQL_LIMPAR_CONTA = `DELETE FROM login_attempts WHERE chave = $1 OR chave = 'fin:' || $1 OR starts_with(chave, $1 || '|')`;
 
 class PostgresLoginLimiteStore implements LoginLimiteStore {
   private pool: VercelPool;
@@ -130,35 +235,52 @@ class PostgresLoginLimiteStore implements LoginLimiteStore {
     return mapa;
   }
 
-  async gravar(chave: string, dados: TentativaLogin) {
+  async reservar(chave: string, agoraMs: number, livres = FALHAS_LIVRES) {
     await this.ensureSchema();
-    await this.pool.query(
-      `INSERT INTO login_attempts (chave, falhas, bloqueado_ate, ultima_falha)
-       VALUES ($1, $2, $3, $4)
-       ON CONFLICT (chave) DO UPDATE SET
-         falhas = EXCLUDED.falhas,
-         bloqueado_ate = EXCLUDED.bloqueado_ate,
-         ultima_falha = EXCLUDED.ultima_falha`,
-      [
-        chave,
-        dados.falhas,
-        dados.bloqueadoAteMs ? new Date(dados.bloqueadoAteMs).toISOString() : null,
-        new Date(dados.ultimaFalhaMs).toISOString(),
-      ],
-    );
+    // Um comando só. O `ON CONFLICT DO UPDATE` trava a linha: a tentativa
+    // seguinte espera esta terminar e enxerga a contagem já somada. O `WHERE`
+    // recusa sem contar quando a chave está bloqueada (nenhuma linha volta).
+    const { rows } = await this.pool.query<{ falhas: number; anterior: string | null }>(SQL_RESERVAR, [
+      chave,
+      new Date(agoraMs).toISOString(),
+      JANELA_ESQUECIMENTO,
+      tabelaDePenalidades(livres),
+    ]);
+    const linha = rows[0];
+    if (!linha) return null;
+    const falhas = Number(linha.falhas);
     // Varre o que já não conta mais. Um atacante trocando de IP criaria uma
     // linha nova a cada tentativa; sem isto a tabela cresceria para sempre.
-    // Só roda em tentativa ERRADA, que é rara em uso normal.
-    await this.pool
-      .query(`DELETE FROM login_attempts WHERE ultima_falha < now() - ($1 || ' seconds')::interval`, [
-        String(JANELA_ESQUECIMENTO * 2),
-      ])
-      .catch(() => undefined);
+    // Só na primeira contagem de uma chave: é quando a tabela cresce.
+    if (falhas === 1) {
+      await this.pool
+        .query(`DELETE FROM login_attempts WHERE ultima_falha < now() - ($1 || ' seconds')::interval`, [
+          String(JANELA_ESQUECIMENTO * 2),
+        ])
+        .catch(() => undefined);
+    }
+    return { falhas, agoraMs, anteriorMs: linha.anterior ? new Date(linha.anterior).getTime() : null };
+  }
+
+  async devolver(chave: string, { falhas, agoraMs, anteriorMs }: Reserva, livres = FALHAS_LIVRES) {
+    await this.ensureSchema();
+    await this.pool.query(SQL_DEVOLVER, [
+      chave,
+      livres,
+      new Date(agoraMs).toISOString(),
+      anteriorMs === null ? null : new Date(anteriorMs).toISOString(),
+      falhas,
+    ]);
   }
 
   async limpar(chaves: readonly string[]) {
     await this.ensureSchema();
     await this.pool.query(`DELETE FROM login_attempts WHERE chave = ANY($1)`, [chaves as string[]]);
+  }
+
+  async limparDaConta(email: string) {
+    await this.ensureSchema();
+    await this.pool.query(SQL_LIMPAR_CONTA, [chaveEmail(email)]);
   }
 }
 

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { passwordFingerprint } from "@/lib/auth";
-import { getCurrentUser } from "@/lib/session";
+import { getCurrentUser, usuarioDaSessao } from "@/lib/session";
 import type { User } from "@/lib/users/types";
 import { CABECALHO_AUTOMATICO, origemConfiavel, temAcessoFinanceiro } from "./acesso-regras";
 import { CADEADO_COOKIE, MOTIVO_TEXTO, lerCadeado, opcoesCookie, renovarCadeado, type MotivoFechado } from "./cadeado";
@@ -24,7 +24,7 @@ export { temAcessoFinanceiro };
 
 /** Topo das páginas do Financeiro. Sem a marca, volta para a home. */
 export async function requirePageFinanceiro(): Promise<User> {
-  const user = await getCurrentUser();
+  const user = await usuarioDaSessao();
   if (!user) redirect("/login");
   if (user.mustChangePassword) redirect("/trocar-senha");
   if (!temAcessoFinanceiro(user)) redirect("/?semAcesso=financeiro");
