@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { getPropostaStore } from "@/lib/propostas/store";
 import { createPropostaSchema } from "@/lib/propostas/types";
+import { propostaDaLista, redigirProposta } from "@/lib/propostas/dados-sensiveis";
+import { temPermissao } from "@/lib/rbac/resolve";
 import { getCurrentUser } from "@/lib/session";
 import { nomesDaEquipe } from "@/lib/users/diretorio";
 import { getConversasStore } from "@/lib/proposta-ia/conversa/store";
@@ -16,7 +18,7 @@ export async function GET() {
   // da equipe aparece como "Nome (Desativado)".
   const nomeDe = await nomesDaEquipe();
   const enriquecidas = propostas.map((p) => ({
-    ...p,
+    ...propostaDaLista(p),
     criadoPorNome: nomeDe(p.criadoPor ?? "") ?? p.criadoPor,
   }));
 
@@ -51,5 +53,5 @@ export async function POST(req: Request) {
     delete dados.referenciaAno;
   }
   const proposta = await getPropostaStore().create({ ...parsed.data, dados, criadoPor: user.email });
-  return NextResponse.json({ proposta }, { status: 201 });
+  return NextResponse.json({ proposta: redigirProposta(proposta, await temPermissao(user, "financeiro.ver")) }, { status: 201 });
 }

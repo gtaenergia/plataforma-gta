@@ -7,6 +7,8 @@ import { sincronizarProposta } from "@/lib/proposta-ia/conversa/documento";
 import { referenciaDaConversa } from "@/lib/proposta-ia/conversa/regras";
 import { diaEmSaoPaulo } from "@/lib/expediente/regras";
 import { updatePropostaSchema } from "@/lib/propostas/types";
+import { manterSensiveis, redigirProposta } from "@/lib/propostas/dados-sensiveis";
+import { temPermissao } from "@/lib/rbac/resolve";
 import { negociacaoDaProposta } from "@/lib/crm/retorno";
 import { getCurrentUser } from "@/lib/session";
 import { comNumero, numeroDaProposta, numeroDosDados, reservarNumero } from "@/lib/propostas/numeracao";
@@ -20,8 +22,9 @@ export async function GET(_req: Request, ctx: Ctx) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Não autenticado." }, { status: 401 });
   const { id } = await ctx.params;
-  const proposta = await getPropostaStore().get(id);
-  if (!proposta) return NextResponse.json({ error: "Proposta não encontrada." }, { status: 404 });
+  const guardada = await getPropostaStore().get(id);
+  if (!guardada) return NextResponse.json({ error: "Proposta não encontrada." }, { status: 404 });
+  const proposta = redigirProposta(guardada, await temPermissao(user, "financeiro.ver"));
   // Proposta de antes da contagem única: a tela abre com o número que vale (o da referência), não com o que sobrou nos dados.
   if (!proposta.manual && !numeroDosDados(proposta.dados)?.ano) {
     const n = numeroDaProposta(proposta);
@@ -58,12 +61,15 @@ export async function PATCH(req: Request, ctx: Ctx) {
    * por treze telas seria criar treze chances de esquecer.
    */
   const store = getPropostaStore();
+  const verFinanceiro = await temPermissao(user, "financeiro.ver");
   let patch = parsed.data;
   if (patch.dados) {
     const anterior = await store.get(id);
     if (!anterior) return NextResponse.json({ error: "Proposta não encontrada." }, { status: 404 });
     const vinculo = negociacaoDaProposta(patch.dados) ? null : negociacaoDaProposta(anterior.dados);
     if (vinculo) patch = { ...patch, dados: { ...patch.dados, negociacaoId: vinculo } };
+    // Quem não vê o custo não o recebeu, e a tela dele o manda em branco: vale o guardado.
+    if (!verFinanceiro) patch = { ...patch, dados: manterSensiveis(patch.dados ?? {}, anterior.dados) };
     /*
      * O número da proposta é da plataforma, não da tela: o configurador grava
      * o que tem no formulário, e o que ele tem é a previsão que viu ao abrir.
@@ -80,7 +86,7 @@ export async function PATCH(req: Request, ctx: Ctx) {
 
   const proposta = await store.update(id, patch);
   if (!proposta) return NextResponse.json({ error: "Proposta não encontrada." }, { status: 404 });
-  return NextResponse.json({ proposta });
+  return NextResponse.json({ proposta: redigirProposta(proposta, verFinanceiro) });
 }
 
 export async function DELETE(_req: Request, ctx: Ctx) {

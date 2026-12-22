@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { getPropostaStore } from "@/lib/propostas/store";
 import { getCurrentUser } from "@/lib/session";
 import { SERVICO_IA } from "@/lib/propostas/types";
+import { redigirProposta } from "@/lib/propostas/dados-sensiveis";
+import { temPermissao } from "@/lib/rbac/resolve";
 
 export const runtime = "nodejs";
 
@@ -46,5 +48,6 @@ export async function POST(_req: Request, ctx: Ctx) {
     dados,
     criadoPor: user.email,
   });
-  return NextResponse.json({ proposta: copia }, { status: 201 });
+  // A cópia guarda a equipe e as taxas da original; a resposta só as leva a quem pode vê-las.
+  return NextResponse.json({ proposta: redigirProposta(copia, await temPermissao(user, "financeiro.ver")) }, { status: 201 });
 }
