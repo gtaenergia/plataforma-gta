@@ -1,7 +1,8 @@
 import { cache } from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { SESSION_COOKIE, verifySession, passwordFingerprint, type SessionPayload } from "./auth";
+import type { NextResponse } from "next/server";
+import { SESSION_COOKIE, SESSION_TTL_SECONDS, maxAgeRestante, passwordFingerprint, signSession, verifySession, type SessionPayload } from "./auth";
 import { users } from "./users/store";
 import type { User } from "./users/types";
 import { temPermissao } from "./rbac/resolve";
@@ -32,8 +33,26 @@ export const usuarioDaSessao = cache(async function usuarioDaSessao(): Promise<U
   // O middleware (Edge, sem banco) não consegue checar isso — é aqui que a
   // revogação de fato acontece, em toda página e rota protegida.
   if (session.pv !== (await passwordFingerprint(u.passwordHash))) return null;
+  // Mesma coisa com "Sair de todos os aparelhos", que aumenta a versão.
+  if (session.sv !== (u.sessaoVersao ?? 0)) return null;
   return u;
 });
+
+/**
+ * Sessão nova para o aparelho em uso, com o MESMO teto da atual. Trocar a senha
+ * e sair de todos os aparelhos derrubam todas as sessões, inclusive a de quem
+ * pediu; as outras continuam encerradas.
+ */
+export async function reemitirSessao(res: NextResponse, user: User): Promise<void> {
+  const atual = await getSessionUser();
+  res.cookies.set(SESSION_COOKIE, await signSession(user, { mx: atual?.mx }), {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: atual ? maxAgeRestante(atual) : SESSION_TTL_SECONDS,
+  });
+}
 
 /**
  * Usuário atual, para qualquer rota ou componente que mostre ou mude dados.

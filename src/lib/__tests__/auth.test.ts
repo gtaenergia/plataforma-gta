@@ -145,8 +145,8 @@ describe("aparelho conhecido", () => {
   it("a mesma sessão renovada é sempre o mesmo aparelho", async () => {
     // Senão, um cookie copiado renderia quantos aparelhos se quisesse, cada um
     // com tentativas de senha novas.
-    const id = async (email: string, s?: { mx: number; pv: string }) => lerAparelho(await emitirAparelho(email, s), email);
-    const sessao = { mx: 1_800_000_000, pv: "abc" };
+    const id = async (email: string, s?: { mx: number; pv: string; sv: number }) => lerAparelho(await emitirAparelho(email, s), email);
+    const sessao = { mx: 1_800_000_000, pv: "abc", sv: 0 };
     expect(await id("ana@gta.com", sessao)).toMatch(/^[\w-]{16}$/);
     expect(await id("ana@gta.com", sessao)).toBe(await id("Ana@gta.com", sessao));
     expect(await id("ana@gta.com", sessao)).not.toBe(await id("ana@gta.com", { ...sessao, mx: 1 }));

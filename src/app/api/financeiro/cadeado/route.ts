@@ -1,8 +1,7 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { z } from "zod";
-import { passwordFingerprint } from "@/lib/auth";
-import { requireApiFinanceiro } from "@/lib/financeiro/acesso";
+import { contaDoCadeado, requireApiFinanceiro } from "@/lib/financeiro/acesso";
 import { auditarSemFalhar } from "@/lib/financeiro/auditoria";
 import { CADEADO_COOKIE, emitirCadeado, opcoesCookie } from "@/lib/financeiro/cadeado";
 import { registrarSenhaErrada } from "@/lib/financeiro/senha-errada";
@@ -51,7 +50,8 @@ export async function POST(req: Request) {
 
   await freio.acertou();
   const agoraSeg = Math.floor(Date.now() / 1000);
-  const token = { e: me.email, pv: await passwordFingerprint(me.passwordHash), ini: agoraSeg, ult: agoraSeg };
+  const { email: e, pv, sv } = await contaDoCadeado(me);
+  const token = { e, pv, sv, ini: agoraSeg, ult: agoraSeg };
   (await cookies()).set(CADEADO_COOKIE, emitirCadeado(token), opcoesCookie(token, agoraSeg));
   await auditarSemFalhar(me, req, { acao: "cadeado.aberto", alvo: me.email, resumo: "Abriu o Financeiro com a senha", antes: undefined, depois: undefined });
   return NextResponse.json({ ok: true }, { headers: { "Cache-Control": "no-store" } });

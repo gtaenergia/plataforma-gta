@@ -1,6 +1,7 @@
 import { AppHeader } from "@/components/AppHeader";
 import { ChangePasswordForm } from "@/components/users/ChangePasswordForm";
 import { AvatarUpload } from "@/components/users/AvatarUpload";
+import { SairDeTodosOsAparelhos } from "@/components/users/SairDeTodosOsAparelhos";
 import { NotificacoesAparelho } from "@/components/push/NotificacoesAparelho";
 import { PageHeader } from "@/components/ui";
 import { requirePageUser } from "@/lib/session";
@@ -78,6 +79,11 @@ export default async function ContaPage() {
         <section className="section-card mt-6">
           <h2 className="section-title mb-4">Alterar senha</h2>
           <ChangePasswordForm requireCurrent />
+        </section>
+
+        <section className="section-card mt-6">
+          <h2 className="section-title mb-4">Acesso em outros aparelhos</h2>
+          <SairDeTodosOsAparelhos />
         </section>
       </main>
     </div>

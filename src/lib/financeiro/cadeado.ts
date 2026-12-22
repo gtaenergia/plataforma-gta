@@ -15,6 +15,7 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
  * - depois de {@link INATIVIDADE_SEGUNDOS} sem ninguém mexer na tela;
  * - depois de {@link TETO_SEGUNDOS} de qualquer forma, mesmo com uso;
  * - quando a senha da conta muda (a impressão da senha entra no token);
+ * - quando as sessões da conta são encerradas (a versão delas também entra);
  * - no "Sair" e no botão "Bloquear".
  *
  * ## Como
@@ -38,6 +39,8 @@ export interface TokenCadeado {
   e: string;
   /** Impressão da senha no momento da abertura. */
   pv: string;
+  /** Versão das sessões da conta na abertura (ver `SessionPayload.sv`). */
+  sv: number;
   /** Abertura (segundos). Conta para o teto. */
   ini: number;
   /** Última atividade (segundos). Conta para a inatividade. */
@@ -64,7 +67,7 @@ export function emitirCadeado(t: TokenCadeado): string {
   return `${corpo}.${assinar(corpo)}`;
 }
 
-export type MotivoFechado = "ausente" | "invalido" | "outra-conta" | "senha-mudou" | "inatividade" | "teto";
+export type MotivoFechado = "ausente" | "invalido" | "outra-conta" | "senha-mudou" | "sessoes-encerradas" | "inatividade" | "teto";
 
 /**
  * Valida o token para esta conta e este instante. Devolve o token (para a
@@ -73,7 +76,7 @@ export type MotivoFechado = "ausente" | "invalido" | "outra-conta" | "senha-mudo
  */
 export function lerCadeado(
   token: string | undefined,
-  conta: { email: string; pv: string },
+  conta: { email: string; pv: string; sv: number },
   agoraSeg = Math.floor(Date.now() / 1000),
 ): { ok: true; token: TokenCadeado } | { ok: false; motivo: MotivoFechado } {
   if (!token) return { ok: false, motivo: "ausente" };
@@ -85,6 +88,7 @@ export function lerCadeado(
   let t: TokenCadeado;
   try {
     t = JSON.parse(Buffer.from(corpo, "base64url").toString("utf8")) as TokenCadeado;
+    t.sv ??= 0; // aberto antes de a versão existir
   } catch {
     return { ok: false, motivo: "invalido" };
   }
@@ -93,6 +97,7 @@ export function lerCadeado(
   }
   if (t.e.toLowerCase() !== conta.email.toLowerCase()) return { ok: false, motivo: "outra-conta" };
   if (t.pv !== conta.pv) return { ok: false, motivo: "senha-mudou" };
+  if (t.sv !== conta.sv) return { ok: false, motivo: "sessoes-encerradas" };
   // Relógio do token no futuro é token forjado ou servidor com hora errada: fechado.
   if (t.ini > agoraSeg + 60 || t.ult > agoraSeg + 60) return { ok: false, motivo: "invalido" };
   if (agoraSeg - t.ini > TETO_SEGUNDOS) return { ok: false, motivo: "teto" };
@@ -123,6 +128,7 @@ export const MOTIVO_TEXTO: Record<MotivoFechado, string> = {
   invalido: "Digite sua senha para abrir o Financeiro.",
   "outra-conta": "Digite sua senha para abrir o Financeiro.",
   "senha-mudou": "A senha da conta mudou. Digite a nova senha para abrir o Financeiro.",
+  "sessoes-encerradas": "As sessões da conta foram encerradas. Digite sua senha para abrir o Financeiro.",
   inatividade: "O Financeiro fechou sozinho depois de 30 minutos sem uso. Digite sua senha para continuar.",
   teto: "Por segurança, a senha é pedida de novo a cada 12 horas. Digite sua senha para continuar.",
 };

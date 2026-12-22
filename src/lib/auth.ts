@@ -92,6 +92,12 @@ export interface SessionPayload {
    * que torna seguro manter o usuário logado por semanas.
    */
   pv: string;
+  /**
+   * Versão das sessões da conta na emissão. "Sair de todos os aparelhos" a
+   * aumenta no banco e derruba as anteriores sem trocar a senha. O token
+   * emitido antes de ela existir vale como 0.
+   */
+  sv: number;
 }
 
 /**
@@ -104,7 +110,7 @@ export async function passwordFingerprint(passwordHash: string): Promise<string>
 }
 
 export async function signSession(
-  user: { email: string; name?: string; passwordHash: string },
+  user: { email: string; name?: string; passwordHash: string; sessaoVersao?: number },
   opts: { lembrar?: boolean; mx?: number } = {},
 ): Promise<string> {
   const agora = Math.floor(Date.now() / 1000);
@@ -116,13 +122,18 @@ export async function signSession(
     exp: Math.min(agora + SESSION_TTL_SECONDS, mx),
     mx,
     pv: await passwordFingerprint(user.passwordHash),
+    sv: user.sessaoVersao ?? 0,
   };
   const body = b64url(new TextEncoder().encode(JSON.stringify(payload)));
   const sig = b64url(await hmac(body));
   return `${body}.${sig}`;
 }
 
-/** Reassina o mesmo payload com a janela empurrada para frente (sem tocar no teto). */
+/**
+ * Reassina o mesmo payload com a janela empurrada para frente. O teto, a senha e
+ * a versão continuam os do token original: o middleware renova sem consultar o
+ * banco, e uma sessão encerrada segue encerrada depois de renovada.
+ */
 export async function renewSession(p: SessionPayload): Promise<string> {
   const agora = Math.floor(Date.now() / 1000);
   const payload: SessionPayload = { ...p, exp: Math.min(agora + SESSION_TTL_SECONDS, p.mx) };
@@ -157,7 +168,7 @@ export async function verifySession(token: string | undefined): Promise<SessionP
     // custa um relogin único na virada.
     if (typeof payload.mx !== "number" || payload.mx < agora) return null;
     if (typeof payload.pv !== "string" || !payload.pv) return null;
-    return payload;
+    return { ...payload, sv: payload.sv ?? 0 };
   } catch {
     return null;
   }
@@ -183,12 +194,13 @@ const ROTULO_APARELHO = "aparelho:v1:";
 /**
  * `sessao`: na renovação da sessão, o id sai dela, e a mesma sessão é sempre o
  * mesmo aparelho. Sorteado a cada vez, um cookie copiado renderia quantos
- * aparelhos se quisesse — cada um com tentativas novas.
+ * aparelhos se quisesse — cada um com tentativas novas. A versão entra para a
+ * cópia de uma sessão encerrada não gastar as tentativas do aparelho que ficou.
  */
-export async function emitirAparelho(email: string, sessao?: Pick<SessionPayload, "mx" | "pv">): Promise<string> {
+export async function emitirAparelho(email: string, sessao?: Pick<SessionPayload, "mx" | "pv" | "sv">): Promise<string> {
   const id = b64url(
     sessao
-      ? (await hmac(`${ROTULO_APARELHO}id:${email.trim().toLowerCase()}|${sessao.mx}|${sessao.pv}`)).slice(0, 12)
+      ? (await hmac(`${ROTULO_APARELHO}id:${email.trim().toLowerCase()}|${sessao.mx}|${sessao.pv}|${sessao.sv}`)).slice(0, 12)
       : crypto.getRandomValues(new Uint8Array(12)),
   );
   const dados = { e: email.trim().toLowerCase(), i: id, c: Math.floor(Date.now() / 1000) };

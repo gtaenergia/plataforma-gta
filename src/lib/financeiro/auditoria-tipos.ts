@@ -23,7 +23,8 @@ export type AcaoAuditoria =
   | "acesso.revogado"
   | "acesso.rebaixado"
   | "acesso.negado"
-  | "senha.redefinida";
+  | "senha.redefinida"
+  | "sessoes.encerradas";
 
 export const ACAO_TEXTO: Record<AcaoAuditoria, string> = {
   "cadeado.aberto": "Abriu o Financeiro",
@@ -46,6 +47,7 @@ export const ACAO_TEXTO: Record<AcaoAuditoria, string> = {
   "acesso.rebaixado": "Tirou a administração de quem tem acesso",
   "acesso.negado": "Tentou mexer no acesso ao Financeiro (negado)",
   "senha.redefinida": "Redefiniu a senha de quem tem acesso",
+  "sessoes.encerradas": "Encerrou as sessões de quem tem acesso",
 };
 
 export interface RegistroAuditoria {

@@ -9,8 +9,8 @@ import { decidirMudancaDeAcesso, origemConfiavel, temAcessoFinanceiro } from "@/
  */
 
 const T0 = 1_800_000_000;
-const conta = { email: "tito@gta.com", pv: "impressao-da-senha" };
-const aberto = (ini = T0, ult = T0) => emitirCadeado({ e: conta.email, pv: conta.pv, ini, ult });
+const conta = { email: "tito@gta.com", pv: "impressao-da-senha", sv: 0 };
+const aberto = (ini = T0, ult = T0) => emitirCadeado({ e: conta.email, pv: conta.pv, sv: conta.sv, ini, ult });
 
 describe("cadeado do Financeiro", () => {
   it("abre com o token certo, da conta certa", () => {
@@ -35,6 +35,10 @@ describe("cadeado do Financeiro", () => {
 
   it("trocar a senha fecha o cadeado em todos os aparelhos", () => {
     expect(lerCadeado(aberto(), { ...conta, pv: "senha-nova" }, T0)).toEqual({ ok: false, motivo: "senha-mudou" });
+  });
+
+  it("sair de todos os aparelhos fecha o cadeado, sem a senha mudar", () => {
+    expect(lerCadeado(aberto(), { ...conta, sv: 1 }, T0)).toEqual({ ok: false, motivo: "sessoes-encerradas" });
   });
 
   it("fecha sozinho depois de 30 minutos sem uso", () => {

@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
-import { getSessionUser, usuarioDaSessao } from "@/lib/session";
-import { SESSION_COOKIE, SESSION_TTL_SECONDS, signSession } from "@/lib/auth";
+import { reemitirSessao, usuarioDaSessao } from "@/lib/session";
 import { users } from "@/lib/users/store";
 import { changePasswordSchema } from "@/lib/users/types";
 import { hashPassword, verifyPassword } from "@/lib/users/password";
@@ -76,20 +75,6 @@ export async function POST(req: Request) {
   // trocar, para não se deslogar sozinho; as outras sessões caem, que é o
   // comportamento desejado se a troca foi por suspeita de acesso indevido.
   const res = NextResponse.json({ ok: true });
-  if (atualizado) {
-    const sessao = await getSessionUser();
-    const token = await signSession(
-      { email: atualizado.email, name: atualizado.name, passwordHash: atualizado.passwordHash },
-      // preserva o teto da sessão atual (não estende a validade na troca)
-      { mx: sessao?.mx },
-    );
-    res.cookies.set(SESSION_COOKIE, token, {
-      httpOnly: true,
-      sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
-      path: "/",
-      maxAge: sessao ? Math.max(0, sessao.mx - Math.floor(Date.now() / 1000)) : SESSION_TTL_SECONDS,
-    });
-  }
+  if (atualizado) await reemitirSessao(res, atualizado);
   return res;
 }

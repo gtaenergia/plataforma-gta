@@ -12,8 +12,8 @@ export { temAcessoFinanceiro };
 /**
  * As portas do Financeiro, em camadas:
  *
- * 1. Sessão válida (middleware + `getCurrentUser`, que derruba sessão de
- *    senha trocada ou conta desativada).
+ * 1. Sessão válida (middleware + `getCurrentUser`, que derruba sessão
+ *    encerrada, de senha trocada ou de conta desativada).
  * 2. A marca `financeiro` no cadastro. Nem o papel de administrador dá o
  *    acesso sozinho.
  * 3. O cadeado: a senha de novo, que fecha com 30 min sem uso e a cada 12 h
@@ -31,10 +31,13 @@ export async function requirePageFinanceiro(): Promise<User> {
   return user;
 }
 
+/** O que prende o cadeado à conta: vai no token ao abrir e é conferido ao ler. */
+export const contaDoCadeado = async (u: User) => ({ email: u.email, pv: await passwordFingerprint(u.passwordHash), sv: u.sessaoVersao ?? 0 });
+
 /** O cadeado está aberto para esta pessoa? (leitura, sem renovar) */
 export async function situacaoCadeado(user: User): Promise<{ aberto: true } | { aberto: false; motivo: MotivoFechado }> {
   const token = (await cookies()).get(CADEADO_COOKIE)?.value;
-  const r = lerCadeado(token, { email: user.email, pv: await passwordFingerprint(user.passwordHash) });
+  const r = lerCadeado(token, await contaDoCadeado(user));
   return r.ok ? { aberto: true } : { aberto: false, motivo: r.motivo };
 }
 
@@ -59,7 +62,7 @@ export async function requireApiFinanceiro(
   if (opcoes.cadeado === false) return { me };
 
   const jar = await cookies();
-  const lido = lerCadeado(jar.get(CADEADO_COOKIE)?.value, { email: me.email, pv: await passwordFingerprint(me.passwordHash) });
+  const lido = lerCadeado(jar.get(CADEADO_COOKIE)?.value, await contaDoCadeado(me));
   if (!lido.ok) {
     // 423 Locked: a tela entende e mostra o cadeado, sem perder a página.
     if (lido.motivo !== "ausente") jar.delete(CADEADO_COOKIE);

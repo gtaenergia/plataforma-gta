@@ -262,7 +262,7 @@ export function AbaConfiguracoes() {
   );
 }
 
-const ALERTA = new Set(["cadeado.falha", "cadeado.bloqueio", "acesso.negado", "acesso.concedido", "acesso.revogado", "acesso.rebaixado", "senha.redefinida", "lanc.excluir", "rec.excluir", "importar"]);
+const ALERTA = new Set(["cadeado.falha", "cadeado.bloqueio", "acesso.negado", "acesso.concedido", "acesso.revogado", "acesso.rebaixado", "senha.redefinida", "sessoes.encerradas", "lanc.excluir", "rec.excluir", "importar"]);
 
 function quandoTexto(iso: string) {
   const d = new Date(iso);

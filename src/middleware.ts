@@ -19,6 +19,12 @@ import { origemConfiavel } from "@/lib/financeiro/acesso-regras";
 const chamadaPorMaquina = (pathname: string) => pathname.startsWith("/api/cron/") || pathname === "/api/integracoes/proposta";
 
 /**
+ * Rotas que emitem a sessão nova na própria resposta. Renovar ali a antiga, que
+ * elas acabam de derrubar, poria as duas a disputar o mesmo cookie.
+ */
+const emiteSessao = (pathname: string) => pathname === "/api/conta/senha" || pathname === "/api/conta/encerrar-sessoes";
+
+/**
  * Segue para a página ou rota. Páginas levam a política que só deixa rodar
  * script da plataforma (lib/csp.ts): o Next lê o nonce no cabeçalho da
  * REQUISIÇÃO e o navegador o cobra no da RESPOSTA — são precisos os dois.
@@ -85,7 +91,7 @@ export async function middleware(req: NextRequest) {
   const res = seguir(req);
   // Sessão deslizante: com o usuário ativo, empurra a validade para frente —
   // sem nunca passar do teto absoluto gravado no próprio token.
-  if (precisaRenovar(session)) {
+  if (precisaRenovar(session) && !emiteSessao(pathname)) {
     res.cookies.set(SESSION_COOKIE, await renewSession(session), {
       httpOnly: true,
       sameSite: "lax",

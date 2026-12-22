@@ -28,6 +28,11 @@ export interface User {
   /** Se true, é obrigado a definir nova senha no próximo acesso. */
   mustChangePassword: boolean;
   active: boolean;
+  /**
+   * Versão das sessões (ausente = 0). "Sair de todos os aparelhos" a aumenta, e
+   * as sessões emitidas com a anterior deixam de valer.
+   */
+  sessaoVersao?: number;
   /** URL da foto de perfil (Vercel Blob em produção; data URL em dev). */
   avatarUrl?: string;
   criadoEm: string;

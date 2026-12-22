@@ -44,6 +44,13 @@ export interface Novidade {
 
 export const NOVIDADES: Novidade[] = [
   {
+    slug: "sair-de-todos-os-aparelhos-2026-12",
+    titulo: "Minha conta: sair de todos os aparelhos",
+    mensagem:
+      "Minha conta ganhou o botão Sair de todos os aparelhos. Use-o se perder o celular ou se tiver deixado a conta aberta em outro computador: os demais aparelhos perdem o acesso, sem que seja preciso trocar a senha, e só voltam com um novo login. O aparelho em uso continua conectado. As notificações nos aparelhos desconectados também param e voltam no login seguinte. Os administradores podem fazer o mesmo por outra pessoa em Gerenciar usuários, pelo botão Encerrar sessões.",
+    link: "/conta",
+  },
+  {
     slug: "documentos-na-assistente-2026-12",
     titulo: "Assistente: os documentos de Documentos entram na consulta",
     mensagem:

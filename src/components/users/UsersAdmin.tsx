@@ -13,6 +13,7 @@ export function UsersAdmin({ currentUserId }: { currentUserId: string }) {
   const [cargos, setCargos] = useState<Cargo[]>([]);
   const [loading, setLoading] = useState(true);
   const [erro, setErro] = useState<string | null>(null);
+  const [aviso, setAviso] = useState<string | null>(null);
 
   // criação
   const [novoAberto, setNovoAberto] = useState(false);
@@ -84,6 +85,16 @@ export function UsersAdmin({ currentUserId }: { currentUserId: string }) {
     setUsuarios((prev) => prev.map((x) => (x.id === u.id ? { ...x, mustChangePassword: true } : x)));
   }
 
+  async function encerrarSessoes(u: PublicUser) {
+    if (!window.confirm(`Encerrar as sessões de ${u.name} em todos os aparelhos? Para voltar, será preciso entrar com a senha.`)) return;
+    setErro(null);
+    setAviso(null);
+    const res = await fetch(`/api/admin/usuarios/${u.id}/encerrar-sessoes`, { method: "POST" }).catch(() => null);
+    const data = await res?.json().catch(() => null);
+    if (!data?.ok) return setErro(data?.error ?? "Falha ao encerrar as sessões.");
+    setAviso(`As sessões de ${u.name} foram encerradas em todos os aparelhos.`);
+  }
+
   async function excluir(u: PublicUser) {
     if (!window.confirm(`Excluir o usuário ${u.name} (${u.email})?`)) return;
     const res = await fetch(`/api/admin/usuarios/${u.id}`, { method: "DELETE" });
@@ -108,6 +119,7 @@ export function UsersAdmin({ currentUserId }: { currentUserId: string }) {
       </p>
 
       {erro && <Alert tone="red">{erro}</Alert>}
+      {aviso && <Alert tone="green">{aviso}</Alert>}
 
       {/* credencial gerada */}
       {credencial && (
@@ -234,6 +246,7 @@ export function UsersAdmin({ currentUserId }: { currentUserId: string }) {
               </label>
               <div className="mt-3 flex flex-wrap gap-2 text-xs">
                 <button className={`text-gta-indigo dark:text-indigo-300 ${acaoCls}`} onClick={() => resetar(u)}>Resetar senha</button>
+                <button className={`text-slate-600 dark:text-slate-300 ${acaoCls}`} disabled={eu} onClick={() => encerrarSessoes(u)}>Encerrar sessões</button>
                 <button className={`text-slate-600 dark:text-slate-300 ${acaoCls}`} disabled={eu} onClick={() => patch(u.id, { role: u.role === "admin" ? "member" : "admin" })}>
                   {u.role === "admin" ? "Tornar membro" : "Tornar admin"}
                 </button>
@@ -322,6 +335,13 @@ export function UsersAdmin({ currentUserId }: { currentUserId: string }) {
                     <div className="flex flex-wrap gap-2 text-xs">
                       <button className="btn-link" onClick={() => resetar(u)}>
                         Resetar senha
+                      </button>
+                      <button
+                        className="text-slate-500 hover:underline disabled:opacity-40 dark:text-slate-400"
+                        disabled={eu}
+                        onClick={() => encerrarSessoes(u)}
+                      >
+                        Encerrar sessões
                       </button>
                       <button
                         className="text-slate-500 hover:underline disabled:opacity-40 dark:text-slate-400"

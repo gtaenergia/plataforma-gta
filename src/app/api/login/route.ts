@@ -56,10 +56,7 @@ export async function POST(req: Request) {
   // atual (provisória) morre assim que ela for trocada, de qualquer forma.
   const manterConectado = Boolean(lembrar) && !user.mustChangePassword;
 
-  const token = await signSession(
-    { email: user.email, name: user.name, passwordHash: user.passwordHash },
-    { lembrar: manterConectado },
-  );
+  const token = await signSession(user, { lembrar: manterConectado });
   const res = NextResponse.json({ ok: true, mustChangePassword: user.mustChangePassword });
   res.cookies.set(SESSION_COOKIE, token, {
     httpOnly: true,

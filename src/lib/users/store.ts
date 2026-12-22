@@ -57,6 +57,8 @@ export interface UserStore {
   create(u: NewUser): Promise<User>;
   update(id: string, patch: UserPatch): Promise<User | null>;
   setPassword(id: string, passwordHash: string, mustChangePassword: boolean): Promise<User | null>;
+  /** Aumenta a versão das sessões: todas as que estão abertas deixam de valer. */
+  encerrarSessoes(id: string): Promise<User | null>;
   /** Exclui a conta e guarda o e-mail e o nome em `listRemovidos`. */
   remove(id: string): Promise<boolean>;
   listRemovidos(): Promise<UsuarioRemovido[]>;
@@ -150,6 +152,16 @@ class JsonUserStore implements UserStore {
       return { users: next, result: updated };
     });
   }
+  async encerrarSessoes(id: string) {
+    return this.mutate((users) => {
+      const i = users.findIndex((u) => u.id === id);
+      if (i < 0) return { users, result: null };
+      const updated = { ...users[i], sessaoVersao: (users[i].sessaoVersao ?? 0) + 1, atualizadoEm: new Date().toISOString() };
+      const next = [...users];
+      next[i] = updated;
+      return { users: next, result: updated };
+    });
+  }
   async remove(id: string) {
     return this.mutate((users) => {
       const alvo = users.find((u) => u.id === id);
@@ -180,6 +192,7 @@ interface Row {
   financeiro: boolean | null;
   must_change_password: boolean;
   active: boolean;
+  sessao_versao: number | null;
   avatar_url: string | null;
   criado_em: string;
   atualizado_em: string;
@@ -195,6 +208,7 @@ const rowToUser = (r: Row): User => ({
   financeiro: r.financeiro ?? false,
   mustChangePassword: r.must_change_password,
   active: r.active,
+  sessaoVersao: r.sessao_versao ?? 0,
   avatarUrl: r.avatar_url ?? undefined,
   criadoEm: new Date(r.criado_em).toISOString(),
   atualizadoEm: new Date(r.atualizado_em).toISOString(),
@@ -225,6 +239,12 @@ export function sqlDeAtualizacao(id: string, patch: UserPatch, agora: string): {
   };
 }
 
+/**
+ * $1 id · $2 agora. Soma no próprio banco: dois pedidos ao mesmo tempo somam
+ * dois, e o resto da linha não é regravado com valores lidos antes.
+ */
+export const SQL_ENCERRAR_SESSOES = "UPDATE users SET sessao_versao = sessao_versao + 1, atualizado_em = $2 WHERE id = $1 RETURNING *";
+
 class PostgresUserStore implements UserStore {
   private pool: VercelPool;
   private ready: Promise<void> | null = null;
@@ -253,6 +273,9 @@ class PostgresUserStore implements UserStore {
         // Quem já existia nasce fora do time comercial: marcar é decisão do
         // administrador, não palpite da migração.
         .then(() => this.pool.sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS comercial boolean NOT NULL DEFAULT false`)
+        // 0 é também o que vale para a sessão emitida antes de a coluna existir:
+        // ninguém é desconectado na publicação.
+        .then(() => this.pool.sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS sessao_versao integer NOT NULL DEFAULT 0`)
         .then(() => this.migrarFinanceiro())
         .then(
           () => this.pool.sql`
@@ -338,6 +361,11 @@ class PostgresUserStore implements UserStore {
       UPDATE users SET password_hash = ${passwordHash}, must_change_password = ${mustChangePassword}, atualizado_em = ${new Date().toISOString()}
       WHERE id = ${id} RETURNING *
     `;
+    return rows[0] ? rowToUser(rows[0]) : null;
+  }
+  async encerrarSessoes(id: string) {
+    await this.ensureSchema();
+    const { rows } = await this.pool.query<Row>(SQL_ENCERRAR_SESSOES, [id, new Date().toISOString()]);
     return rows[0] ? rowToUser(rows[0]) : null;
   }
   async remove(id: string) {
