@@ -2,8 +2,7 @@
  * Diagrama unifilar do carregador veicular (EV) em SVG.
  *
  * Segue o mesmo estilo visual dos diagramas do Quadro de Cargas
- * (`src/lib/engenharia/quadro/diagramas.ts`): SVG puro, cores da GTA,
- * simbologia simplificada NBR 5410.
+ * (`src/lib/engenharia/quadro/diagramas.ts`): SVG puro, cores da GTA.
  */
 
 import type { SizingEV } from "./engine";
@@ -74,7 +73,7 @@ function simboloAterramento(cx: number, y: number): string {
 }
 
 function caixaCarga(cx: number, y: number, linhas: string[]): string {
-  const w = 150;
+  const w = 190;
   const h = 16 + linhas.length * 14;
   return [
     `<rect x="${cx - w / 2}" y="${y}" width="${w}" height="${h}" rx="6" fill="#FFFFFF" stroke="#1A2F4A" stroke-width="1.4"/>`,
@@ -183,14 +182,15 @@ export function svgUnifilarEV(d: DiagramaEVInput): { svg: string; largura: numbe
       `Circuito exclusivo`,
     ]));
 
-    // Aterramento dedicado (ao lado da carga)
-    const aterrX = cx - 90;
-    partes.push(`<line x1="${cx}" y1="${y + 50}" x2="${aterrX}" y2="${y + 50}" stroke="#1A2F4A" stroke-width="1.2" stroke-dasharray="4 3"/>`);
-    partes.push(simboloAterramento(aterrX, y + 50));
-    partes.push(txt(aterrX, y + 80, "Aterramento dedicado", { size: 7.5, cor: "#475569" }));
-    partes.push(txt(aterrX, y + 92, 'Haste 5/8" × 2,40 m', { size: 7.5, cor: "#475569" }));
+    // Aterramento dedicado (abaixo da carga)
+    const cargaH = 16 + 4 * 14;
+    const aterrY = y + cargaH + 10;
+    partes.push(`<line x1="${cx}" y1="${y + cargaH}" x2="${cx}" y2="${aterrY}" stroke="#1A2F4A" stroke-width="1.2" stroke-dasharray="4 3"/>`);
+    partes.push(simboloAterramento(cx, aterrY));
+    partes.push(txt(cx, aterrY + 30, "Aterramento dedicado", { size: 7.5, cor: "#475569" }));
+    partes.push(txt(cx, aterrY + 42, 'Haste 5/8" × 2,40 m', { size: 7.5, cor: "#475569" }));
 
-    maxY = Math.max(maxY, y + 104);
+    maxY = Math.max(maxY, aterrY + 54);
   }
 
   // Simbologia (legenda)
