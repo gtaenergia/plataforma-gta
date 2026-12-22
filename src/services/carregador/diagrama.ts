@@ -91,7 +91,7 @@ export function svgUnifilarEV(d: DiagramaEVInput): { svg: string; largura: numbe
   const partes: string[] = [];
 
   const COL = 200;
-  const largura = Math.max(640, pontos * COL + 240);
+  const largura = Math.max(640, pontos * COL + 340);
   const cx0 = largura / 2;
 
   // Cabeçalho
@@ -135,19 +135,19 @@ export function svgUnifilarEV(d: DiagramaEVInput): { svg: string; largura: numbe
     partes.push(`<line x1="${cx}" y1="${y}" x2="${cx}" y2="${y + 20}" stroke="#1A2F4A" stroke-width="1.6"/>`);
     y += 20;
 
-    // Quadro de proteção IP65 (borda tracejada, NBR 17019 — circuito exclusivo)
+    // Quadro de proteção IP65
     const qTop = y - 10;
     const qH = 28 + 16 + 16 + 28 + 20;
     partes.push(`<rect x="${cx - 50}" y="${qTop}" width="180" height="${qH}" rx="4" fill="none" stroke="#5B4FCF" stroke-width="1" stroke-dasharray="6 3"/>`);
     partes.push(txt(cx - 44, qTop - 3, `Quadro IP65${tagPonto}`, { size: 7.5, anchor: "start", cor: "#5B4FCF", peso: 600 }));
 
     // Disjuntor
-    partes.push(simboloDisjuntor(cx, y, `${s.disjuntorA} A · ${s.polos}P`, `Curva C${tagPonto}`));
+    partes.push(simboloDisjuntor(cx, y, `${s.disjuntorA} A · ${s.polos}P`, "Curva C"));
     y += 28;
     partes.push(`<line x1="${cx}" y1="${y}" x2="${cx}" y2="${y + 16}" stroke="#1A2F4A" stroke-width="1.6"/>`);
     y += 16;
 
-    // DPS (ramificação lateral) — antes do DR (NBR 5410 §6.3.5: protege o DR contra surtos)
+    // DPS (ramificação lateral, antes do DR)
     const dpsX = cx + 55;
     partes.push(`<line x1="${cx}" y1="${y}" x2="${dpsX - 20}" y2="${y}" stroke="#1A2F4A" stroke-width="1.2"/>`);
     partes.push(simboloDPS(dpsX, y - 12, `${s.nDps}× Cl. II`));
@@ -156,9 +156,9 @@ export function svgUnifilarEV(d: DiagramaEVInput): { svg: string; largura: numbe
     partes.push(`<line x1="${cx}" y1="${y}" x2="${cx}" y2="${y + 16}" stroke="#1A2F4A" stroke-width="1.6"/>`);
     y += 16;
 
-    // DR — após o DPS (NBR 17019: nunca Tipo AC; Tipo A com RDC-DD integrado ou Tipo B)
+    // DR (após o DPS)
     const drLabel = `DR Tipo ${s.drTipo} · ${s.disjuntorA} A`;
-    const drSub = `30 mA · ${s.polos}P (NBR 17019)`;
+    const drSub = `30 mA · ${s.polos}P`;
     partes.push(simboloDR(cx, y, drLabel, drSub));
     y += 28;
     partes.push(`<line x1="${cx}" y1="${y}" x2="${cx}" y2="${y + 20}" stroke="#1A2F4A" stroke-width="1.6"/>`);
@@ -180,7 +180,7 @@ export function svgUnifilarEV(d: DiagramaEVInput): { svg: string; largura: numbe
       `Ponto de recarga EV${tagPonto}`,
       `${d.potenciaKw.replace(".", ",")} kW · ${mono ? "Monofásico" : "Trifásico"}`,
       `Ib ${nf(s.correnteProjeto, 1)} A (In × 1,25)`,
-      `Circuito exclusivo (NBR 17019)`,
+      `Circuito exclusivo`,
     ]));
 
     // Aterramento dedicado (ao lado da carga)
@@ -193,14 +193,69 @@ export function svgUnifilarEV(d: DiagramaEVInput): { svg: string; largura: numbe
     maxY = Math.max(maxY, y + 104);
   }
 
+  // Simbologia (legenda)
+  const yLeg = maxY + 20;
+  partes.push(`<line x1="20" y1="${yLeg}" x2="${largura - 20}" y2="${yLeg}" stroke="#E2E8F0" stroke-width="0.8"/>`);
+  partes.push(txt(30, yLeg + 14, "SIMBOLOGIA", { size: 8, anchor: "start", cor: "#1A2F4A", peso: 700 }));
+
+  const legItems: { x: number; label: string; draw: string }[] = [];
+  const legY = yLeg + 28;
+  const legSpacing = Math.min(150, (largura - 60) / 4);
+
+  // Disjuntor
+  const lx1 = 40;
+  legItems.push({
+    x: lx1, label: "Disjuntor",
+    draw: [
+      `<rect x="${lx1 - 12}" y="${legY}" width="24" height="14" rx="2" fill="#FFF" stroke="#1A2F4A" stroke-width="1"/>`,
+      `<line x1="${lx1 - 6}" y1="${legY + 11}" x2="${lx1 + 5}" y2="${legY + 3}" stroke="#1A2F4A" stroke-width="1.4"/>`,
+    ].join(""),
+  });
+
+  // DR
+  const lx2 = lx1 + legSpacing;
+  legItems.push({
+    x: lx2, label: "Diferencial (DR)",
+    draw: [
+      `<rect x="${lx2 - 12}" y="${legY}" width="24" height="14" rx="2" fill="#FFF" stroke="#1A2F4A" stroke-width="1"/>`,
+      `<line x1="${lx2 - 6}" y1="${legY + 11}" x2="${lx2 + 5}" y2="${legY + 3}" stroke="#1A2F4A" stroke-width="1.4"/>`,
+      `<circle cx="${lx2 + 7}" cy="${legY + 7}" r="3" fill="none" stroke="#1A2F4A" stroke-width="0.8"/>`,
+    ].join(""),
+  });
+
+  // DPS
+  const lx3 = lx1 + legSpacing * 2;
+  legItems.push({
+    x: lx3, label: "DPS",
+    draw: [
+      `<rect x="${lx3 - 12}" y="${legY}" width="24" height="14" rx="2" fill="#FFF" stroke="#1A2F4A" stroke-width="1"/>`,
+      `<path d="M${lx3 - 4} ${legY + 3} L${lx3} ${legY + 7} L${lx3 - 4} ${legY + 11}" fill="none" stroke="#F26522" stroke-width="1.2"/>`,
+    ].join(""),
+  });
+
+  // Aterramento
+  const lx4 = lx1 + legSpacing * 3;
+  legItems.push({
+    x: lx4, label: "Aterramento",
+    draw: [
+      `<line x1="${lx4}" y1="${legY}" x2="${lx4}" y2="${legY + 6}" stroke="#1A2F4A" stroke-width="1.2"/>`,
+      `<line x1="${lx4 - 7}" y1="${legY + 6}" x2="${lx4 + 7}" y2="${legY + 6}" stroke="#1A2F4A" stroke-width="1.4"/>`,
+      `<line x1="${lx4 - 4}" y1="${legY + 9}" x2="${lx4 + 4}" y2="${legY + 9}" stroke="#1A2F4A" stroke-width="1"/>`,
+      `<line x1="${lx4 - 2}" y1="${legY + 12}" x2="${lx4 + 2}" y2="${legY + 12}" stroke="#1A2F4A" stroke-width="0.8"/>`,
+    ].join(""),
+  });
+
+  for (const item of legItems) {
+    partes.push(item.draw);
+    partes.push(txt(item.x, legY + 24, item.label, { size: 7, cor: "#475569" }));
+  }
+
   // Rodapé
-  const yRodape = maxY + 30;
-  const altura = yRodape + 56;
+  const yRodape = legY + 38;
+  const altura = yRodape + 32;
   partes.push(`<line x1="20" y1="${yRodape}" x2="${largura - 20}" y2="${yRodape}" stroke="#E2E8F0" stroke-width="0.8"/>`);
-  partes.push(txt(30, yRodape + 18, "NBR 5410:2004 · NBR 17019:2022 · IEC 61851 (Modo 3)", { size: 8, anchor: "start", cor: "#64748B" }));
-  partes.push(txt(30, yRodape + 32, "Diagrama esquemático — a instalação real pode exigir adaptações conforme o local.", { size: 8, anchor: "start", cor: "#64748B" }));
-  partes.push(txt(largura - 30, yRodape + 18, "GTA Energia", { size: 9, anchor: "end", cor: "#1A2F4A", peso: 700 }));
-  partes.push(txt(largura - 30, yRodape + 32, `Gerado em ${new Date().toLocaleDateString("pt-BR")}`, { size: 8, anchor: "end", cor: "#64748B" }));
+  partes.push(txt(30, yRodape + 18, "GTA Energia", { size: 9, anchor: "start", cor: "#1A2F4A", peso: 700 }));
+  partes.push(txt(largura - 30, yRodape + 18, new Date().toLocaleDateString("pt-BR"), { size: 8, anchor: "end", cor: "#64748B" }));
 
   return {
     svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${largura}" height="${altura}" viewBox="0 0 ${largura} ${altura}"><rect width="${largura}" height="${altura}" fill="#FFFFFF"/>${partes.join("")}</svg>`,
