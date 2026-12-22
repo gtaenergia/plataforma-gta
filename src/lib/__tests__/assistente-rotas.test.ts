@@ -174,6 +174,23 @@ describe("Assistente — rota", () => {
     expect(await lida(ADMIN, new Anthropic.APIError(undefined, undefined, "segredo interno", undefined))).not.toBe("");
   });
 
+  it("perguntas ao mesmo tempo não passam do limite, e a recusada não gasta a cota", async () => {
+    const LIA: Quem = { id: "u-lia", email: "lia@gta.com", name: "Lia Prado", role: "member" };
+    const { getUsoStore } = await import("@/lib/assistente/uso-store");
+    const uso = getUsoStore();
+    const usadas = () => uso.contarDesde(LIA.email, new Date(Date.now() - 3_600_000).toISOString());
+    for (let i = 0; i < LIMITE_POR_HORA - 1; i++) await uso.iniciar(LIA.email);
+
+    const antes = pedidos.length;
+    const respostas = await como(LIA, () => Promise.all(Array.from({ length: 8 }, () => rota.POST(pergunta()))));
+    const aceitas = respostas.filter((r) => r.status === 200);
+    await Promise.all(aceitas.map(eventos));
+    expect(aceitas.length).toBeLessThanOrEqual(1);
+    expect(respostas.filter((r) => r.status === 429)).toHaveLength(8 - aceitas.length);
+    expect(pedidos.length - antes).toBe(aceitas.length);
+    expect(await usadas()).toBe(LIMITE_POR_HORA - 1 + aceitas.length);
+  });
+
   it("limite de perguntas por pessoa, por hora: a seguinte é recusada sem chamar o modelo", async () => {
     const TIAGO: Quem = { id: "u-tiago", email: "tiago@gta.com", name: "Tiago Mendes", role: "member" };
     for (let i = 0; i < LIMITE_POR_HORA; i++) {

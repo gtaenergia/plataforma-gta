@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/session";
 import { pareceId } from "@/lib/documentos/envio";
-import { getUsoStore } from "@/lib/assistente/uso-store";
+import { getUsoStore, reservarUso } from "@/lib/assistente/uso-store";
 import type { UsoDeTokens } from "@/lib/assistente/config";
 import { ORIGEM_USO, propostaIaHabilitada } from "@/lib/proposta-ia/config";
 import { criarCliente, mensagemDoErro, NAO_CONFIGURADO } from "@/lib/proposta-ia/servidor";
@@ -78,16 +78,17 @@ export async function POST(req: Request, ctx: Ctx) {
   if (anexos.some((a) => !daConversa.has(a))) return NextResponse.json({ error: "Um dos anexos não é desta conversa." }, { status: 422 });
 
   const uso = getUsoStore(ORIGEM_USO);
-  const umaHoraAtras = new Date(Date.now() - 60 * 60 * 1000).toISOString();
-  if ((await uso.contarDesde(me.email, umaHoraAtras)) >= MENSAGENS_POR_HORA) {
+  const registro = await reservarUso(uso, me.email, MENSAGENS_POR_HORA);
+  if (!registro) {
     return NextResponse.json({ error: `Você atingiu o limite de ${MENSAGENS_POR_HORA} mensagens por hora. Tente de novo mais tarde.` }, { status: 429 });
   }
   if (!(await store.travar(id, me.email, TRAVA_S))) {
+    // A mensagem não foi feita: não gasta a cota de quem a mandou.
+    await uso.desfazer(registro);
     const atual = await store.get(id);
     return NextResponse.json({ error: "Há uma resposta sendo escrita nesta conversa agora. Espere ela terminar.", ocupadaPor: atual?.ocupadaPor ?? null }, { status: 409 });
   }
 
-  const registro = await uso.iniciar(me.email);
   const codificador = new TextEncoder();
   const quem = { email: me.email, nome: me.name || me.email };
 

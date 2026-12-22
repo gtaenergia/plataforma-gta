@@ -7,6 +7,7 @@ import type { UsoDeTokens } from "@/lib/assistente/config";
 import { getUsoStore } from "@/lib/assistente/uso-store";
 import { lerConteudo } from "@/lib/arquivos/leitura";
 import { getDocumentosStore } from "./documentos-store";
+import { abrirPdf } from "./abrir-pdf";
 import type { Documento } from "./arquivos";
 import { getLeiturasStore } from "./leituras-store";
 import {
@@ -497,22 +498,6 @@ async function lerPdf(
       return;
     }
     if (!(await gravar(avanco))) return; // a versão mudou: o arquivo foi trocado no meio da leitura
-  }
-}
-
-/**
- * As páginas do PDF e, quando dá para separá-las, o documento aberto. Protegido
- * por senha, as páginas contam (a árvore de páginas não é cifrada), mas
- * separadas sairiam ilegíveis: vai o arquivo inteiro.
- */
-async function abrirPdf(bytes: Uint8Array): Promise<{ pdf: PDFDocument | null; paginas: number | null }> {
-  try {
-    const pdf = await PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
-    const paginas = pdf.getPageCount();
-    if (paginas === 0) return { pdf: null, paginas: null };
-    return { pdf: pdf.isEncrypted ? null : pdf, paginas };
-  } catch {
-    return { pdf: null, paginas: null };
   }
 }
 

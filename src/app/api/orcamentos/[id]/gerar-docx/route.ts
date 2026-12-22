@@ -69,8 +69,9 @@ export async function POST(_req: Request, ctx: Ctx) {
       });
     }
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Erro ao gerar o documento.";
-    return NextResponse.json({ error: message }, { status: err instanceof ErroDeFigura ? 422 : 500 });
+    if (err instanceof ErroDeFigura) return NextResponse.json({ error: err.message }, { status: 422 });
+    console.error("Aprovações: a Revisão 00 não foi gerada —", err);
+    return NextResponse.json({ error: "Não foi possível gerar o documento agora. Tente de novo." }, { status: 500 });
   }
 
   const anexoId = crypto.randomUUID();

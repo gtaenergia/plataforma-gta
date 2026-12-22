@@ -5,7 +5,7 @@ import { ESFORCO, MAX_TOKENS, MODELO } from "../config";
 import { esquecerCopiasNaApi, garantirNaApi } from "./anexos";
 import { aprovacaoDaConversa } from "./aprovacao";
 import { FERRAMENTAS_DA_CONVERSA, Recusa, acharFerramenta, type ContextoDaFerramenta, type ResultadoDaFerramenta } from "./ferramentas";
-import { INSTRUCOES_CONVERSA, contextoDaConversa } from "./prompt";
+import { INSTRUCOES_CONVERSA, contextoDaConversa, descricaoDoAnexo, nomeDoAnexoNoTexto } from "./prompt";
 import { getConversasStore } from "./store";
 import { anexoPublico, cartaoPublico, type AnexoGuardado, type CartaoPublico, type Conversa, type MensagemDaConversa } from "./tipos";
 
@@ -93,25 +93,26 @@ async function blocosDosAnexos(ids: string[], porId: Map<string, AnexoGuardado>,
   for (const id of ids) {
     const a = porId.get(id);
     if (!a) continue;
+    const nome = nomeDoAnexoNoTexto(a);
     if (a.leitura === "texto" && a.texto) {
-      blocos.push({ type: "document", source: { type: "text", media_type: "text/plain", data: a.texto }, title: a.nome });
+      blocos.push({ type: "document", source: { type: "text", media_type: "text/plain", data: a.texto }, title: nome });
       continue;
     }
     if ((a.leitura === "pdf" || a.leitura === "imagem") && incluir.has(a.id)) {
       if (a.semOriginal && !a.fileId) {
-        blocos.push({ type: "text", text: `[Anexo antigo "${a.nome}": o arquivo não está mais disponível para leitura.]` });
+        blocos.push({ type: "text", text: `[Anexo antigo "${nome}": o arquivo não está mais disponível para leitura.]` });
         continue;
       }
       const fileId = await garantirNaApi(a, cliente);
       blocos.push(
         a.leitura === "pdf"
-          ? { type: "document", source: { type: "file", file_id: fileId }, title: a.nome }
+          ? { type: "document", source: { type: "file", file_id: fileId }, title: nome }
           : { type: "image", source: { type: "file", file_id: fileId } },
       );
       continue;
     }
-    const motivo = a.leitura === "sem_leitura" ? a.descricao : "arquivo anterior, fora da janela de leitura desta mensagem";
-    blocos.push({ type: "text", text: `[Anexo "${a.nome}" — ${motivo}]` });
+    const motivo = a.leitura === "sem_leitura" ? descricaoDoAnexo(a) : "arquivo anterior, fora da janela de leitura desta mensagem";
+    blocos.push({ type: "text", text: `[Anexo "${nome}" — ${motivo}]` });
   }
   return blocos;
 }

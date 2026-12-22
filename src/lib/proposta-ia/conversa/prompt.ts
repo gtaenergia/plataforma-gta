@@ -1,5 +1,6 @@
 import { formatBRL } from "@/lib/format";
 import { montarFormaPagamento } from "@/lib/condicoes-pagamento";
+import { emUmaLinha } from "@/lib/arquivos/nomes";
 import { configuradorDoTipo, TIPOS_SERVICO } from "../catalogo";
 import { totalDosItens } from "../estado";
 import { faltando, configuradorPendente, referenciaDaConversa, temRevisaoPendente } from "./regras";
@@ -71,6 +72,15 @@ ${CATALOGO}`;
 
 const linha = (rotulo: string, valor: string | number | undefined | null) => (valor === undefined || valor === null || valor === "" ? "" : `${rotulo}: ${valor}\n`);
 
+/*
+ * O nome e a descrição de um anexo citam nomes de dentro do arquivo, escolhidos
+ * por quem o montou. Vão ao modelo numa linha só; a limpeza é feita também aqui
+ * porque as descrições gravadas antes dela continuam no banco. Os nomes enviados
+ * têm até 150 caracteres (nomeDoAnexo).
+ */
+export const nomeDoAnexoNoTexto = (a: Pick<AnexoGuardado, "nome">) => emUmaLinha(a.nome, 150);
+export const descricaoDoAnexo = (a: Pick<AnexoGuardado, "descricao">) => emUmaLinha(a.descricao, 1_200);
+
 /**
  * O estado da proposta para o modelo, a cada mensagem. É daqui que ele sabe o
  * que já foi registrado, o documento atual e o que falta — o histórico só
@@ -127,16 +137,17 @@ export function contextoDaConversa(p: {
   if (p.anexos.length) {
     s += "\n# Anexos da conversa\n";
     for (const a of p.anexos) {
+      const descricao = descricaoDoAnexo(a);
       const como = a.semOriginal
         ? "arquivo antigo, sem cópia na plataforma"
         : a.leitura === "sem_leitura"
-          ? `SEM LEITURA: ${a.descricao}`
+          ? `SEM LEITURA: ${descricao}`
           : a.leitura === "texto"
-            ? `lido como texto (${a.descricao})`
+            ? `lido como texto (${descricao})`
             : a.leitura === "imagem"
               ? "imagem (pode ir ao documento com inserir_imagem)"
               : "PDF";
-      s += `- ${a.id} — ${a.nome} — ${como} — enviado por ${a.enviadoPorNome}\n`;
+      s += `- ${a.id} — ${nomeDoAnexoNoTexto(a)} — ${como} — enviado por ${a.enviadoPorNome}\n`;
     }
   }
 

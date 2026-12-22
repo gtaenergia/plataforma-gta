@@ -164,7 +164,7 @@ export interface CartaoDaConversa {
   destino?: string;
   /** Último erro ao confirmar (o cartão volta a pendente para tentar de novo). */
   erro?: string;
-  /** Só do servidor: o que a ação precisa (campos do configurador, referência alvo). Nunca vai à tela. */
+  /** Só do servidor: o que a ação precisa (campos do configurador, referência alvo, impressão digital do conteúdo a enviar). Nunca vai à tela. */
   dados: Record<string, unknown>;
   criadoEm: string;
 }

@@ -48,6 +48,16 @@ export class ErroDeFigura extends Error {
   }
 }
 
+/**
+ * O motivo a acrescentar à mensagem: o que já foi escrito para a pessoa, ou
+ * nada. A causa interna (biblioteca, disco, armazenamento) vai só para o log.
+ */
+function motivoParaAPessoa(causa: unknown): string {
+  if (causa instanceof ErroDeFigura) return ` ${causa.message}`;
+  console.error("Figura do documento: falha interna —", causa);
+  return "";
+}
+
 /** 1 px (96 por polegada, a unidade do `docx`) = 15 twips (1440 por polegada). */
 const TWIPS_POR_PX = 15;
 const PX_POR_CM = 96 / 2.54;
@@ -206,8 +216,7 @@ function graficoRun(lib: Bibliotecas, n: number, g: FiguraGrafico, larguraUtilPx
       altText: { name: `Figura ${n}`, description: `Gráfico de colunas: ${g.titulo}. ${g.legenda}`, title: g.titulo },
     });
   } catch (e) {
-    const motivo = e instanceof Error ? ` ${e.message}` : "";
-    throw new ErroDeFigura(`O gráfico da figura ${nomeDaFigura(n, g)} não pôde ser montado.${motivo}`);
+    throw new ErroDeFigura(`O gráfico da figura ${nomeDaFigura(n, g)} não pôde ser montado.${motivoParaAPessoa(e)}`);
   }
 }
 
@@ -276,8 +285,7 @@ export async function aplicarFiguras(docx: Buffer, figuras: Figura[], lerImagem:
       try {
         return await lerImagem(f.anexoId);
       } catch (e) {
-        const motivo = e instanceof Error && e.message ? ` ${e.message}` : "";
-        throw new ErroDeFigura(`Não foi possível ler a imagem da figura ${nomeDaFigura(i + 1, f)}.${motivo}`);
+        throw new ErroDeFigura(`Não foi possível ler a imagem da figura ${nomeDaFigura(i + 1, f)}.${motivoParaAPessoa(e)}`);
       }
     }),
   );

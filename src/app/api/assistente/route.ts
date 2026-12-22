@@ -11,7 +11,7 @@ import {
 } from "@/lib/assistente/config";
 import { responder, type MensagemDoChat } from "@/lib/assistente/conversa";
 import { mensagemDoErro } from "@/lib/assistente/erros";
-import { getUsoStore } from "@/lib/assistente/uso-store";
+import { getUsoStore, reservarUso } from "@/lib/assistente/uso-store";
 import { limitesDoDia } from "@/lib/expediente/regras";
 import { hojeEmSaoPaulo } from "@/lib/expediente/referencia";
 import { temPermissao } from "@/lib/rbac/resolve";
@@ -94,15 +94,6 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: `A pergunta passa de ${MAX_CARACTERES_MENSAGEM.toLocaleString("pt-BR")} caracteres. Resuma e tente de novo.` }, { status: 422 });
   }
 
-  const uso = getUsoStore();
-  const umaHoraAtras = new Date(Date.now() - 60 * 60 * 1000).toISOString();
-  if ((await uso.contarDesde(me.email, umaHoraAtras)) >= LIMITE_POR_HORA) {
-    return NextResponse.json(
-      { error: `Você atingiu o limite de ${LIMITE_POR_HORA} perguntas por hora. Tente de novo mais tarde.` },
-      { status: 429 },
-    );
-  }
-
   const quem = {
     email: me.email,
     nome: me.name,
@@ -110,7 +101,14 @@ export async function POST(req: Request) {
     podeVerEquipe: await temPermissao(me, "tracker.ver_equipe"),
     verFinanceiro: await temPermissao(me, "financeiro.ver"),
   };
-  const registro = await uso.iniciar(me.email);
+  const uso = getUsoStore();
+  const registro = await reservarUso(uso, me.email, LIMITE_POR_HORA);
+  if (!registro) {
+    return NextResponse.json(
+      { error: `Você atingiu o limite de ${LIMITE_POR_HORA} perguntas por hora. Tente de novo mais tarde.` },
+      { status: 429 },
+    );
+  }
   const codificador = new TextEncoder();
 
   const corpo = new ReadableStream<Uint8Array>({

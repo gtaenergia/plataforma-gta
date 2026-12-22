@@ -4,9 +4,8 @@ import Anthropic from "@anthropic-ai/sdk";
 import { renderDocx } from "@/lib/docx/generate";
 import { getPropostaStore } from "@/lib/propostas/store";
 import { SERVICO_IA, type Proposta } from "@/lib/propostas/types";
-import { getUsoStore } from "@/lib/assistente/uso-store";
 import { getService } from "@/services/registry";
-import { LIMITE_POR_HORA, ORIGEM_USO } from "./config";
+import { LIMITE_POR_HORA } from "./config";
 import { lerDados, montarFormData, type DadosPropostaIa } from "./estado";
 
 /** O cliente da API. A credencial vem do ambiente do servidor e nunca vai ao navegador. */
@@ -56,12 +55,6 @@ export async function docxDaProposta(dados: Partial<DadosPropostaIa>, propostaId
     });
   }
   return { buffer, referencia: String((data as Record<string, unknown>).referencia ?? "proposta") };
-}
-
-/** Redações e alterações da pessoa na última hora. */
-export async function passouDoLimite(email: string): Promise<boolean> {
-  const umaHoraAtras = new Date(Date.now() - 60 * 60 * 1000).toISOString();
-  return (await getUsoStore(ORIGEM_USO).contarDesde(email, umaHoraAtras)) >= LIMITE_POR_HORA;
 }
 
 export const MENSAGEM_LIMITE = `Você atingiu o limite de ${LIMITE_POR_HORA} redações por hora. Tente de novo mais tarde.`;

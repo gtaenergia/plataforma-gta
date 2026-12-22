@@ -7,23 +7,23 @@ import { COND_PADRAO } from "@/lib/condicoes-pagamento";
 import { diaEmSaoPaulo } from "@/lib/expediente/regras";
 import { devolverAoComercial, negociacaoDaProposta } from "@/lib/crm/retorno";
 import { getPropostaStore } from "@/lib/propostas/store";
-import { SERVICO_IA } from "@/lib/propostas/types";
+import { SERVICO_IA, type Proposta } from "@/lib/propostas/types";
 import { getOrcamentoStore } from "@/lib/orcamentos/store";
 import { removerAnexo, salvarAnexo } from "@/lib/orcamentos/anexo-store";
 import { DOCX_CONTENT_TYPE, sanitizarNomeAnexo, type AnexoRef, type Orcamento } from "@/lib/orcamentos/types";
 import { criarOrcamentoDaProposta, valorEMetaDoForm } from "@/lib/orcamentos/da-proposta";
-import { getUsoStore } from "@/lib/assistente/uso-store";
+import { getUsoStore, reservarUso } from "@/lib/assistente/uso-store";
 import type { UsoDeTokens } from "@/lib/assistente/config";
 import { getService } from "@/services/registry";
 import { configuradorDoTipo } from "../catalogo";
 import { getSolarParams } from "@/services/solar/params";
-import { ORIGEM_USO } from "../config";
+import { LIMITE_POR_HORA, ORIGEM_USO } from "../config";
 import { preparoSchema, type AnexoProposta } from "../estado";
 import { dadosComuns, lerFaturaSolar, montarEntradaSolar } from "../preparo";
-import { criarCliente, mensagemDoErro, passouDoLimite } from "../servidor";
+import { criarCliente, mensagemDoErro } from "../servidor";
 import { validarCampos } from "../campos-configurador";
 import { garantirNaApi } from "./anexos";
-import { formDaProposta, montarDocx, sincronizarProposta } from "./documento";
+import { formDaProposta, impressaoDoConteudo, montarDocx, sincronizarProposta } from "./documento";
 import { conversaDaProposta } from "./migracao";
 import { aprovacaoDaConversa, CONFIGURADOR_DEPOIS_DO_ENVIO } from "./aprovacao";
 import { faltando, temRevisaoPendente } from "./regras";
@@ -144,9 +144,9 @@ async function abrirConfigurador(c: Conversa, cartao: CartaoDaConversa, me: User
     const p = await getSolarParams();
     dados = { ...dados, fator: p.fator, viagens: p.viagens, eficiencia: p.eficiencia, overloadDesejado: p.overloadDesejado };
     if (formulario.anexos.length || formulario.descricao) {
-      if (await passouDoLimite(me.email)) throw new AcaoRecusada("Você atingiu o limite de pedidos por hora. Tente de novo mais tarde.", 429);
       const uso = getUsoStore(ORIGEM_USO);
-      const registro = await uso.iniciar(me.email);
+      const registro = await reservarUso(uso, me.email, LIMITE_POR_HORA);
+      if (!registro) throw new AcaoRecusada("Você atingiu o limite de pedidos por hora. Tente de novo mais tarde.", 429);
       let consumo: UsoDeTokens = { entrada: 0, saida: 0, cacheLeitura: 0, cacheEscrita: 0 };
       let rodadas = 0;
       try {
@@ -209,17 +209,29 @@ async function anexarRevisao(orc: Orcamento, revisao: number, referencia: string
   return true;
 }
 
-/** A proposta pronta para gerar: a da conversa (sincronizada agora) ou a do configurador, já gerada lá. */
-async function propostaParaGerar(c: Conversa, me: User, hoje: string) {
+/** O cartão vale para o conteúdo que estava na tela quando ele apareceu; os de antes desta regra não dizem qual era. */
+async function conferirConteudo(c: Conversa, cartao: CartaoDaConversa, doConfigurador?: Proposta): Promise<void> {
+  if (cartao.dados.conteudo !== (await impressaoDoConteudo(c, doConfigurador))) {
+    throw new AcaoRecusada("O conteúdo da proposta mudou depois deste cartão. Confira o documento e peça o envio de novo na conversa.", 409);
+  }
+}
+
+/**
+ * A proposta pronta para gerar: a da conversa (sincronizada agora) ou a do
+ * configurador, já gerada lá. Só com o mesmo conteúdo que o cartão mostrou.
+ */
+async function propostaParaGerar(c: Conversa, cartao: CartaoDaConversa, me: User, hoje: string) {
   const store = getPropostaStore();
   if (c.estado.configurador?.situacao === "aceito") {
     const p = c.estado.configurador.propostaId ? await store.get(c.estado.configurador.propostaId) : null;
     if (!p || p.status !== "gerada" || !p.formGerado) throw new AcaoRecusada("A proposta do configurador ainda não foi gerada. Gere o documento no configurador e envie depois.", 409);
+    await conferirConteudo(c, cartao, p);
     return { proposta: p, form: p.formGerado };
   }
   if (!c.estado.documento) throw new AcaoRecusada("O documento ainda não foi redigido.", 409);
   const falta = faltando(c.estado.dados);
   if (falta.length) throw new AcaoRecusada(`Ainda falta ${falta.join(", ")}.`, 409);
+  await conferirConteudo(c, cartao);
   const p = await sincronizarProposta(c, me, hoje);
   if (!p) throw new AcaoRecusada("Não foi possível preparar a proposta.", 500);
   const form = formDaProposta(p);
@@ -227,12 +239,12 @@ async function propostaParaGerar(c: Conversa, me: User, hoje: string) {
   return { proposta: p, form };
 }
 
-async function enviar(c: Conversa, me: User): Promise<{ resultado: string; destino: string; conversa: Conversa }> {
+async function enviar(c: Conversa, cartao: CartaoDaConversa, me: User): Promise<{ resultado: string; destino: string; conversa: Conversa }> {
   if (!(await temPermissao(me, "orcamentos.criar"))) throw new AcaoRecusada("Você não tem permissão para enviar propostas para Aprovações. Peça a quem tem, ou a um administrador.", 403);
   // Envio cuja aprovação foi excluída não conta: a proposta vai de novo, com a mesma referência.
   if (c.estado.envio && (await getOrcamentoStore().get(c.estado.envio.orcamentoId))) throw new AcaoRecusada("A proposta já foi enviada.", 409);
   const hoje = diaEmSaoPaulo(new Date().toISOString());
-  const { proposta, form } = await propostaParaGerar(c, me, hoje);
+  const { proposta, form } = await propostaParaGerar(c, cartao, me, hoje);
   const doc = await montarDocx(proposta.serviceKey, form, proposta.id);
   const propostas = getPropostaStore();
   const gerada = (await propostas.update(proposta.id, { status: "gerada", formGerado: form, referencia: doc.referencia || proposta.referencia })) ?? proposta;
@@ -270,7 +282,7 @@ async function novaRevisao(c: Conversa, cartao: CartaoDaConversa, me: User): Pro
   if (orc.estacao === "cancelado") throw new AcaoRecusada("A aprovação desta proposta foi cancelada. Ela precisa ser reaberta em Aprovações antes de uma nova revisão.", 409);
 
   const hoje = diaEmSaoPaulo(new Date().toISOString());
-  const { proposta, form } = await propostaParaGerar(c, me, hoje);
+  const { proposta, form } = await propostaParaGerar(c, cartao, me, hoje);
   const doc = await montarDocx(proposta.serviceKey, form, proposta.id);
   const gerada = (await getPropostaStore().update(proposta.id, { status: "gerada", formGerado: form })) ?? proposta;
   const revisao = Math.max(envio.revisao, ...orc.anexos.map((a) => a.revisao)) + 1;
@@ -348,7 +360,7 @@ export async function resolverCartao(p: { conversaId: string; cartaoId: string; 
       } else if (cartao.tipo === "configurador") {
         ({ resultado, destino } = await abrirConfigurador(conversa, cartao, p.me, p.sinal));
       } else if (cartao.tipo === "enviar") {
-        ({ resultado, destino } = await enviar(conversa, p.me));
+        ({ resultado, destino } = await enviar(conversa, cartao, p.me));
       } else if (cartao.tipo === "nova_revisao") {
         ({ resultado, destino } = await novaRevisao(conversa, cartao, p.me));
       } else {

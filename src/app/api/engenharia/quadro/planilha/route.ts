@@ -27,6 +27,7 @@ export async function POST(req: Request) {
       },
     });
   } catch (e) {
-    return NextResponse.json({ error: e instanceof Error ? e.message : "Falha ao gerar a planilha." }, { status: 500 });
+    console.error("Planilha do quadro de cargas: falha interna —", e);
+    return NextResponse.json({ error: "Não foi possível gerar a planilha agora. Tente de novo." }, { status: 500 });
   }
 }

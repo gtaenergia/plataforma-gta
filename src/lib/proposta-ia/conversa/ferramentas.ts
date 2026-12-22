@@ -11,7 +11,7 @@ import { aprovacaoDaConversa, CONFIGURADOR_DEPOIS_DO_ENVIO, CONFIGURADOR_EM_APRO
 import { totalDosItens } from "../estado";
 import { MAX_FIGURAS, figuraGraficoSchema, type Figura } from "../figuras";
 import { camposDoConfigurador, descreverCampos, validarCampos } from "../campos-configurador";
-import { sincronizarProposta } from "./documento";
+import { impressaoDoConteudo, sincronizarProposta } from "./documento";
 import { getConversasStore } from "./store";
 import { PEDIDO_DO_CONFIGURADOR } from "./prompt";
 import { conferirDocumento, configuradorPendente, faltando, referenciaDaConversa, temRevisaoPendente } from "./regras";
@@ -417,6 +417,8 @@ const removerFigura: FerramentaDaConversa = {
 
 const vazio = z.object({}).passthrough();
 
+const CARTAO_DO_CONTEUDO = "O cartão vale para o conteúdo atual: se os dados ou o documento mudarem antes do clique, chame a ferramenta de novo.";
+
 const enviarParaAprovacao: FerramentaDaConversa = {
   rotulo: "Preparando o envio…",
   esquema: vazio,
@@ -459,9 +461,9 @@ const enviarParaAprovacao: FerramentaDaConversa = {
       ],
       botaoConfirmar: "Enviar para Aprovações",
       botaoCancelar: "Agora não",
-      dados: { versao: c.estado.versaoDocumento },
+      dados: { conteudo: await impressaoDoConteudo(c) },
     });
-    return { cartao, paraOModelo: json({ cartao: "Mostrado. NADA foi enviado ainda: o envio acontece quando a pessoa clicar." }) };
+    return { cartao, paraOModelo: json({ cartao: `Mostrado. NADA foi enviado ainda: o envio acontece quando a pessoa clicar. ${CARTAO_DO_CONTEUDO}` }) };
   },
 };
 
@@ -497,9 +499,9 @@ const enviarNovaRevisao: FerramentaDaConversa = {
       ],
       botaoConfirmar: "Enviar revisão",
       botaoCancelar: "Agora não",
-      dados: { resumo: e.resumo },
+      dados: { resumo: e.resumo, conteudo: await impressaoDoConteudo(c) },
     });
-    return { cartao, paraOModelo: json({ cartao: "Mostrado. NADA foi enviado ainda." }) };
+    return { cartao, paraOModelo: json({ cartao: `Mostrado. NADA foi enviado ainda. ${CARTAO_DO_CONTEUDO}` }) };
   },
 };
 

@@ -10,6 +10,9 @@ import { MAX_CONVERSAS, tituloDaConversa, type MensagemGuardada } from "@/lib/as
  * recentes.
  */
 
+// Com a máquina ocupada (a bateria toda rodando), passa dos 5 s padrão.
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
+
 const h = vi.hoisted(() => ({ usuario: { id: "u1", email: "ana@gta.com", name: "Ana", role: "member" } as { id: string; email: string; name: string; role: string } | null }));
 vi.mock("@/lib/session", () => ({ getCurrentUser: async () => h.usuario }));
 

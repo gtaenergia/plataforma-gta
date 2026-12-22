@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { renderDocx } from "@/lib/docx/generate";
@@ -25,6 +26,34 @@ export function formDaProposta(p: Proposta): Record<string, unknown> | null {
     return d.rascunho ? montarFormData(d) : null;
   }
   return p.formGerado ?? null;
+}
+
+/** JSON com as chaves em ordem: o banco não guarda a ordem em que elas foram escritas. */
+const emOrdem = (v: unknown): unknown =>
+  v && typeof v === "object" && !Array.isArray(v)
+    ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, x]) => [k, emOrdem(x)]))
+    : Array.isArray(v)
+      ? v.map(emOrdem)
+      : v;
+
+/**
+ * A impressão digital do que vai no documento. O cartão de envio guarda a do
+ * momento em que foi mostrado, e a confirmação confere com a de agora: numa
+ * conversa de várias pessoas, os dados e o texto podem mudar entre a leitura e
+ * o clique. A data de emissão que ninguém informou fica de fora (é a do dia do
+ * envio, no cartão ou não), assim como a negociação, que não sai no documento.
+ */
+export async function impressaoDoConteudo(c: Conversa, doConfigurador?: Proposta | null): Promise<string> {
+  let conteudo: unknown;
+  if (c.estado.configurador?.situacao === "aceito") {
+    const p = doConfigurador ?? (c.estado.configurador.propostaId ? await getPropostaStore().get(c.estado.configurador.propostaId) : null);
+    conteudo = [p?.serviceKey, p?.formGerado];
+  } else {
+    const { negociacaoId: _fora, ...dados } = dadosDaPropostaIa(c, "");
+    void _fora;
+    conteudo = [SERVICO_IA, dados];
+  }
+  return crypto.createHash("sha256").update(JSON.stringify(emOrdem(conteudo))).digest("hex");
 }
 
 /** Monta o .docx a partir de um formData já no formato do serviço. */

@@ -73,7 +73,8 @@ export interface ConversasStore {
   resolverCartao(id: string, situacao: "confirmado" | "cancelado", quem: { email: string; nome: string }): Promise<CartaoDaConversa | null>;
   atualizarCartao(id: string, patch: Partial<Pick<CartaoDaConversa, "situacao" | "resultado" | "destino" | "erro" | "resolvidoPor" | "resolvidoPorNome" | "resolvidoEm">>): Promise<CartaoDaConversa | null>;
 
-  criarAnexo(a: AnexoGuardado): Promise<void>;
+  /** Falso = a conversa já tem `maximo` anexos, e este não ficou. */
+  criarAnexo(a: AnexoGuardado, maximo?: number): Promise<boolean>;
   anexo(id: string): Promise<AnexoGuardado | null>;
   anexos(conversaId: string): Promise<AnexoGuardado[]>;
   guardarFileId(id: string, fileId: string | null): Promise<void>;
@@ -276,9 +277,11 @@ class JsonConversasStore implements ConversasStore {
     });
   }
 
-  async criarAnexo(a: AnexoGuardado) {
-    await this.mudar((d) => {
+  async criarAnexo(a: AnexoGuardado, maximo = Infinity) {
+    return this.mudar((d) => {
+      if (d.anexos.filter((x) => x.conversaId === a.conversaId).length >= maximo) return false;
       d.anexos.push(a);
+      return true;
     });
   }
   async anexo(id: string) {
@@ -584,10 +587,16 @@ class PostgresConversasStore implements ConversasStore {
     return rows[0]?.cartao ?? null;
   }
 
-  async criarAnexo(a: AnexoGuardado) {
+  async criarAnexo(a: AnexoGuardado, maximo?: number) {
     await this.esquema();
     await this.pool.sql`
       INSERT INTO proposta_conversa_anexos (id, conversa_id, anexo, enviado_em) VALUES (${a.id}, ${a.conversaId}, ${JSON.stringify(a)}, ${a.enviadoEm})`;
+    if (maximo === undefined) return true;
+    // Conta depois de gravar, já com este: dois registros simultâneos não passam juntos do limite.
+    const { rows } = await this.pool.sql<{ n: string }>`SELECT count(*)::text AS n FROM proposta_conversa_anexos WHERE conversa_id = ${a.conversaId}`;
+    if (Number(rows[0]?.n ?? 0) <= maximo) return true;
+    await this.pool.sql`DELETE FROM proposta_conversa_anexos WHERE id = ${a.id}`;
+    return false;
   }
   async anexo(id: string) {
     await this.esquema();

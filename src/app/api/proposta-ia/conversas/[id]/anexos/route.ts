@@ -3,7 +3,7 @@ import crypto from "node:crypto";
 import { getCurrentUser } from "@/lib/session";
 import { pareceId } from "@/lib/documentos/envio";
 import { getConversasStore } from "@/lib/proposta-ia/conversa/store";
-import { nomeDoAnexo, registrarAnexo, salvarOriginal } from "@/lib/proposta-ia/conversa/anexos";
+import { ConversaCheia, nomeDoAnexo, registrarAnexo, salvarOriginal } from "@/lib/proposta-ia/conversa/anexos";
 import { limparRestosDaConversa } from "@/lib/proposta-ia/conversa/exclusao";
 import { MAX_ANEXOS_POR_CONVERSA, MAX_BYTES_ANEXO, MAX_BYTES_ENVIO_DIRETO_PELA_ROTA, anexoPublico } from "@/lib/proposta-ia/conversa/tipos";
 
@@ -36,7 +36,7 @@ export async function POST(req: Request, ctx: Ctx) {
   const store = getConversasStore();
   if (!pareceId(id) || !(await store.get(id))) return NextResponse.json({ error: "Conversa não encontrada." }, { status: 404 });
   if ((await store.anexos(id)).length >= MAX_ANEXOS_POR_CONVERSA) {
-    return NextResponse.json({ error: `A conversa já tem ${MAX_ANEXOS_POR_CONVERSA} anexos, o máximo.` }, { status: 409 });
+    return NextResponse.json({ error: new ConversaCheia().message }, { status: 409 });
   }
   let form: FormData;
   try {
@@ -63,6 +63,7 @@ export async function POST(req: Request, ctx: Ctx) {
     }
     return NextResponse.json({ anexo: anexoPublico(anexo) }, { status: 201 });
   } catch (e) {
+    if (e instanceof ConversaCheia) return NextResponse.json({ error: e.message }, { status: 409 });
     console.error("Proposta em conversa: o anexo não foi guardado —", e);
     return NextResponse.json({ error: "Não foi possível guardar o arquivo agora. Tente de novo." }, { status: 502 });
   }

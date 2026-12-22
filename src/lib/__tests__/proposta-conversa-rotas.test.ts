@@ -123,6 +123,129 @@ describe("mensagens", () => {
   });
 });
 
+describe("cota de mensagens por hora", () => {
+  it("mensagens ao mesmo tempo, em conversas diferentes, não passam do limite; a recusada não gasta a cota", async () => {
+    const LIA = { id: "u3", email: "lia@gta.com", name: "Lia Prado", role: "member", active: true };
+    const ids: string[] = [];
+    for (let i = 0; i < 6; i++) ids.push(await criarConversa());
+    const { getUsoStore } = await import("@/lib/assistente/uso-store");
+    const { ORIGEM_USO } = await import("@/lib/proposta-ia/config");
+    const { MENSAGENS_POR_HORA } = await import("@/lib/proposta-ia/conversa/regras");
+    const { POST } = await import("@/app/api/proposta-ia/conversas/[id]/mensagens/route");
+    const uso = getUsoStore(ORIGEM_USO);
+    const usadas = () => uso.contarDesde(LIA.email, new Date(Date.now() - 3_600_000).toISOString());
+    for (let i = 0; i < MENSAGENS_POR_HORA - 1; i++) await uso.iniciar(LIA.email);
+
+    h.usuario = LIA;
+    const stream = vi.fn(() => respostaDeTexto("Qual é o cliente?"));
+    h.cliente = { beta: { messages: { stream } }, files: { upload: vi.fn() } };
+    const enviar = (id: string) => POST(new Request("http://x", { method: "POST", body: JSON.stringify({ texto: "oi" }) }), ctx({ id }));
+    const respostas = await Promise.all(ids.map(enviar));
+    const aceitas = respostas.filter((r) => r.status === 200);
+    await Promise.all(aceitas.map(lerNdjson));
+    expect(aceitas.length).toBeLessThanOrEqual(1);
+    expect(respostas.filter((r) => r.status === 429)).toHaveLength(6 - aceitas.length);
+    expect(stream).toHaveBeenCalledTimes(aceitas.length);
+    expect(await usadas()).toBe(MENSAGENS_POR_HORA - 1 + aceitas.length);
+
+    // A conversa da mensagem recusada não fica presa.
+    const { getConversasStore } = await import("@/lib/proposta-ia/conversa/store");
+    for (const id of ids) {
+      expect(await getConversasStore().travar(id, BRUNO.email, 1)).toBe(true);
+      await getConversasStore().soltar(id, BRUNO.email);
+    }
+  });
+
+  it("a mensagem recusada porque a conversa está ocupada não gasta a cota", async () => {
+    const id = await criarConversa();
+    const { getConversasStore } = await import("@/lib/proposta-ia/conversa/store");
+    const { getUsoStore } = await import("@/lib/assistente/uso-store");
+    const { ORIGEM_USO } = await import("@/lib/proposta-ia/config");
+    const { POST } = await import("@/app/api/proposta-ia/conversas/[id]/mensagens/route");
+    const usadas = () => getUsoStore(ORIGEM_USO).contarDesde(ANA.email, new Date(Date.now() - 3_600_000).toISOString());
+    await getConversasStore().travar(id, BRUNO.email, 60);
+    const antes = await usadas();
+    expect((await POST(new Request("http://x", { method: "POST", body: JSON.stringify({ texto: "oi" }) }), ctx({ id }))).status).toBe(409);
+    expect(await usadas()).toBe(antes);
+    await getConversasStore().soltar(id, BRUNO.email);
+  });
+});
+
+/** Um corpo que nunca acaba, contando o que já foi pedido dele. */
+function corpoSemFim(comeco = "") {
+  const lido = { bytes: 0 };
+  const pedaco = new TextEncoder().encode(" ".repeat(64 * 1024));
+  const corpo = new ReadableStream<Uint8Array>({
+    start(c) {
+      if (comeco) c.enqueue(new TextEncoder().encode(comeco));
+    },
+    pull(c) {
+      lido.bytes += pedaco.length;
+      // Quem lê sem limite para aqui, com erro, em vez de encher a memória do teste.
+      if (lido.bytes > 200 * 1024 * 1024) c.error(new Error("leu sem limite"));
+      else c.enqueue(pedaco);
+    },
+  });
+  return { corpo, lido };
+}
+
+describe("registrar um envio direto: tamanho e quantidade", () => {
+  const LOJA = "https://lojagta123.public.blob.vercel-storage.com";
+  beforeAll(() => {
+    process.env.BLOB_READ_WRITE_TOKEN = "vercel_blob_rw_LojaGTA123_segredo";
+  });
+  afterAll(() => {
+    delete process.env.BLOB_READ_WRITE_TOKEN;
+    vi.unstubAllGlobals();
+  });
+  async function registrar(id: string, corpo: BodyInit) {
+    const { POST } = await import("@/app/api/proposta-ia/conversas/[id]/anexos/registrar/route");
+    return POST(new Request("http://x", { method: "POST", body: corpo, duplex: "half" } as RequestInit), ctx({ id }));
+  }
+  const pedido = (id: string, arquivo: string) => JSON.stringify({ url: `${LOJA}/propostas/${id}/${arquivo}`, nome: arquivo });
+
+  it("corpo sem fim: recusado depois de poucos KB", async () => {
+    const id = await criarConversa();
+    const { corpo, lido } = corpoSemFim('{"nome":"');
+    expect((await registrar(id, corpo)).status).toBe(413);
+    expect(lido.bytes).toBeLessThan(512 * 1024);
+  });
+
+  it("arquivo acima do limite no armazenamento: para de baixar no limite, com ou sem o tamanho declarado", async () => {
+    const id = await criarConversa();
+    const { MAX_BYTES_ANEXO } = await import("@/lib/proposta-ia/conversa/tipos");
+    for (const cabecalho of [{}, { "Content-Length": String(MAX_BYTES_ANEXO + 1) }]) {
+      const { corpo, lido } = corpoSemFim();
+      vi.stubGlobal("fetch", async () => new Response(corpo, { headers: cabecalho as Record<string, string> }));
+      expect((await registrar(id, pedido(id, "grande.bin"))).status).toBe(413);
+      expect(lido.bytes).toBeLessThan(MAX_BYTES_ANEXO + 1024 * 1024);
+    }
+  });
+
+  it("quantidade: a conversa cheia recusa, inclusive com registros ao mesmo tempo", async () => {
+    const id = await criarConversa();
+    const { getConversasStore } = await import("@/lib/proposta-ia/conversa/store");
+    const { MAX_ANEXOS_POR_CONVERSA } = await import("@/lib/proposta-ia/conversa/tipos");
+    const { registrarAnexo } = await import("@/lib/proposta-ia/conversa/anexos");
+    const total = async () => (await getConversasStore().anexos(id)).length;
+    for (let i = 0; i < MAX_ANEXOS_POR_CONVERSA - 1; i++) {
+      await registrarAnexo({ conversaId: id, nome: `n${i}.txt`, bytes: Buffer.from("texto"), onde: { url: "x", blob: false }, quem: { email: ANA.email, nome: ANA.name } });
+    }
+    const baixar = vi.fn(async () => new Response("texto"));
+    vi.stubGlobal("fetch", baixar);
+    const juntos = await Promise.all(["a.txt", "b.txt", "c.txt"].map((n) => registrar(id, pedido(id, n))));
+    expect(juntos.map((r) => r.status).sort()).toEqual([201, 409, 409]);
+    expect(await total()).toBe(MAX_ANEXOS_POR_CONVERSA);
+
+    baixar.mockClear();
+    const cheia = await registrar(id, pedido(id, "d.txt"));
+    expect(cheia.status).toBe(409);
+    expect((await cheia.json()).error).toBe(`A conversa já tem ${MAX_ANEXOS_POR_CONVERSA} anexos, o máximo.`);
+    expect(baixar).not.toHaveBeenCalled();
+    expect(await total()).toBe(MAX_ANEXOS_POR_CONVERSA);
+  });
+});
+
 describe("anexos", () => {
   it("guarda qualquer tipo; PDF abre no navegador; HTML baixa como binário; o de outra conversa não sai por esta", async () => {
     const id = await criarConversa();

@@ -1,5 +1,6 @@
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
+import { nomeLimpo } from "./nomes";
 
 /**
  * Leitura dos arquivos anexados à conversa da Proposta com IA.
@@ -54,6 +55,25 @@ const MAX_ENTRADAS_LIDAS = 30;
 /** Teto das planilhas: além disso o texto não cabe no que o modelo lê. */
 const MAX_LINHAS_POR_ABA = 2_000;
 const MAX_COLUNAS = 50;
+
+/*
+ * Os limites do próprio Excel: um arquivo que passa deles não saiu de uma
+ * planilha. O texto da célula é cortado ali; linha e coluna são recusadas.
+ */
+const MAX_LINHA_DO_EXCEL = 1_048_576;
+const MAX_COLUNA_DO_EXCEL = 16_384;
+const MAX_CARACTERES_DA_CELULA = 32_767;
+
+/**
+ * Teto do texto montado a partir de repetições: uma planilha guarda o texto uma
+ * vez e o repete em quantas células quiser, e poucos KB virariam GB.
+ */
+const LIMITE_DE_TEXTO_MONTADO = 20_000_000;
+
+/** Tabela dentro de tabela: cada nível monta de novo o texto dos de dentro. */
+const MAX_TABELAS_ANINHADAS = 20;
+/** Grupo dentro de grupo num RTF; um documento de verdade não chega a 100. */
+const MAX_GRUPOS_RTF = 10_000;
 
 /** Página de texto corrido, para estimar o número de páginas quando o arquivo não diz. */
 const CARACTERES_POR_PAGINA = 3_000;
@@ -434,6 +454,16 @@ type LeituraInterna = Exclude<Leitura, { tipo: "texto" }> | { tipo: "texto"; tex
 interface Orcamento {
   /** Bytes descompactados que ainda podem sair, somando todas as partes lidas. */
   restante: number;
+  /** Caracteres que ainda podem sair das linhas de planilha, contando cada repetição. */
+  texto: number;
+}
+
+/** Reserva o texto de uma linha de planilha; `false` quando ela não cabe mais. */
+function cabeNoTexto(orcamento: Orcamento, celulas: readonly string[]): boolean {
+  const n = celulas.reduce((soma, c) => soma + c.length + 3, 0);
+  if (n > orcamento.texto) return false;
+  orcamento.texto -= n;
+  return true;
 }
 
 interface Contexto {
@@ -472,7 +502,7 @@ export async function lerConteudo(nome: string, bytes: Uint8Array, opcoes?: { ma
   const max = pedido !== undefined && Number.isFinite(pedido) && pedido > 0 ? Math.floor(pedido) : MAX_CARACTERES_LEITURA;
   let leitura: LeituraInterna;
   try {
-    leitura = await lerInterno(nome, bytes, { nivel: 0, orcamento: { restante: LIMITE_DESCOMPACTADO } });
+    leitura = await lerInterno(nome, bytes, { nivel: 0, orcamento: { restante: LIMITE_DESCOMPACTADO, texto: LIMITE_DE_TEXTO_MONTADO } });
   } catch (erro) {
     return semLeitura(erro instanceof ErroDeLeitura ? erro.motivo : MOTIVO.corrompido);
   }
@@ -680,32 +710,79 @@ function arrumarLinhas(texto: string): string {
     .trim();
 }
 
+/** Sem a barra que sobra no fim da linha de uma tabela ("célula | célula |"). */
+function semBarraNoFim(linha: string): string {
+  const l = linha.trimEnd();
+  return l.endsWith("|") ? l.slice(0, -1).trimEnd() : linha;
+}
+
+/**
+ * Troca as tags. Depois do último ">" nenhuma fecha, e a busca para ali: sem
+ * isso, cada "<a" sem fim faria a expressão ir até o fim da página de novo.
+ */
+function trocarTags(html: string, tag: RegExp, por: string): string {
+  const fim = html.lastIndexOf(">") + 1;
+  return html.slice(0, fim).replace(tag, por) + html.slice(fim);
+}
+
+/** O conteúdo do primeiro <title>. */
+function tituloDoHtml(html: string): string {
+  const abertura = /<title\b[^>]*>/i.exec(html.slice(0, html.lastIndexOf(">") + 1));
+  if (!abertura) return "";
+  const resto = html.slice(abertura.index + abertura[0].length);
+  const fim = resto.search(/<\/title\s*>/i);
+  return fim < 0 ? "" : resto.slice(0, fim);
+}
+
+/**
+ * Tira os elementos cujo conteúdo não é texto da página, da abertura ao
+ * primeiro fechamento. Um elemento sem fechamento é lembrado, para a busca do
+ * fim não se repetir a cada abertura.
+ */
+function semElementosIgnorados(html: string): string {
+  const abertura = /<(script|style|noscript|template|svg|math|head|object|iframe|textarea|select)\b/gi;
+  const semFechamento = new Set<string>();
+  const partes: string[] = [];
+  let desde = 0;
+  let m: RegExpExecArray | null;
+  while ((m = abertura.exec(html))) {
+    const nome = m[1].toLowerCase();
+    if (semFechamento.has(nome)) continue;
+    const fechamento = new RegExp(`</${nome}\\s*>`, "gi");
+    fechamento.lastIndex = abertura.lastIndex;
+    if (!fechamento.test(html)) {
+      semFechamento.add(nome);
+      continue;
+    }
+    partes.push(html.slice(desde, m.index), " ");
+    desde = abertura.lastIndex = fechamento.lastIndex;
+  }
+  return partes.join("") + html.slice(desde);
+}
+
+const TAG_DE_BLOCO =
+  /<\/?(?:p|div|tr|h[1-6]|ul|ol|li|table|thead|tbody|tfoot|caption|section|article|header|footer|nav|aside|main|blockquote|pre|hr|dl|dt|dd|figure|figcaption|form|fieldset|address)\b[^>]*>/gi;
+
 /**
  * O texto de uma página, sem as marcações. Nada é executado: script, estilo e
  * comentários saem inteiros, com o conteúdo, antes de tirar as demais tags.
+ * Cada passo percorre a página uma vez só, mesmo malformada.
  */
 function textoDoHtml(html: string): string {
-  const titulo = /<title\b[^>]*>([\s\S]*?)<\/title\s*>/i.exec(html)?.[1];
-  const corpo = html
-    .replace(/<!--[\s\S]*?(?:-->|$)/g, " ")
-    .replace(/<(script|style|noscript|template|svg|math|head|object|iframe|textarea|select)\b[\s\S]*?<\/\1\s*>/gi, " ")
-    .replace(/<(?:script|style)\b[\s\S]*$/i, " ")
-    .replace(/<br\b[^>]*>/gi, "\n")
-    .replace(/<\/(?:td|th)\s*>/gi, " | ")
-    .replace(/<li\b[^>]*>/gi, "\n- ")
-    .replace(
-      /<\/?(?:p|div|tr|h[1-6]|ul|ol|li|table|thead|tbody|tfoot|caption|section|article|header|footer|nav|aside|main|blockquote|pre|hr|dl|dt|dd|figure|figcaption|form|fieldset|address)\b[^>]*>/gi,
-      "\n",
-    )
-    .replace(/<\/?[a-zA-Z!?][^>]*>/g, "");
+  const titulo = tituloDoHtml(html);
+  let corpo = semElementosIgnorados(html.replace(/<!--[\s\S]*?(?:-->|$)/g, " ")).replace(/<(?:script|style)\b[\s\S]*$/i, " ");
+  corpo = trocarTags(corpo, /<br\b[^>]*>/gi, "\n").replace(/<\/(?:td|th)\s*>/gi, " | ");
+  corpo = trocarTags(corpo, /<li\b[^>]*>/gi, "\n- ");
+  corpo = trocarTags(corpo, TAG_DE_BLOCO, "\n");
+  corpo = trocarTags(corpo, /<\/?[a-zA-Z!?][^>]*>/g, "");
   // Cada bloco numa linha, sem linha em branco: o fim de um bloco e o começo do
   // seguinte (</tr><tr>) dariam duas quebras e separariam as linhas da tabela.
   const texto = arrumarLinhas(decodificarEntidades(corpo, ENTIDADES_HTML))
     .split("\n")
-    .map((l) => l.replace(/\s*\|\s*$/, "").replace(/^\|\s*/, ""))
+    .map((l) => semBarraNoFim(l).replace(/^\|\s*/, ""))
     .filter(Boolean)
     .join("\n");
-  const tituloLimpo = titulo ? arrumarLinhas(decodificarEntidades(titulo.replace(/<[^>]*>/g, ""), ENTIDADES_HTML)) : "";
+  const tituloLimpo = arrumarLinhas(decodificarEntidades(trocarTags(titulo, /<[^>]*>/g, ""), ENTIDADES_HTML));
   return [tituloLimpo && !texto.startsWith(tituloLimpo) ? `Título: ${tituloLimpo}` : "", texto].filter(Boolean).join("\n\n");
 }
 
@@ -756,7 +833,8 @@ function caractereCp1252(byte: number): string {
  */
 function textoDoRtf(bytes: Uint8Array): string {
   const s = decodificar("windows-1252", bytes);
-  const saida: string[] = [];
+  const pronto: string[] = [];
+  let saida: string[] = [];
   const pilha: { pular: boolean; uc: number }[] = [];
   let estado = { pular: false, uc: 1 };
   // Depois de \uN, o RTF traz N caracteres de reserva para leitores antigos; são pulados.
@@ -773,8 +851,14 @@ function textoDoRtf(bytes: Uint8Array): string {
   };
   let i = 0;
   while (i < s.length) {
+    if (saida.length >= 8192) {
+      // Um item por caractere ocupa oito vezes o texto: junta de tempos em tempos.
+      pronto.push(saida.join(""));
+      saida = [];
+    }
     const c = s[i];
     if (c === "{") {
+      if (pilha.length >= MAX_GRUPOS_RTF) throw new ErroDeLeitura(MOTIVO.corrompido);
       pilha.push(estado);
       estado = { ...estado };
       inicioDeGrupo = true;
@@ -860,13 +944,7 @@ function textoDoRtf(bytes: Uint8Array): string {
     inicioDeGrupo = false;
     escrever(c);
   }
-  return arrumarLinhas(
-    saida
-      .join("")
-      .split("\n")
-      .map((l) => l.replace(/\s*\|\s*$/, ""))
-      .join("\n"),
-  );
+  return arrumarLinhas([...pronto, ...saida].join("").split("\n").map(semBarraNoFim).join("\n"));
 }
 
 function lerRtf(bytes: Uint8Array): LeituraInterna {
@@ -885,24 +963,90 @@ interface VisitanteXml {
   texto(texto: string): void;
 }
 
-/*
- * Percorre o XML sem montar a árvore (no servidor não há DOMParser). Os
- * quantificadores têm teto para que um arquivo malformado não faça a busca
- * voltar atrás sem fim.
- */
-const TOKEN_XML =
-  /<!--[\s\S]*?-->|<!\[CDATA\[([\s\S]*?)\]\]>|<[?!][^>]*>|<(\/?)([A-Za-z_][\w.:-]{0,127})((?:"[^"]{0,8192}"|'[^']{0,8192}'|[^'">]){0,8192})>|([^<]+)/g;
+const NOME_DA_TAG = /(\/?)([A-Za-z_][\w.:-]{0,127})/y;
 
-function percorrerXml(xml: string, visitante: VisitanteXml): void {
-  const re = new RegExp(TOKEN_XML.source, "g");
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(xml))) {
-    if (m[5] !== undefined) visitante.texto(decodificarEntidades(m[5]));
-    else if (m[3] !== undefined) {
-      if (m[2]) visitante.fecha(m[3]);
-      else visitante.abre(m[3], m[4], m[4].endsWith("/"));
-    } else if (m[1] !== undefined) visitante.texto(m[1]);
+/** Onde está o ">" que fecha a tag, fora das aspas; -1 se não houver antes de `ate`. */
+function fimDaTag(xml: string, desde: number, ate: number): number {
+  let aspas = 0;
+  for (let i = desde; i < ate; i++) {
+    const c = xml.charCodeAt(i);
+    if (aspas) {
+      if (c === aspas) aspas = 0;
+    } else if (c === 0x22 || c === 0x27) aspas = c;
+    else if (c === 0x3e) return i;
   }
+  return -1;
+}
+
+/**
+ * Percorre o XML sem montar a árvore (no servidor não há DOMParser). Passa uma
+ * vez só por cada trecho, mesmo malformado: uma tag vai no máximo até o "<"
+ * seguinte (que o XML não permite dentro dela, nem entre aspas), e a busca por
+ * um fecho que não existe não se repete.
+ */
+function percorrerXml(xml: string, visitante: VisitanteXml): void {
+  const ultimoFecho = xml.lastIndexOf(">");
+  let haFimDeComentario = true;
+  let haFimDeCdata = true;
+  let i = 0;
+  while (i < xml.length) {
+    if (xml[i] !== "<") {
+      const proxima = xml.indexOf("<", i);
+      const fim = proxima < 0 ? xml.length : proxima;
+      visitante.texto(decodificarEntidades(xml.slice(i, fim)));
+      i = fim;
+      continue;
+    }
+    if (haFimDeComentario && xml.startsWith("<!--", i)) {
+      const fim = xml.indexOf("-->", i + 4);
+      if (fim >= 0) {
+        i = fim + 3;
+        continue;
+      }
+      haFimDeComentario = false;
+    }
+    if (haFimDeCdata && xml.startsWith("<![CDATA[", i)) {
+      const fim = xml.indexOf("]]>", i + 9);
+      if (fim >= 0) {
+        visitante.texto(xml.slice(i + 9, fim));
+        i = fim + 3;
+        continue;
+      }
+      haFimDeCdata = false;
+    }
+    if (xml[i + 1] === "!" || xml[i + 1] === "?") {
+      // Declaração (<?xml ...?>, <!DOCTYPE ...>): pula.
+      i = ultimoFecho > i ? xml.indexOf(">", i) + 1 : i + 1;
+      continue;
+    }
+    NOME_DA_TAG.lastIndex = i + 1;
+    const m = NOME_DA_TAG.exec(xml);
+    if (m) {
+      const desde = NOME_DA_TAG.lastIndex;
+      const proxima = xml.indexOf("<", desde);
+      const fim = fimDaTag(xml, desde, proxima < 0 ? xml.length : proxima);
+      if (fim >= 0) {
+        if (m[1]) visitante.fecha(m[2]);
+        else visitante.abre(m[2], xml.slice(desde, fim), fim > desde && xml[fim - 1] === "/");
+        i = fim + 1;
+        continue;
+      }
+    }
+    i++; // "<" solto: o que vem depois é texto
+  }
+}
+
+/** Os atributos de cada tag com o nome dado, com ou sem prefixo ("sldId" acha <p:sldId>). */
+function atributosDasTags(xml: string, nome: string): string[] {
+  const achados: string[] = [];
+  percorrerXml(xml, {
+    abre(tag, atributos) {
+      if (tag === nome || tag.endsWith(`:${nome}`)) achados.push(atributos);
+    },
+    fecha() {},
+    texto() {},
+  });
+  return achados;
 }
 
 function atributo(atributos: string, nome: string): string | null {
@@ -962,7 +1106,10 @@ interface TabelaEmMontagem {
 
 /** Uma célula numa linha só, para não quebrar o "célula | célula". */
 function umaLinha(s: string): string {
-  return s.replace(/\s*[\r\n]+\s*/g, " ").replace(/[ \t]+/g, " ").trim();
+  return s
+    .replace(/\s+/g, (espacos) => (/[\r\n]/.test(espacos) ? " " : espacos))
+    .replace(/[ \t]+/g, " ")
+    .trim();
 }
 
 function fecharCelula(t: TabelaEmMontagem): void {
@@ -988,6 +1135,8 @@ function extrairOoxml(xml: string, n: NomesOoxml): { linhas: string[]; tabelas: 
   const paragrafos: string[] = [];
   const tabelas: TabelaEmMontagem[] = [];
   let totalDeTabelas = 0;
+  /** Tabelas abertas além do teto de aninhamento: o texto delas segue na célula de fora. */
+  let fundasDemais = 0;
   let pular: { nome: string; profundidade: number } | null = null;
   let emTexto = 0;
   const acrescentar = (s: string) => {
@@ -1027,11 +1176,11 @@ function extrairOoxml(xml: string, n: NomesOoxml): { linhas: string[]; tabelas: 
       else if (n.quebra.has(nome)) acrescentar("\n");
       else if (n.hifen.has(nome)) acrescentar("-");
       else if (nome === n.tbl) {
-        if (!vazio) {
-          tabelas.push({ linhas: [], linha: null, celula: null });
-          totalDeTabelas++;
-        }
-      } else {
+        if (vazio) return;
+        totalDeTabelas++;
+        if (tabelas.length >= MAX_TABELAS_ANINHADAS) fundasDemais++;
+        else tabelas.push({ linhas: [], linha: null, celula: null });
+      } else if (!fundasDemais) {
         const t = tabelas[tabelas.length - 1];
         if (!t) return;
         if (nome === n.tr) {
@@ -1052,8 +1201,10 @@ function extrairOoxml(xml: string, n: NomesOoxml): { linhas: string[]; tabelas: 
       else if (nome === n.p) {
         const texto = paragrafos.pop();
         if (texto !== undefined) destino(texto);
-      } else if (nome === n.tbl) terminarTabela();
-      else {
+      } else if (nome === n.tbl) {
+        if (fundasDemais) fundasDemais--;
+        else terminarTabela();
+      } else if (!fundasDemais) {
         const t = tabelas[tabelas.length - 1];
         if (!t) return;
         if (nome === n.tc) fecharCelula(t);
@@ -1102,12 +1253,13 @@ function repeticao(atributos: string, nome: string): number {
  * cada página é um slide. As células repetidas (o LibreOffice guarda "esta
  * célula, 1.000 vezes") respeitam os tetos de linhas e colunas.
  */
-function extrairOdf(xml: string, modo: "odt" | "ods" | "odp"): { linhas: string[]; abas: BlocoOdf[]; slides: string[][] } {
+function extrairOdf(xml: string, modo: "odt" | "ods" | "odp", orcamento: Orcamento): { linhas: string[]; abas: BlocoOdf[]; slides: string[][] } {
   const linhas: string[] = [];
   const abas: BlocoOdf[] = [];
   const slides: string[][] = [];
   const paragrafos: string[] = [];
   const tabelas: TabelaOdf[] = [];
+  let fundasDemais = 0;
   let pular: { nome: string; profundidade: number } | null = null;
 
   const destino = (s: string) => {
@@ -1136,15 +1288,18 @@ function extrairOdf(xml: string, modo: "odt" | "ods" | "odp"): { linhas: string[
   };
   const terminarLinha = (t: TabelaOdf) => {
     terminarCelula(t);
-    const texto = fecharLinha(t);
-    if (!texto) return; // linha vazia não se repete: o LibreOffice repete milhares delas até o fim da aba
+    const celulas = t.linha ?? [];
+    let texto: string | null = null;
     for (let k = 0; k < t.repeticaoDaLinha; k++) {
-      if (t.linhas.length >= MAX_LINHAS_POR_ABA) {
+      if (!celulas.some(Boolean)) break; // linha vazia não se repete: o LibreOffice repete milhares delas até o fim da aba
+      if (t.linhas.length >= MAX_LINHAS_POR_ABA || !cabeNoTexto(orcamento, celulas)) {
         t.linhasAMais += t.repeticaoDaLinha - k;
         break;
       }
+      texto ??= fecharLinha(t) ?? "";
       t.linhas.push(texto);
     }
+    t.linha = null;
   };
   const terminarTabela = () => {
     const t = tabelas.pop();
@@ -1186,6 +1341,10 @@ function extrairOdf(xml: string, modo: "odt" | "ods" | "odp"): { linhas: string[
           if (modo === "odp") slides.push([]);
           break;
         case "table:table":
+          if (tabelas.length >= MAX_TABELAS_ANINHADAS) {
+            if (!vazio) fundasDemais++;
+            break;
+          }
           tabelas.push({
             nome: atributo(atributos, "table:name") ?? `Tabela ${abas.length + 1}`,
             linhas: [],
@@ -1199,14 +1358,14 @@ function extrairOdf(xml: string, modo: "odt" | "ods" | "odp"): { linhas: string[
           if (vazio) terminarTabela();
           break;
         case "table:table-row":
-          if (!t) break;
+          if (!t || fundasDemais) break;
           t.linha = [];
           t.repeticaoDaLinha = repeticao(atributos, "table:number-rows-repeated");
           if (vazio) terminarLinha(t);
           break;
         case "table:table-cell":
         case "table:covered-table-cell":
-          if (!t) break;
+          if (!t || fundasDemais) break;
           t.celula = [];
           t.repeticaoDaCelula = repeticao(atributos, "table:number-columns-repeated");
           if (vazio) terminarCelula(t);
@@ -1227,14 +1386,15 @@ function extrairOdf(xml: string, modo: "odt" | "ods" | "odp"): { linhas: string[
           break;
         }
         case "table:table":
-          terminarTabela();
+          if (fundasDemais) fundasDemais--;
+          else terminarTabela();
           break;
         case "table:table-row":
-          if (t) terminarLinha(t);
+          if (t && !fundasDemais) terminarLinha(t);
           break;
         case "table:table-cell":
         case "table:covered-table-cell":
-          if (t) terminarCelula(t);
+          if (t && !fundasDemais) terminarCelula(t);
           break;
       }
     },
@@ -1331,9 +1491,9 @@ type Pacote = "docx" | "xlsx" | "xlsb" | "pptx" | "odt" | "ods" | "odp" | "zip";
 async function partePrincipal(zip: JSZip, orcamento: Orcamento): Promise<string | null> {
   const rels = await textoDaEntrada(zip, "_rels/.rels", orcamento);
   if (!rels) return null;
-  for (const m of rels.matchAll(/<(?:\w+:)?Relationship\b[^>]*>/g)) {
-    const tipo = atributo(m[0], "Type");
-    const alvo = atributo(m[0], "Target");
+  for (const relacao of atributosDasTags(rels, "Relationship")) {
+    const tipo = atributo(relacao, "Type");
+    const alvo = atributo(relacao, "Target");
     if (tipo?.endsWith("/officeDocument") && alvo) return alvo.replace(/^\//, "");
   }
   return null;
@@ -1397,7 +1557,7 @@ function paginas(n: number): string {
 
 /** Linhas do documento, sem as linhas em branco repetidas. */
 function juntarLinhas(linhas: readonly string[]): string {
-  return arrumarLinhas(linhas.map((l) => l.replace(/[ \t]+$/g, "")).join("\n"));
+  return arrumarLinhas(linhas.join("\n"));
 }
 
 async function lerDocx(zip: JSZip, principal: string, orcamento: Orcamento): Promise<LeituraInterna> {
@@ -1431,15 +1591,17 @@ async function ordemDosSlides(zip: JSZip, orcamento: Orcamento): Promise<string[
   const rels = await textoDaEntrada(zip, "ppt/_rels/presentation.xml.rels", orcamento);
   if (!apresentacao || !rels) return nomes;
   const alvos = new Map<string, string>();
-  for (const m of rels.matchAll(/<(?:\w+:)?Relationship\b[^>]*>/g)) {
-    const id = atributo(m[0], "Id");
-    const alvo = atributo(m[0], "Target");
+  for (const relacao of atributosDasTags(rels, "Relationship")) {
+    const id = atributo(relacao, "Id");
+    const alvo = atributo(relacao, "Target");
     if (id && alvo) alvos.set(id, alvo.startsWith("/") ? alvo.slice(1) : `ppt/${alvo}`.replace(/\/\.\//g, "/"));
   }
   const ordem: string[] = [];
-  for (const m of apresentacao.matchAll(/<(?:\w+:)?sldId\b[^>]*>/g)) {
-    const alvo = alvos.get(atributo(m[0], "r:id") ?? "");
-    if (alvo && nomes.includes(alvo)) ordem.push(alvo);
+  // Cada slide entra uma vez, por mais que a lista o repita.
+  const aLer = new Set(nomes);
+  for (const item of atributosDasTags(apresentacao, "sldId")) {
+    const alvo = alvos.get(atributo(item, "r:id") ?? "");
+    if (alvo && aLer.delete(alvo)) ordem.push(alvo);
   }
   return ordem.length ? ordem : nomes;
 }
@@ -1461,12 +1623,12 @@ async function lerPptx(zip: JSZip, orcamento: Orcamento): Promise<LeituraInterna
 
 /** "Resumo, Materiais, Mão de obra", com no máximo dez nomes. */
 function listaDeNomes(nomes: readonly string[], maximo = 10): string {
-  const mostrados = nomes.slice(0, maximo).join(", ");
+  const mostrados = nomes.slice(0, maximo).map(nomeLimpo).join(", ");
   return nomes.length > maximo ? `${mostrados} e mais ${nomes.length - maximo}` : mostrados;
 }
 
 function blocoDaAba(nome: string, linhas: readonly string[], linhasAMais: number, colunasAMais: boolean, oculta = false): string {
-  const partes = [`Aba: ${nome}${oculta ? " (oculta)" : ""}`];
+  const partes = [`Aba: ${nomeLimpo(nome)}${oculta ? " (oculta)" : ""}`];
   partes.push(...(linhas.length ? linhas : ["(vazia)"]));
   if (linhasAMais) partes.push(`[mais ${plural(linhasAMais, "linha não lida", "linhas não lidas")} nesta aba]`);
   if (colunasAMais) partes.push(`[as colunas depois da ${MAX_COLUNAS}ª não foram lidas]`);
@@ -1476,7 +1638,7 @@ function blocoDaAba(nome: string, linhas: readonly string[], linhasAMais: number
 async function lerOdf(zip: JSZip, modo: "odt" | "ods" | "odp", orcamento: Orcamento): Promise<LeituraInterna> {
   const xml = await textoDaEntrada(zip, "content.xml", orcamento);
   if (xml === null) throw new ErroDeLeitura(MOTIVO.corrompido);
-  const { linhas, abas, slides } = extrairOdf(xml, modo);
+  const { linhas, abas, slides } = extrairOdf(xml, modo, orcamento);
   if (modo === "ods") {
     if (!abas.some((a) => a.linhas.length)) return semLeitura(MOTIVO.planilhaVazia);
     return {
@@ -1499,7 +1661,7 @@ async function lerOdf(zip: JSZip, modo: "odt" | "ods" | "odp", orcamento: Orcame
     if (erro instanceof LimiteExcedido) throw erro;
     return null;
   });
-  const declaradas = Number(atributo(/<meta:document-statistic\b[^>]*>/.exec(meta ?? "")?.[0] ?? "", "meta:page-count"));
+  const declaradas = Number(atributo(atributosDasTags(meta ?? "", "document-statistic")[0] ?? "", "meta:page-count"));
   const n = declaradas > 0 ? declaradas : estimarPaginas(texto);
   return { tipo: "texto", texto, descricao: `Documento do LibreOffice, ${paginas(n)} aprox.` };
 }
@@ -1510,9 +1672,12 @@ async function lerOdf(zip: JSZip, modo: "odt" | "ods" | "odp", orcamento: Orcame
 
 /*
  * Partes da aba que o exceljs não precisa montar para dar os valores. Pular
- * desenhos também evita um erro conhecido do exceljs com imagens ancoradas.
+ * desenhos também evita um erro conhecido do exceljs com imagens ancoradas. As
+ * mesclagens e as colunas são declaradas por intervalo, e uma linha do arquivo
+ * vale por bilhões de células.
  */
 const NOS_IGNORADOS_XLSX = [
+  "mergeCells", "cols",
   "dataValidations", "conditionalFormatting", "extLst", "picture", "drawing", "headerFooter", "pageSetup",
   "printOptions", "pageMargins", "rowBreaks", "hyperlinks", "sheetProtection",
 ];
@@ -1591,45 +1756,129 @@ function textoDoValor(v: ExcelJS.CellValue, numFmt: string | undefined): string 
   return "";
 }
 
+/** O que se usa do que o exceljs interpretou do arquivo (a declaração de tipos dele não descreve isto). */
+interface CelulaDoXlsx {
+  address?: string;
+  type: ExcelJS.ValueType;
+  value?: ExcelJS.CellValue;
+  result?: ExcelJS.CellFormulaValue["result"];
+  style?: { numFmt?: string };
+}
+interface AbaDoXlsx {
+  id?: number;
+  name?: string;
+  state?: string;
+  rows: { number: number; cells: CelulaDoXlsx[] }[];
+}
+interface ModeloDoXlsx {
+  sheets?: { id: number }[];
+  worksheets: AbaDoXlsx[];
+}
+
+/**
+ * As abas como estão no arquivo. O exceljs lê o XML e só no fim, ao atribuir
+ * `model`, monta a pasta de trabalho — e é ali que intervalos viram células e
+ * uma linha de número alto vira uma lista desse tamanho. A leitura fica com o
+ * modelo e dispensa a montagem: os nomes definidos nem chegam a ser vistos.
+ */
+async function modeloDoXlsx(bytes: Uint8Array): Promise<AbaDoXlsx[]> {
+  const livro = new ExcelJS.Workbook();
+  let modelo: ModeloDoXlsx | undefined;
+  Object.defineProperty(livro, "model", { set: (m: ModeloDoXlsx) => (modelo = m) });
+  // A declaração do exceljs chama de "Buffer" um ArrayBuffer; o JSZip, por dentro dele, aceita os dois.
+  await livro.xlsx.load(new Uint8Array(bytes).buffer, { ignoreNodes: NOS_IGNORADOS_XLSX });
+  if (!modelo) throw new ErroDeLeitura(MOTIVO.corrompido);
+  // Na ordem da pasta de trabalho, que pode não ser a dos arquivos.
+  const porId = new Map(modelo.worksheets.map((a) => [a.id, a]));
+  return (modelo.sheets ?? []).flatMap((s) => porId.get(s.id) ?? []);
+}
+
+/** As linhas pela numeração, que é a ordem em que o Excel as mostra. */
+function linhasDaAba(aba: AbaDoXlsx): CelulaDoXlsx[][] {
+  const porNumero = new Map<number, CelulaDoXlsx[]>();
+  for (const { number, cells } of aba.rows) {
+    if (!(Number.isInteger(number) && number >= 1 && number <= MAX_LINHA_DO_EXCEL)) throw new ErroDeLeitura(MOTIVO.corrompido);
+    porNumero.set(number, cells);
+  }
+  return [...porNumero].sort(([a], [b]) => a - b).map(([, celulas]) => celulas);
+}
+
+/** "AB12" → 28. Sem endereço, a célula é a seguinte à anterior. */
+function colunaDaCelula(endereco: string | undefined, anterior: number): number {
+  const letras = endereco === undefined ? null : /^[A-Z]{1,3}(?=\d)/.exec(endereco)?.[0];
+  if (letras === undefined) throw new ErroDeLeitura(MOTIVO.corrompido);
+  const coluna = letras === null ? anterior + 1 : [...letras].reduce((n, l) => n * 26 + l.charCodeAt(0) - 64, 0);
+  if (coluna > MAX_COLUNA_DO_EXCEL) throw new ErroDeLeitura(MOTIVO.corrompido);
+  return coluna;
+}
+
+/**
+ * O exceljs passa cada formato de número por expressões que, com muitos
+ * colchetes abertos, relê o formato a cada um — e repete em cada célula. O
+ * Excel aceita 255 caracteres e usa poucos colchetes ("[Red]", "[$R$-416]").
+ */
+function temFormatoAbusivo(estilos: string): boolean {
+  for (const m of estilos.matchAll(/\bformatCode\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
+    const formato = decodificarEntidades(m[1] ?? m[2]);
+    if (formato.length > 500 || formato.split("[").length > 20) return true;
+  }
+  return false;
+}
+
 async function lerXlsx(zip: JSZip, bytes: Uint8Array, orcamento: Orcamento): Promise<LeituraInterna> {
   // O exceljs descompacta o arquivo inteiro por conta própria, sem teto. Antes
   // de entregar o arquivo a ele, cada parte é descompactada aqui, pelo fluxo e
   // contra o limite, e descartada: uma "bomba" para aqui, e não lá.
-  for (const entrada of arquivosDoZip(zip)) await descompactar(entrada, orcamento);
-  const livro = new ExcelJS.Workbook();
-  // A declaração do exceljs chama de "Buffer" um ArrayBuffer; o JSZip, por dentro dele, aceita os dois.
-  await livro.xlsx.load(new Uint8Array(bytes).buffer, { ignoreNodes: NOS_IGNORADOS_XLSX });
+  for (const entrada of arquivosDoZip(zip)) {
+    const conteudo = await descompactar(entrada, orcamento);
+    if (/^\/?xl\/styles\.xml$/.test(entrada.name) && temFormatoAbusivo(decodificarTexto(conteudo))) throw new ErroDeLeitura(MOTIVO.corrompido);
+  }
+  const abas = await modeloDoXlsx(bytes);
+
+  // O mesmo texto pode estar em milhares de células: ele é arrumado uma vez só.
+  const arrumados = new Map<unknown, string>();
+  const textoDaCelula = (c: CelulaDoXlsx): string => {
+    const valor = c.type === ExcelJS.ValueType.Formula ? c.result : c.value;
+    // O resultado zero, falso ou vazio de uma fórmula sai em branco.
+    if (valor === undefined || valor === null || (c.type === ExcelJS.ValueType.Formula && !valor)) return "";
+    const repetivel = typeof valor === "string" ? valor.length > 200 : typeof valor === "object" && "richText" in valor;
+    if (!repetivel) return textoDoValor(valor, c.style?.numFmt);
+    let texto = arrumados.get(valor);
+    if (texto === undefined) {
+      texto = textoDoValor(valor, c.style?.numFmt).slice(0, MAX_CARACTERES_DA_CELULA);
+      arrumados.set(valor, texto);
+    }
+    return texto;
+  };
+
   const blocos: string[] = [];
   const nomes: string[] = [];
   let comDados = false;
-  for (const aba of livro.worksheets) {
-    nomes.push(aba.name);
+  for (const aba of abas) {
+    const nome = aba.name ?? "";
+    nomes.push(nome);
     const linhas: string[] = [];
     let linhasAMais = 0;
     let colunasAMais = false;
-    aba.eachRow({ includeEmpty: false }, (linha) => {
+    for (const celulasDaLinha of linhasDaAba(aba)) {
       const valores: string[] = [];
-      linha.eachCell({ includeEmpty: false }, (celula, coluna) => {
-        // Célula mesclada: o valor fica só na primeira; as outras repetiriam o mesmo texto.
-        if (celula.type === ExcelJS.ValueType.Merge) return;
-        const texto = textoDoValor(celula.value, celula.numFmt);
-        if (coluna > MAX_COLUNAS) {
-          if (texto) colunasAMais = true;
-          return;
-        }
-        valores[coluna - 1] = texto;
-      });
+      let coluna = 0;
+      for (const celula of celulasDaLinha) {
+        // "Merge" é a célula sem valor nem estilo; não ocupa lugar.
+        if (celula.type === ExcelJS.ValueType.Merge) continue;
+        coluna = colunaDaCelula(celula.address, coluna);
+        const texto = textoDaCelula(celula);
+        if (coluna <= MAX_COLUNAS) valores[coluna - 1] = texto;
+        else if (texto) colunasAMais = true;
+      }
       const celulas = Array.from(valores, (v) => v ?? "");
       while (celulas.length && !celulas[celulas.length - 1]) celulas.pop();
-      if (!celulas.length) return;
-      if (linhas.length >= MAX_LINHAS_POR_ABA) {
-        linhasAMais++;
-        return;
-      }
-      linhas.push(celulas.join(" | "));
-    });
+      if (!celulas.length) continue;
+      if (linhas.length < MAX_LINHAS_POR_ABA && cabeNoTexto(orcamento, celulas)) linhas.push(celulas.join(" | "));
+      else linhasAMais++;
+    }
     if (linhas.length) comDados = true;
-    blocos.push(blocoDaAba(aba.name, linhas, linhasAMais, colunasAMais, aba.state === "hidden" || aba.state === "veryHidden"));
+    blocos.push(blocoDaAba(nome, linhas, linhasAMais, colunasAMais, aba.state === "hidden" || aba.state === "veryHidden"));
   }
   if (!comDados) return semLeitura(MOTIVO.planilhaVazia);
   return {
@@ -1675,7 +1924,7 @@ async function lerZipComoPacote(zip: JSZip, ctx: Contexto): Promise<LeituraInter
   const listadas = entradas.slice(0, MAX_ENTRADAS_LISTADAS);
   const lista = listadas.map((e) => {
     const tamanho = tamanhoDeclarado(e);
-    return `- ${e.name}${tamanho === null ? "" : ` (${tamanhoLegivel(tamanho)})`}`;
+    return `- ${nomeLimpo(e.name)}${tamanho === null ? "" : ` (${tamanhoLegivel(tamanho)})`}`;
   });
   if (entradas.length > listadas.length) lista.push(`- e mais ${plural(entradas.length - listadas.length, "item", "itens")}`);
 
@@ -1713,8 +1962,8 @@ async function lerZipComoPacote(zip: JSZip, ctx: Contexto): Promise<LeituraInter
     else if (leitura.tipo === "imagem") imagens.push(e.name);
     else if (leitura.tipo === "texto") {
       lidas++;
-      blocos.push(`--- ${e.name} ---\n${leitura.texto}`);
-    } else blocos.push(`--- ${e.name} ---\n[Não lido: ${leitura.motivo}]`);
+      blocos.push(`--- ${nomeLimpo(e.name)} ---\n${leitura.texto}`);
+    } else blocos.push(`--- ${nomeLimpo(e.name)} ---\n[Não lido: ${leitura.motivo}]`);
   }
 
   const texto = [`Conteúdo do ZIP (${plural(entradas.length, "item", "itens")}):`, ...lista, ...blocos.flatMap((b) => ["", b])].join("\n");

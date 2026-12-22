@@ -5,7 +5,7 @@ import Anthropic, { toFile } from "@anthropic-ai/sdk";
 import { lerConteudo, tipoDoArquivo } from "@/lib/arquivos/leitura";
 import { ANEXO_VALIDADE_SEGUNDOS } from "../config";
 import { getConversasStore } from "./store";
-import type { AnexoGuardado, LeituraDoAnexo } from "./tipos";
+import { MAX_ANEXOS_POR_CONVERSA, type AnexoGuardado, type LeituraDoAnexo } from "./tipos";
 
 /**
  * Os arquivos da conversa. Todo arquivo é GUARDADO (qualquer tipo, até 25 MB):
@@ -99,9 +99,17 @@ export function enderecoDaConversa(url: string, conversaId: string): boolean {
   }
 }
 
+/** A conversa chegou ao máximo de anexos. */
+export class ConversaCheia extends Error {
+  constructor() {
+    super(`A conversa já tem ${MAX_ANEXOS_POR_CONVERSA} anexos, o máximo.`);
+  }
+}
+
 /**
  * Lê o arquivo, decide como o modelo o recebe e registra o anexo. O original
- * já deve estar guardado (`onde`).
+ * já deve estar guardado (`onde`); o que não couber na conversa (ConversaCheia)
+ * sai do armazenamento junto com ela.
  */
 export async function registrarAnexo(p: {
   conversaId: string;
@@ -154,7 +162,7 @@ export async function registrarAnexo(p: {
     blob: p.onde.blob,
     ...(texto !== undefined ? { texto } : {}),
   };
-  await getConversasStore().criarAnexo(anexo);
+  if (!(await getConversasStore().criarAnexo(anexo, MAX_ANEXOS_POR_CONVERSA))) throw new ConversaCheia();
   return anexo;
 }
 

@@ -1,3 +1,4 @@
+import { ErroDeFigura } from "@/lib/docx/figuras";
 import type { ImagemLida } from "../figuras";
 import { formatoDaImagem, lerOriginal } from "./anexos";
 import { getConversasStore } from "./store";
@@ -13,11 +14,11 @@ export async function lerImagemDoAnexo(propostaId: string, anexoId: string): Pro
   const conversa = await store.porProposta(propostaId);
   const anexo = conversa ? await store.anexo(anexoId) : null;
   if (!conversa || !anexo || anexo.conversaId !== conversa.id) {
-    throw new Error("A imagem da figura não pertence a esta proposta.");
+    throw new ErroDeFigura("A imagem da figura não pertence a esta proposta.");
   }
-  if (anexo.leitura !== "imagem") throw new Error(`O anexo "${anexo.nome}" não é uma imagem.`);
+  if (anexo.leitura !== "imagem") throw new ErroDeFigura(`O anexo "${anexo.nome}" não é uma imagem.`);
   const bytes = await lerOriginal(anexo);
   const tipo = formatoDaImagem(bytes);
-  if (!tipo) throw new Error(`A imagem "${anexo.nome}" não está em PNG, JPG ou GIF.`);
+  if (!tipo) throw new ErroDeFigura(`A imagem "${anexo.nome}" não está em PNG, JPG ou GIF.`);
   return { bytes, tipo };
 }

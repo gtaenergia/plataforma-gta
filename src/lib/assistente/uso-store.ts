@@ -37,6 +37,8 @@ export interface ResumoDeUso {
 export interface UsoStore {
   iniciar(usuarioEmail: string): Promise<string>;
   concluir(id: string, uso: UsoDeTokens, rodadas: number): Promise<void>;
+  /** Tira a linha de uma pergunta que foi recusada antes de chegar ao modelo. */
+  desfazer(id: string): Promise<void>;
   /** Perguntas da pessoa desde o instante dado (ISO). */
   contarDesde(usuarioEmail: string, desdeIso: string): Promise<number>;
   /** Tudo o que foi usado, por todos, desde o instante dado (ISO). */
@@ -88,6 +90,9 @@ class JsonUsoStore implements UsoStore {
   }
   async concluir(id: string, uso: UsoDeTokens, rodadas: number) {
     await this.mutate((linhas) => ({ linhas: linhas.map((l) => (l.id === id ? { ...l, ...uso, rodadas } : l)), result: undefined }));
+  }
+  async desfazer(id: string) {
+    await this.mutate((linhas) => ({ linhas: linhas.filter((l) => l.id !== id), result: undefined }));
   }
   async contarDesde(usuarioEmail: string, desdeIso: string) {
     const quem = email(usuarioEmail);
@@ -151,6 +156,10 @@ class PostgresUsoStore implements UsoStore {
       [uso.entrada, uso.saida, uso.cacheLeitura, uso.cacheEscrita, rodadas, id],
     );
   }
+  async desfazer(id: string) {
+    await this.ensureSchema();
+    await this.pool.query(`DELETE FROM ${this.tabela} WHERE id = $1`, [id]);
+  }
   async contarDesde(usuarioEmail: string, desdeIso: string) {
     await this.ensureSchema();
     const { rows } = await this.pool.query<{ n: string }>(
@@ -186,4 +195,21 @@ export function getUsoStore(origem: OrigemDeUso = "assistente"): UsoStore {
     stores[origem] = getDbUrl() ? new PostgresUsoStore(tabela) : new JsonUsoStore(path.join(process.cwd(), "data", arquivo));
   }
   return stores[origem]!;
+}
+
+const HORA_MS = 60 * 60 * 1000;
+
+/**
+ * Ocupa um lugar na cota da pessoa por hora. Nulo = a cota acabou.
+ *
+ * Registra primeiro e conta depois, já com a própria linha: contar antes
+ * deixaria pedidos simultâneos verem todos a mesma conta e passarem juntos. No
+ * limite exato, dois pedidos ao mesmo tempo podem ser recusados os dois; passar
+ * do limite, nunca. A linha recusada sai: ela não é uma pergunta feita.
+ */
+export async function reservarUso(uso: UsoStore, usuarioEmail: string, limitePorHora: number): Promise<string | null> {
+  const id = await uso.iniciar(usuarioEmail);
+  if ((await uso.contarDesde(usuarioEmail, new Date(Date.now() - HORA_MS).toISOString())) <= limitePorHora) return id;
+  await uso.desfazer(id);
+  return null;
 }

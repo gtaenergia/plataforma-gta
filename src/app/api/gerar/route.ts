@@ -173,8 +173,9 @@ export async function POST(req: Request) {
       },
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Erro ao gerar o documento.";
-    // Figura que não abre é problema dos dados da proposta, não do servidor.
-    return NextResponse.json({ error: message }, { status: err instanceof ErroDeFigura ? 422 : 500 });
+    // Figura que não abre é problema dos dados da proposta, não do servidor: a mensagem dela é para a pessoa.
+    if (err instanceof ErroDeFigura) return NextResponse.json({ error: err.message }, { status: 422 });
+    console.error("Gerar documento: falha interna —", err);
+    return NextResponse.json({ error: "Não foi possível gerar o documento agora. Tente de novo." }, { status: 500 });
   }
 }

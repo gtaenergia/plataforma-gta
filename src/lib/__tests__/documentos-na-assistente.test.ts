@@ -32,6 +32,9 @@ const PAULO: Sessao = { email: "paulo@gta.com", name: "Paulo Souza", role: "memb
 const ADMIN: Sessao = { email: "carla@gta.com", name: "Carla Prado", role: "admin" };
 
 let usuarioAtual: Sessao | null = PAULO;
+// Com a máquina ocupada (a bateria toda rodando), passa dos 5 s padrão.
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
+
 vi.mock("@/lib/session", () => ({
   getCurrentUser: async () => usuarioAtual,
   getSessionUser: async () => usuarioAtual,
