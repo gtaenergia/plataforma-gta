@@ -83,11 +83,17 @@ export async function abrirOriginal(a: Pick<AnexoGuardado, "url" | "blob" | "sem
   });
 }
 
-/** O endereço que o envio direto do navegador gravou é mesmo desta conversa, no nosso armazenamento? */
+/**
+ * O endereço que o envio direto do navegador gravou é mesmo desta conversa, no
+ * nosso armazenamento? O nome da nossa loja vem do próprio token
+ * (`vercel_blob_rw_<loja>_…`): qualquer pessoa pode ter uma loja no mesmo
+ * domínio da Vercel e trocar o arquivo depois de conferido.
+ */
 export function enderecoDaConversa(url: string, conversaId: string): boolean {
   try {
     const u = new URL(url);
-    return u.protocol === "https:" && /\.public\.blob\.vercel-storage\.com$/.test(u.hostname) && decodeURIComponent(u.pathname).startsWith(`/${PREFIXO_BLOB(conversaId)}`);
+    const loja = (process.env.BLOB_READ_WRITE_TOKEN ?? "").split("_")[3]?.toLowerCase();
+    return !!loja && u.protocol === "https:" && u.host === `${loja}.public.blob.vercel-storage.com` && decodeURIComponent(u.pathname).startsWith(`/${PREFIXO_BLOB(conversaId)}`);
   } catch {
     return false;
   }

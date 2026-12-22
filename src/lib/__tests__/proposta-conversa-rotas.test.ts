@@ -152,6 +152,21 @@ describe("anexos", () => {
     );
     expect(outraPasta.status).toBe(422);
   });
+
+  it("o armazenamento de outra pessoa na mesma Vercel não passa pelo nosso", async () => {
+    const { enderecoDaConversa } = await import("@/lib/proposta-ia/conversa/anexos");
+    const id = "00000000-0000-4000-8000-000000000000";
+    const url = (loja: string) => `https://${loja}.public.blob.vercel-storage.com/propostas/${id}/planta.pdf`;
+    expect(enderecoDaConversa(url("lojagta123"), id), "sem token, nada passa").toBe(false);
+    process.env.BLOB_READ_WRITE_TOKEN = "vercel_blob_rw_LojaGTA123_segredo";
+    try {
+      expect(enderecoDaConversa(url("lojagta123"), id)).toBe(true);
+      expect(enderecoDaConversa(url("outraloja99"), id)).toBe(false);
+      expect(enderecoDaConversa(url("x.lojagta123"), id)).toBe(false);
+    } finally {
+      delete process.env.BLOB_READ_WRITE_TOKEN;
+    }
+  });
 });
 
 describe("documento e cartões", () => {

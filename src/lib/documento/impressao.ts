@@ -81,13 +81,30 @@ article tr { break-inside: avoid; }
 `;
 }
 
+/**
+ * O texto do rodapé entra num `<style>`, que o navegador fecha no primeiro
+ * `</style` que encontrar — mesmo dentro de aspas. A barra invertida some na
+ * leitura do CSS e impede que o texto do documento saia dali como HTML.
+ */
+const semFecharEstilo = (css: string) => css.replace(/<(?=\/|!)/g, "\\3c ");
+
+/**
+ * Deixa só link de página, e-mail ou âncora. Um .docx pode trazer
+ * `javascript:` no endereço, e o docx-preview o copia como veio.
+ */
+export function tirarLinksInseguros(raiz: HTMLElement): void {
+  for (const a of raiz.querySelectorAll<HTMLAnchorElement>("a[href]")) {
+    if (!/^(https?:|mailto:|#)/i.test(a.getAttribute("href") ?? "")) a.removeAttribute("href");
+  }
+}
+
 const escaparHtml = (s: string) => s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]!);
 
 /** Documento HTML completo que vai para a impressão. */
 export function htmlDeImpressao(p: { titulo: string; estilos: string; css: string; cabecalho: string; corpo: string }): string {
   return (
     `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>${escaparHtml(p.titulo)}</title>` +
-    `${p.estilos}<style>${p.css}</style></head><body><section class="docx"><table class="impressao-docx">` +
+    `${p.estilos}<style>${semFecharEstilo(p.css)}</style></head><body><section class="docx"><table class="impressao-docx">` +
     (p.cabecalho ? `<thead><tr><td>${p.cabecalho}</td></tr></thead>` : "") +
     `<tbody><tr><td>${p.corpo}</td></tr></tbody></table></section></body></html>`
   );
@@ -165,9 +182,12 @@ export async function montarHtmlDeImpressao(arquivo: Blob, titulo: string): Prom
       renderHeaders: true,
       renderFooters: true,
       useBase64URL: true,
+      // HTML embutido no .docx rodaria script na origem da plataforma.
+      renderAltChunks: false,
     });
     const secao = corpo.querySelector<HTMLElement>("section.docx");
     if (!secao) throw new Error("O documento não pôde ser lido para o PDF.");
+    tirarLinksInseguros(corpo);
     const cabecalho = secao.querySelector<HTMLElement>(":scope > header");
     const artigo = secao.querySelector<HTMLElement>(":scope > article");
     const rodape = secao.querySelector<HTMLElement>(":scope > footer");
@@ -206,7 +226,8 @@ export async function montarHtmlDeImpressao(arquivo: Blob, titulo: string): Prom
       },
       impresso,
     );
-    return htmlDeImpressao({ titulo, estilos: estilos.innerHTML, css, cabecalho: cabecalho?.outerHTML ?? "", corpo: artigo?.outerHTML ?? "" });
+    const folhas = Array.from(estilos.querySelectorAll("style"), (e) => `<style>${semFecharEstilo(e.textContent ?? "")}</style>`).join("");
+    return htmlDeImpressao({ titulo, estilos: folhas, css, cabecalho: cabecalho?.outerHTML ?? "", corpo: artigo?.outerHTML ?? "" });
   } finally {
     palco.remove();
   }

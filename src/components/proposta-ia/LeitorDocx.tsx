@@ -52,7 +52,7 @@ export function LeitorDocx({ url, versao, className = "" }: { url: string; versa
         if (!res.ok) throw new Error(String(res.status));
         const blob = await res.blob();
         // Carregados só aqui: a biblioteca é grande e só esta tela a usa.
-        const [{ renderAsync }, { desenharGraficos }] = await Promise.all([import("docx-preview"), import("@/lib/documento/impressao")]);
+        const [{ renderAsync }, { desenharGraficos, tirarLinksInseguros }] = await Promise.all([import("docx-preview"), import("@/lib/documento/impressao")]);
         if (cancelado || !corpo.current || !estilos.current) return;
         corpo.current.innerHTML = "";
         corpo.current.style.zoom = "";
@@ -65,8 +65,11 @@ export function LeitorDocx({ url, versao, className = "" }: { url: string; versa
           renderHeaders: true,
           renderFooters: true,
           useBase64URL: true,
+          // HTML embutido no .docx rodaria script na origem da plataforma.
+          renderAltChunks: false,
         });
         if (cancelado) return;
+        tirarLinksInseguros(corpo.current);
         // Um gráfico que não se deixe redesenhar fica como a caixa vazia; o resto da prévia segue.
         await desenharGraficos(corpo.current, blob).catch(() => undefined);
         if (cancelado) return;

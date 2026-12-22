@@ -207,3 +207,13 @@ export function buildReference(
   const nnn = String(seq).padStart(3, "0");
   return `GTA-${year}-${clientSlug(clientName)}-${prefix}-${nnn}`;
 }
+
+/**
+ * Texto escrito por alguém, pronto para uma célula de CSV. Excel e Sheets leem
+ * como FÓRMULA o que começa com `=`, `+`, `-` ou `@`: uma descrição assim viraria
+ * link ou conta na planilha de quem exporta. O apóstrofo a mantém como texto.
+ */
+export function textoDePlanilha(v: unknown): string {
+  const s = String(v ?? "");
+  return /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+}

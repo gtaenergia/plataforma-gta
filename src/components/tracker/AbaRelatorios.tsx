@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { Alert, EmptyState, Kpi, KpiGrid, Loading, SectionCard } from "@/components/ui";
+import { textoDePlanilha } from "@/lib/format";
 import { fatiarPorDia } from "@/lib/tracker/dias";
 import { duracaoMin, formatarDuracao, type TimeEntry } from "@/lib/tracker/types";
 import { addDias, segundaDaSemana, useEntradas, ymdLocal } from "./comum";
@@ -91,7 +92,7 @@ export function AbaRelatorios({
   function exportarCsv() {
     const cabecalho = ["Data", "Início", "Fim", "Duração (h)", "Usuário", "Descrição", "Cliente", "Categoria", "Tags", "Turno"];
     // Aspas duplicadas e campo entre aspas: descrição/cliente podem conter vírgula.
-    const escapar = (v: string) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const escapar = (v: string) => `"${textoDePlanilha(v).replace(/"/g, '""')}"`;
     const corpo = linhas.map(({ entrada: e, fatia }) => [
       fmtDia(fatia.dia),
       fmtHora(fatia.inicio),

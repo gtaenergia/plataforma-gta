@@ -122,6 +122,16 @@ describe("página impressa", () => {
     expect(stringCss('a "b" \\ c')).toBe('"a \\"b\\" \\\\ c"');
   });
 
+  it("o texto do documento não fecha o <style> para virar HTML", () => {
+    const css = cssDeImpressao(
+      { largura: "1pt", altura: "1pt", margemSup: 0, margemDir: 0, margemInf: 0, margemEsq: 0, alturaCabecalho: 0 },
+      { conteudo: conteudoDoRodape("</style><script>alert(1)</script>"), fonte: "x</STYLE>", tamanho: "1px", cor: "red", borda: null, distancia: 0 },
+    );
+    const html = htmlDeImpressao({ titulo: "t", estilos: "", css, cabecalho: "", corpo: "" });
+    expect(html.match(/<\/style/gi)).toHaveLength(1);
+    expect(html).toContain("\\3c /style>");
+  });
+
   it("CSS: papel e margens do .docx; rodapé na margem só quando existe", () => {
     const medidas = { largura: "595.3pt", altura: "841.9pt", margemSup: 47.2, margemDir: 80, margemInf: 80, margemEsq: 80, alturaCabecalho: 32.8 };
     const rodape = { conteudo: '"x " counter(page)', fonte: "Arial", tamanho: "10.6667px", cor: "rgb(136, 136, 136)", borda: "1.33px solid rgb(242, 101, 34)", distancia: 47.2 };
