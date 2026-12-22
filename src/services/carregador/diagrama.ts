@@ -131,12 +131,12 @@ export function svgUnifilarEV(d: DiagramaEVInput): { svg: string; largura: numbe
 
     // Linha do barramento ao quadro de proteção
     let y = yBarramento;
-    partes.push(`<line x1="${cx}" y1="${y}" x2="${cx}" y2="${y + 20}" stroke="#1A2F4A" stroke-width="1.6"/>`);
-    y += 20;
+    partes.push(`<line x1="${cx}" y1="${y}" x2="${cx}" y2="${y + 30}" stroke="#1A2F4A" stroke-width="1.6"/>`);
+    y += 30;
 
     // Quadro de proteção IP65
     const qTop = y - 10;
-    const qH = 28 + 16 + 16 + 28 + 20;
+    const qH = 28 + 16 + 50 + 28 + 20;
     partes.push(`<rect x="${cx - 50}" y="${qTop}" width="180" height="${qH}" rx="4" fill="none" stroke="#5B4FCF" stroke-width="1" stroke-dasharray="6 3"/>`);
     partes.push(txt(cx - 44, qTop - 3, `Quadro IP65${tagPonto}`, { size: 7.5, anchor: "start", cor: "#5B4FCF", peso: 600 }));
 
@@ -152,8 +152,8 @@ export function svgUnifilarEV(d: DiagramaEVInput): { svg: string; largura: numbe
     partes.push(simboloDPS(dpsX, y - 12, `${s.nDps}× Cl. II`));
     partes.push(txt(dpsX + 26, y - 8, "275 V / 40 kA", { size: 7, anchor: "start", cor: "#64748B" }));
     partes.push(simboloAterramento(dpsX, y + 12));
-    partes.push(`<line x1="${cx}" y1="${y}" x2="${cx}" y2="${y + 16}" stroke="#1A2F4A" stroke-width="1.6"/>`);
-    y += 16;
+    partes.push(`<line x1="${cx}" y1="${y}" x2="${cx}" y2="${y + 50}" stroke="#1A2F4A" stroke-width="1.6"/>`);
+    y += 50;
 
     // DR (após o DPS)
     const drLabel = `DR Tipo ${s.drTipo} · ${s.disjuntorA} A`;
