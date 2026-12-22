@@ -42,6 +42,8 @@ function simboloDisjuntor(cx: number, y: number, label: string, sublabel: string
     `<circle cx="${cx - 7}" cy="${y + 20}" r="2" fill="#1A2F4A"/>`,
     `<line x1="${cx - 7}" y1="${y + 20}" x2="${cx + 8}" y2="${y + 7}" stroke="#1A2F4A" stroke-width="2" stroke-linecap="round"/>`,
     `<line x1="${cx + 6}" y1="${y + 5}" x2="${cx + 6}" y2="${y + 11}" stroke="#1A2F4A" stroke-width="1.5" stroke-linecap="round"/>`,
+    `<line x1="${cx - 3}" y1="${y + 10}" x2="${cx + 3}" y2="${y + 16}" stroke="#1A2F4A" stroke-width="1.3"/>`,
+    `<line x1="${cx + 3}" y1="${y + 10}" x2="${cx - 3}" y2="${y + 16}" stroke="#1A2F4A" stroke-width="1.3"/>`,
     txt(cx + 30, y + 12, label, { size: 9, anchor: "start", peso: 600 }),
     txt(cx + 30, y + 24, sublabel, { size: 7.5, anchor: "start", cor: "#64748B" }),
   ].join("");
@@ -53,6 +55,8 @@ function simboloDR(cx: number, y: number, label: string, sublabel: string): stri
     `<circle cx="${cx - 7}" cy="${y + 20}" r="2" fill="#1A2F4A"/>`,
     `<line x1="${cx - 7}" y1="${y + 20}" x2="${cx + 8}" y2="${y + 7}" stroke="#1A2F4A" stroke-width="2" stroke-linecap="round"/>`,
     `<line x1="${cx + 6}" y1="${y + 5}" x2="${cx + 6}" y2="${y + 11}" stroke="#1A2F4A" stroke-width="1.5" stroke-linecap="round"/>`,
+    `<line x1="${cx - 3}" y1="${y + 10}" x2="${cx + 3}" y2="${y + 16}" stroke="#1A2F4A" stroke-width="1.3"/>`,
+    `<line x1="${cx + 3}" y1="${y + 10}" x2="${cx - 3}" y2="${y + 16}" stroke="#1A2F4A" stroke-width="1.3"/>`,
     `<circle cx="${cx + 16}" cy="${y + 14}" r="6" fill="none" stroke="#5B4FCF" stroke-width="1.4"/>`,
     txt(cx + 30, y + 12, label, { size: 9, anchor: "start", peso: 600 }),
     txt(cx + 30, y + 24, sublabel, { size: 7.5, anchor: "start", cor: "#64748B" }),
@@ -215,6 +219,8 @@ export function svgUnifilarEV(d: DiagramaEVInput): { svg: string; largura: numbe
       `<circle cx="${lx1 - 4}" cy="${legY + 10}" r="1.3" fill="#1A2F4A"/>`,
       `<line x1="${lx1 - 4}" y1="${legY + 10}" x2="${lx1 + 5}" y2="${legY + 4}" stroke="#1A2F4A" stroke-width="1.4" stroke-linecap="round"/>`,
       `<line x1="${lx1 + 4}" y1="${legY + 3}" x2="${lx1 + 4}" y2="${legY + 6}" stroke="#1A2F4A" stroke-width="1" stroke-linecap="round"/>`,
+      `<line x1="${lx1 - 1}" y1="${legY + 5}" x2="${lx1 + 3}" y2="${legY + 9}" stroke="#1A2F4A" stroke-width="0.9"/>`,
+      `<line x1="${lx1 + 3}" y1="${legY + 5}" x2="${lx1 - 1}" y2="${legY + 9}" stroke="#1A2F4A" stroke-width="0.9"/>`,
     ].join(""),
   });
 
@@ -227,6 +233,8 @@ export function svgUnifilarEV(d: DiagramaEVInput): { svg: string; largura: numbe
       `<circle cx="${lx2 - 4}" cy="${legY + 10}" r="1.3" fill="#1A2F4A"/>`,
       `<line x1="${lx2 - 4}" y1="${legY + 10}" x2="${lx2 + 5}" y2="${legY + 4}" stroke="#1A2F4A" stroke-width="1.4" stroke-linecap="round"/>`,
       `<line x1="${lx2 + 4}" y1="${legY + 3}" x2="${lx2 + 4}" y2="${legY + 6}" stroke="#1A2F4A" stroke-width="1" stroke-linecap="round"/>`,
+      `<line x1="${lx2 - 1}" y1="${legY + 5}" x2="${lx2 + 3}" y2="${legY + 9}" stroke="#1A2F4A" stroke-width="0.9"/>`,
+      `<line x1="${lx2 + 3}" y1="${legY + 5}" x2="${lx2 - 1}" y2="${legY + 9}" stroke="#1A2F4A" stroke-width="0.9"/>`,
       `<circle cx="${lx2 + 8}" cy="${legY + 7}" r="3.5" fill="none" stroke="#5B4FCF" stroke-width="1"/>`,
     ].join(""),
   });
